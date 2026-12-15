@@ -1,10 +1,9 @@
 use crate::catalog::{Res, Track};
 use rodio::{Decoder, OutputStream, OutputStreamBuilder, Sink, Source};
-use std::{
-    fs::File,
-    path::Path,
-    time::{Duration, SystemTime, UNIX_EPOCH},
-};
+#[cfg(windows)]
+use std::time::{SystemTime, UNIX_EPOCH};
+use std::{fs::File, path::Path, time::Duration};
+#[cfg(windows)]
 use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSessionManager as Manager,
     GlobalSystemMediaTransportControlsSessionPlaybackStatus as Playback,
@@ -61,6 +60,59 @@ pub struct Remote {
     pub pos: f64,
     pub playing: bool,
 }
+#[cfg(not(windows))]
+pub fn session(action: Action) -> Result<Remote, ()> {
+    let run = |args: &[&str]| {
+        let out = std::process::Command::new("playerctl")
+            .args(args)
+            .output()
+            .map_err(|_| ())?;
+        if !out.status.success() {
+            return Err(());
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).trim_end().to_owned())
+    };
+    match action {
+        Action::Read => {}
+        Action::Toggle => {
+            run(&["play-pause"])?;
+        }
+        Action::Next => {
+            run(&["next"])?;
+        }
+        Action::Prev => {
+            run(&["previous"])?;
+        }
+        Action::Seek(t) => {
+            run(&["position", &t.to_string()])?;
+        }
+    }
+    let info = run(&[
+        "metadata",
+        "--format",
+        "{{status}}\n{{position}}\n{{mpris:length}}\n{{artist}}\n{{title}}",
+    ])?;
+    let mut fields = info.lines();
+    let playing = fields.next() == Some("Playing");
+    let seconds = |s: Option<&str>| s.and_then(|v| v.parse::<f64>().ok()).unwrap_or_default() / 1e6;
+    let pos = seconds(fields.next());
+    let duration = seconds(fields.next()).round() as u64;
+    let artist = fields.next().unwrap_or_default().to_owned();
+    let title = fields.next().ok_or(())?.to_owned();
+    Ok(Remote {
+        track: Track {
+            id: format!("{artist} - {title}"),
+            artist,
+            title,
+            duration,
+            source: "win".into(),
+            ..Default::default()
+        },
+        pos,
+        playing,
+    })
+}
+#[cfg(windows)]
 pub fn session(action: Action) -> windows::core::Result<Remote> {
     let session = Manager::RequestAsync()?.get()?.GetCurrentSession()?;
     match action {

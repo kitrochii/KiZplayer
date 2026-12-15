@@ -4,18 +4,22 @@ mod catalog;
 mod demo;
 mod player;
 mod spectrum;
+mod tray;
 mod ui;
 use eframe::egui;
 
+fn logo() -> image::RgbaImage {
+    let ico = include_bytes!("../../player.ico");
+    image::load_from_memory(ico)
+        .or_else(|_| image::load_from_memory(&ico[22..]))
+        .unwrap()
+        .into_rgba8()
+}
 fn main() {
     std::panic::set_hook(Box::new(|info| {
         let _ = std::fs::write(catalog::data().join("native-error.log"), info.to_string());
     }));
-    let ico = include_bytes!("../../player.ico");
-    let image = image::load_from_memory(ico)
-        .or_else(|_| image::load_from_memory(&ico[22..]))
-        .unwrap()
-        .into_rgba8();
+    let image = logo();
     let (width, height) = image.dimensions();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()

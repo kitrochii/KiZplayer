@@ -33,6 +33,7 @@ enum Event {
     Remote(u64, Option<Remote>),
 }
 pub struct App {
+    pub tray: crate::tray::Tray,
     pub export: crate::ui::export::Export,
     pub library: Library,
     pub page: Page,
@@ -93,6 +94,7 @@ impl App {
         let library = Library::read();
         let current = library.last.clone();
         let mut app = Self {
+            tray: crate::tray::Tray::new(ctx.clone()),
             export: Default::default(),
             library,
             page: Page::Home,
@@ -520,7 +522,13 @@ impl App {
         }
         if self.playing() || self.busy || self.searching {
             self.ctx
-                .request_repaint_after(Duration::from_millis(if self.playing() { 45 } else { 100 }))
+                .request_repaint_after(Duration::from_millis(if self.tray.hidden {
+                    250
+                } else if self.playing() {
+                    45
+                } else {
+                    100
+                }))
         } else if self.remote.is_some() {
             self.ctx.request_repaint_after(Duration::from_secs(1))
         }

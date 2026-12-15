@@ -1,0 +1,40 @@
+name: Linux AppImage
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['native/**', 'packaging/linux.sh', 'packaging/requirements.txt', '*.py', 'player.ico', '.github/workflows/linux.yml']
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libgl1-mesa-dev fonts-dejavu-core imagemagick xvfb xauth xdotool
+          rustup update stable --no-self-update
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            native/target
+          key: linux-x64-${{ hashFiles('native/Cargo.lock') }}
+      - run: cargo test --locked --release --manifest-path native/Cargo.toml
+      - run: bash packaging/linux.sh
+      - name: Smoke test AppImage without FUSE
+        run: |
+          xvfb-run -a bash -ec '
+            export APPIMAGE_EXTRACT_AND_RUN=1 LIBGL_ALWAYS_SOFTWARE=1
+            ./dist/KiZplayer-x86_64.AppImage &
+            app=$!
+            timeout 30 xdotool search --sync --onlyvisible --name "^KiZplayer$"
+            kill "$app"
+          '
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KiZplayer-linux
+          path: dist/KiZplayer-x86_64.AppImage
+          compression-level: 0

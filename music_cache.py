@@ -9,7 +9,9 @@ import threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-CACHE = Path(os.environ["LOCALAPPDATA"]) / "KiZplayer" / "Music"
+BASE = Path(os.environ.get("LOCALAPPDATA") or os.environ.get("XDG_DATA_HOME") or Path.home()/".local/share")
+CACHE = Path(os.environ.get("KIZ_DATA", BASE/"KiZplayer")) / "Music"
+ENCODER = ROOT / "tools" / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg")
 TYPES = {"webm": "audio/webm", "m4a": "audio/mp4"}
 LOCKS = [threading.Lock() for _ in range(32)]
 SLOTS = threading.BoundedSemaphore(2)
@@ -32,17 +34,16 @@ def download(video):
                 return path
         with SLOTS, tempfile.TemporaryDirectory(dir=CACHE) as tmp:
             env = dict(os.environ, PYTHONPATH=str(ROOT / "media_lib"), PYTHONIOENCODING="utf-8")
-            args = [str(Path(sys.executable).with_name("python.exe")), "-B", "-m", "yt_dlp",
+            args = [sys.executable, "-B", "-m", "yt_dlp",
                     "--ignore-config", "--no-playlist", "--quiet", "--no-warnings",
                     "--socket-timeout", "10", "--retries", "1", "--extractor-retries", "1",
                     "--js-runtimes", "node", "--max-filesize", "100M",
                     "-f", "bestaudio[ext=m4a]/bestaudio[ext=webm]",
                     "-o", "track.%(ext)s", "https://music.youtube.com/watch?v=" + video]
-            encoder=ROOT / "tools" / "ffmpeg.exe"
-            if encoder.is_file():
-                args[4:4]=["--ffmpeg-location",str(encoder)]
+            if ENCODER.is_file():
+                args[4:4]=["--ffmpeg-location",str(ENCODER)]
             result = subprocess.run(args, cwd=tmp, env=env, capture_output=True, timeout=85,
-                                    creationflags=subprocess.CREATE_NO_WINDOW)
+                                    creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
             if result.returncode:
                 if b"sign in" in result.stderr.lower():
                     raise Unavailable("YouTube требует входа для этой записи.")

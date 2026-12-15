@@ -3,7 +3,6 @@ use serde_json::{json, Value};
 use std::{
     fs,
     io::{Read, Write},
-    os::windows::process::CommandExt,
     path::{Path, PathBuf},
     process::Command,
     time::Duration,
@@ -27,9 +26,33 @@ pub fn root() -> PathBuf {
     }
 }
 pub fn data() -> PathBuf {
+    #[cfg(windows)]
     let p = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap()).join("KiZplayer");
+    #[cfg(not(windows))]
+    let p = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| {
+            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share")
+        })
+        .join("KiZplayer");
     let _ = fs::create_dir_all(&p);
     p
+}
+fn tool_command(relative: &str, fallback: &str) -> Command {
+    let exe = root().join(relative);
+    let mut cmd = Command::new(if exe.is_file() { exe } else { fallback.into() });
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x08000000);
+    cmd.env("KIZ_DATA", data());
+    cmd
+}
+pub fn encoder() -> Command {
+    if cfg!(windows) {
+        tool_command("tools/ffmpeg.exe", "ffmpeg.exe")
+    } else {
+        tool_command("tools/ffmpeg", "ffmpeg")
+    }
 }
 
 #[derive(Default, Serialize, Deserialize, Debug, Clone)]
@@ -57,7 +80,13 @@ impl Track {
             "dz" => "Deezer · превью",
             "it" => "iTunes · превью",
             "demo" => "KiZplayer",
-            "win" => "Windows",
+            "win" => {
+                if cfg!(windows) {
+                    "Windows"
+                } else {
+                    "MPRIS"
+                }
+            }
             _ => "На устройстве",
         }
     }
@@ -236,18 +265,17 @@ pub fn suggestions() -> Vec<Track> {
     tracks
 }
 fn yt(args: &[&str]) -> Res<Value> {
-    let bundled = root().join("runtime/python.exe");
-    let out = Command::new(if bundled.is_file() {
-        bundled
+    let mut python = if cfg!(windows) {
+        tool_command("runtime/python.exe", "python.exe")
     } else {
-        "python.exe".into()
-    })
-    .creation_flags(0x08000000)
-    .args(["-B", "-X", "utf8"])
-    .arg(root().join("native/youtube.py"))
-    .args(args)
-    .output()
-    .map_err(|_| "Для YouTube нужен Python 3.12")?;
+        tool_command("runtime/bin/python3", "python3")
+    };
+    let out = python
+        .args(["-B", "-X", "utf8"])
+        .arg(root().join("native/youtube.py"))
+        .args(args)
+        .output()
+        .map_err(|_| "Для YouTube нужен Python 3.12")?;
     let v: Value = serde_json::from_slice(
         out.stdout
             .split(|b| *b == b'\n')
@@ -425,20 +453,14 @@ pub fn audio(t: &Track) -> Res<PathBuf> {
         drop(dest);
         if matches!(t.source.as_str(), "dz" | "it") {
             // Some preview streams lack a seek table. Decode once to a bounded, seekable WAV.
-            let ffmpeg = root().join("tools/ffmpeg.exe");
             let decoded = tmp.with_extension("ready.wav");
-            let status = Command::new(if ffmpeg.is_file() {
-                ffmpeg
-            } else {
-                "ffmpeg.exe".into()
-            })
-            .creation_flags(0x08000000)
-            .args(["-y", "-v", "error", "-i"])
-            .arg(&tmp)
-            .args(["-vn", "-t", "90", "-ac", "2", "-ar", "44100"])
-            .arg(&decoded)
-            .status()
-            .map_err(|_| "Для превью нужен FFmpeg")?;
+            let status = encoder()
+                .args(["-y", "-v", "error", "-i"])
+                .arg(&tmp)
+                .args(["-vn", "-t", "90", "-ac", "2", "-ar", "44100"])
+                .arg(&decoded)
+                .status()
+                .map_err(|_| "Для превью нужен FFmpeg")?;
             let _ = fs::remove_file(&tmp);
             if !status.success() {
                 let _ = fs::remove_file(decoded);

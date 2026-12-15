@@ -1,0 +1,141 @@
+use eframe::egui::Context;
+use std::sync::mpsc;
+
+#[derive(Clone, Copy)]
+pub enum Action {
+    Open,
+    Toggle,
+    Quit,
+}
+const ITEMS: [(&str, Action); 3] = [
+    ("Открыть KiZplayer", Action::Open),
+    ("Пуск / пауза", Action::Toggle),
+    ("Выйти", Action::Quit),
+];
+
+#[derive(Clone)]
+struct Sender(Context, mpsc::Sender<Action>);
+impl Sender {
+    fn send(&self, a: Action) {
+        let _ = self.1.send(a);
+        self.0.request_repaint();
+    }
+}
+pub struct Tray {
+    icon: Option<Icon>,
+    pub events: mpsc::Receiver<Action>,
+    pub hidden: bool,
+    pub quitting: bool,
+}
+impl Tray {
+    pub fn new(ctx: Context) -> Self {
+        let (tx, events) = mpsc::channel();
+        Self {
+            icon: create(Sender(ctx, tx)),
+            events,
+            hidden: false,
+            quitting: false,
+        }
+    }
+    pub fn available(&self) -> bool {
+        #[cfg(windows)]
+        return self.icon.is_some();
+        #[cfg(not(windows))]
+        self.icon.as_ref().is_some_and(|h| !h.is_closed())
+    }
+}
+
+#[cfg(windows)]
+type Icon = tray_icon::TrayIcon;
+#[cfg(windows)]
+fn create(sender: Sender) -> Option<Icon> {
+    use tray_icon::{
+        menu::{Menu, MenuEvent, MenuItem},
+        MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent,
+    };
+    let menu = Menu::new();
+    let mut ids = vec![];
+    for (label, action) in ITEMS {
+        let item = MenuItem::new(label, true, None);
+        menu.append(&item).ok()?;
+        ids.push((item.id().clone(), action));
+    }
+    let img = crate::logo();
+    let (w, h) = img.dimensions();
+    let icon = TrayIconBuilder::new()
+        .with_tooltip("KiZplayer")
+        .with_icon(tray_icon::Icon::from_rgba(img.into_raw(), w, h).ok()?)
+        .with_menu(Box::new(menu))
+        .with_menu_on_left_click(false)
+        .build()
+        .ok()?;
+    let open = sender.clone();
+    TrayIconEvent::set_event_handler(Some(move |event| {
+        if matches!(
+            event,
+            TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            }
+        ) {
+            open.send(Action::Open)
+        }
+    }));
+    MenuEvent::set_event_handler(Some(move |e: MenuEvent| {
+        if let Some((_, a)) = ids.iter().find(|(id, _)| id == &e.id) {
+            sender.send(*a)
+        }
+    }));
+    Some(icon)
+}
+
+#[cfg(not(windows))]
+type Icon = ksni::blocking::Handle<Sender>;
+#[cfg(not(windows))]
+fn create(sender: Sender) -> Option<Icon> {
+    use ksni::blocking::TrayMethods;
+    sender.spawn().ok()
+}
+#[cfg(not(windows))]
+impl ksni::Tray for Sender {
+    fn id(&self) -> String {
+        "KiZplayer".into()
+    }
+    fn title(&self) -> String {
+        self.id()
+    }
+    fn activate(&mut self, _: i32, _: i32) {
+        self.send(Action::Open)
+    }
+    fn watcher_offline(&self, _: ksni::OfflineReason) -> bool {
+        self.send(Action::Open);
+        false
+    }
+    fn icon_pixmap(&self) -> Vec<ksni::Icon> {
+        let img = crate::logo();
+        let (w, h) = img.dimensions();
+        let mut data = img.into_raw();
+        for pixel in data.chunks_exact_mut(4) {
+            pixel.rotate_right(1)
+        }
+        vec![ksni::Icon {
+            width: w as i32,
+            height: h as i32,
+            data,
+        }]
+    }
+    fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
+        ITEMS
+            .into_iter()
+            .map(|(label, a)| {
+                ksni::menu::StandardItem {
+                    label: label.into(),
+                    activate: Box::new(move |s: &mut Self| s.send(a)),
+                    ..Default::default()
+                }
+                .into()
+            })
+            .collect()
+    }
+}

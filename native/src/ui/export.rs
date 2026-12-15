@@ -9,9 +9,8 @@ use rodio::{Decoder, Source};
 use std::{
     fs,
     io::Write,
-    os::windows::process::CommandExt,
     path::PathBuf,
-    process::{Command, Stdio},
+    process::Stdio,
     sync::{
         atomic::{AtomicBool, AtomicU32, Ordering},
         mpsc, Arc,
@@ -251,7 +250,7 @@ impl Job {
     }
     fn render(&self, tmp: &PathBuf) -> Res<()> {
         let font = FontArc::try_from_vec(
-            fs::read("C:/Windows/Fonts/consolab.ttf").map_err(|_| "Не найден Consolas")?,
+            font_bytes("consolab.ttf").map_err(|_| "Не найден моноширинный шрифт")?,
         )
         .map_err(|_| "Ошибка шрифта")?;
         let decoder = Decoder::try_from(fs::File::open(&self.audio).map_err(|_| "Нет аудио")?)
@@ -319,58 +318,52 @@ impl Job {
             sz * 0.87,
             SKY,
         );
-        let exe = root().join("tools/ffmpeg.exe");
-        let mut process = Command::new(if exe.exists() {
-            exe
-        } else {
-            "ffmpeg.exe".into()
-        })
-        .creation_flags(0x08000000)
-        .args([
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-y",
-            "-f",
-            "rawvideo",
-            "-pix_fmt",
-            "rgb24",
-            "-s",
-            &format!("720x{h}"),
-            "-r",
-            &FPS.to_string(),
-            "-i",
-            "pipe:0",
-            "-i",
-        ])
-        .arg(&self.audio)
-        .args([
-            "-map",
-            "0:v:0",
-            "-map",
-            "1:a:0",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-crf",
-            "18",
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "192k",
-            "-movflags",
-            "+faststart",
-            "-shortest",
-        ])
-        .arg(tmp)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| "Не удалось запустить FFmpeg")?;
+        let mut process = encoder()
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "rawvideo",
+                "-pix_fmt",
+                "rgb24",
+                "-s",
+                &format!("720x{h}"),
+                "-r",
+                &FPS.to_string(),
+                "-i",
+                "pipe:0",
+                "-i",
+            ])
+            .arg(&self.audio)
+            .args([
+                "-map",
+                "0:v:0",
+                "-map",
+                "1:a:0",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-crf",
+                "18",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "192k",
+                "-movflags",
+                "+faststart",
+                "-shortest",
+            ])
+            .arg(tmp)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|_| "Не удалось запустить FFmpeg")?;
         let mut stdin = process.stdin.take().unwrap();
         let mut consumed = 0;
         let mut error = None;

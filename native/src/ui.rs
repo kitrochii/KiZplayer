@@ -30,6 +30,20 @@ const CLOSE: &str = "\u{e711}";
 const SEARCH: &str = "\u{e721}";
 const MUSIC: &str = "\u{e8d6}";
 
+fn font_bytes(file: &str) -> std::io::Result<Vec<u8>> {
+    if cfg!(windows) {
+        return std::fs::read(format!("C:/Windows/Fonts/{file}"));
+    }
+    let name = match file {
+        "seguisb.ttf" => "DejaVuSans-Bold.ttf",
+        "consola.ttf" => "DejaVuSansMono.ttf",
+        "consolab.ttf" => "DejaVuSansMono-Bold.ttf",
+        _ => "DejaVuSans.ttf",
+    };
+    std::fs::read(root().join("fonts").join(name)).or_else(|_| {
+        std::fs::read(std::path::Path::new("/usr/share/fonts/truetype/dejavu").join(name))
+    })
+}
 pub fn theme(ctx: &Context) {
     let mut f = FontDefinitions::default();
     for (name, file, family) in [
@@ -40,7 +54,7 @@ pub fn theme(ctx: &Context) {
         ("icons", "segmdl2.ttf", FontFamily::Name("icons".into())),
     ] {
         let mut fonts = f.families[&FontFamily::Proportional].clone();
-        if let Ok(bytes) = std::fs::read(format!("C:/Windows/Fonts/{file}")) {
+        if let Ok(bytes) = font_bytes(file) {
             f.font_data
                 .insert(name.into(), FontData::from_owned(bytes).into());
             fonts.insert(0, name.into())
@@ -98,6 +112,29 @@ fn center(ui: &Ui, p: Pos2, text: &str, size: f32, c: C) {
         .text(p, Align2::CENTER_CENTER, text, face(size, false), c);
 }
 fn icon(ui: &Ui, p: Pos2, s: &str, size: f32, c: C) {
+    #[cfg(not(windows))]
+    let s = match s {
+        PLUS => "+",
+        CLOSE => "×",
+        SEARCH => "⚲",
+        MUSIC => "♫",
+        "\u{e724}" => "➤",
+        "\u{e8a1}" => "⇄",
+        "\u{e838}" => "☷",
+        "\u{e70f}" => "✎",
+        "\u{e74d}" => "×",
+        "\u{e8b7}" => "⊞",
+        "\u{e73e}" => "✓",
+        "\u{e892}" => "Ι◀",
+        "\u{e893}" => "▶Ι",
+        "\u{e8b1}" => "⤨",
+        "\u{e8ed}" => "↻",
+        "\u{e74f}" => "⊗",
+        "\u{e767}" => "◀))",
+        "\u{e73f}" => "↙",
+        "\u{e740}" => "↗",
+        _ => s,
+    };
     ui.painter().text(
         p,
         Align2::CENTER_CENTER,
@@ -268,6 +305,33 @@ impl eframe::App for App {
             ctx.set_zoom_factor(zoom)
         }
         self.export.poll(ctx);
+        while let Ok(action) = self.tray.events.try_recv() {
+            use crate::tray::Action::*;
+            match action {
+                Toggle => self.toggle(),
+                Open => {
+                    self.tray.hidden = false;
+                    ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+                    ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+                    ctx.send_viewport_cmd(ViewportCommand::Focus);
+                }
+                Quit => {
+                    self.tray.quitting = true;
+                    ctx.send_viewport_cmd(ViewportCommand::Close);
+                }
+            }
+        }
+        if ctx.input(|i| i.viewport().close_requested())
+            && self.tray.available()
+            && !self.tray.quitting
+        {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+            self.tray.hidden = true;
+        }
+        if self.tray.hidden {
+            return;
+        }
         let files = ctx.input(|i| {
             i.raw
                 .dropped_files
@@ -453,7 +517,17 @@ impl App {
         if tab == 2 {
             let p = r.center() - vec2(0., 12.);
             icon(ui, p - vec2(0., 82.), MUSIC, 30., a);
-            center(ui, p - vec2(0., 36.), "Медиасессия Windows", 18., WHITE);
+            center(
+                ui,
+                p - vec2(0., 36.),
+                if cfg!(windows) {
+                    "Медиасессия Windows"
+                } else {
+                    "MPRIS · playerctl"
+                },
+                18.,
+                WHITE,
+            );
             center(
                 ui,
                 p,
@@ -907,7 +981,7 @@ impl App {
                 self.volume(v)
             }
         } else {
-            center(ui, pos2(end - 97., y), "Звук в Windows", 12., GRAY)
+            center(ui, pos2(end - 97., y), "Системный звук", 12., GRAY)
         }
         if tool(
             ui,

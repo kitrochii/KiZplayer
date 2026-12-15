@@ -1,6 +1,5 @@
 """Short-lived YouTube adapter. No HTTP server or browser is launched."""
 import json
-import os
 import tempfile
 import re
 import sys
@@ -11,9 +10,10 @@ sys.path.insert(0, str(root))
 sys.path.insert(0, str(root / "media_lib"))
 
 def soundcloud(action, key):
+    from music_cache import CACHE, ENCODER
     from yt_dlp import YoutubeDL
     opts = {"quiet":True, "noprogress":True, "no_warnings":True, "socket_timeout":12, "retries":1, "noplaylist":True,
-            "ffmpeg_location":str(root / "tools" / "ffmpeg.exe")}
+            "ffmpeg_location":str(ENCODER) if ENCODER.exists() else None}
     if action == "sc-search":
         opts.update(extract_flat=True, playlistend=22)
         with YoutubeDL(opts) as ydl:
@@ -33,7 +33,7 @@ def soundcloud(action, key):
             return tracks
     if not re.fullmatch("[0-9]{1,20}",key):
         raise ValueError("Invalid track ID")
-    cache=Path(os.environ["LOCALAPPDATA"])/"KiZplayer"/"Music"
+    cache=CACHE
     cache.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(dir=cache) as tmp:
         opts.update(format="bestaudio[ext=m4a]/bestaudio[ext=mp3]",max_filesize=120_000_000,
