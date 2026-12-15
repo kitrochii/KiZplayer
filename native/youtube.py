@@ -1,18 +1,28 @@
 """Short-lived YouTube adapter. No HTTP server or browser is launched."""
 import json
+import os
 import tempfile
 import re
 import sys
 from pathlib import Path
 
 root = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(root / "native"))
 sys.path.insert(0, str(root))
 sys.path.insert(0, str(root / "media_lib"))
 
-def soundcloud(action, key, limit=22, quality="best"):
+def configure_proxy():
+    port=os.getenv("KIZ_HTTP_PORT","")
+    if port.isdecimal() and 0<int(port)<65536:
+        for key in ("http_proxy","https_proxy","HTTP_PROXY","HTTPS_PROXY"):
+            os.environ[key]="http://127.0.0.1:"+port
+        os.environ["no_proxy"]=os.environ["NO_PROXY"]="localhost,127.0.0.1"
+
+
+def soundcloud(action, key, limit=22, quality="best", url=""):
     from music_cache import CACHE, ENCODER, store_audio
     from yt_dlp import YoutubeDL
-    opts = {"quiet":True, "noprogress":True, "no_warnings":True, "socket_timeout":12, "retries":1, "noplaylist":True,
+    opts = {"quiet":True, "noprogress":True, "no_warnings":True, "socket_timeout":10, "retries":1, "extractor_retries":1, "noplaylist":True,
             "ffmpeg_location":str(ENCODER) if ENCODER.exists() else None}
     if action == "sc-search":
         opts.update(extract_flat=True, playlistend=limit)
@@ -36,13 +46,25 @@ def soundcloud(action, key, limit=22, quality="best"):
     cache=CACHE
     cache.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(dir=cache) as tmp:
-        opts.update(format="bestaudio[ext=m4a]/bestaudio[ext=mp3]",max_filesize=120_000_000,
+        opts.update(format="bestaudio[ext=m4a]/bestaudio[ext=mp3]/bestaudio",max_filesize=120_000_000,
                     outtmpl=str(Path(tmp)/"track.%(ext)s"))
         if quality in ("64","96"):
             opts["format_sort"]=["abr:"+quality]
+        links=["https://api.soundcloud.com/tracks/soundcloud%3Atracks%3A"+key]
+        if re.fullmatch(r"https://soundcloud\.com/[\w-]+/[\w-]+/?",url):
+            links.append(url)
         with YoutubeDL(opts) as ydl:
-            ydl.download(["https://api.soundcloud.com/tracks/soundcloud%3Atracks%3A"+key])
-        for ext in ["m4a","mp3"]:
+            for idx,link in enumerate(links):
+                try:
+                    info=ydl.extract_info(link,download=False)
+                    if str(info.get("id"))!=key:
+                        raise ValueError("track")
+                    ydl.process_info(info)
+                    break
+                except Exception:
+                    if idx+1==len(links):
+                        raise
+        for ext in ["m4a","mp3","opus","ogg","webm"]:
             p=Path(tmp)/("track."+ext)
             if p.is_file() and p.stat().st_size:
                 return str(store_audio(p,"sc-"+key,quality))
@@ -50,8 +72,16 @@ def soundcloud(action, key, limit=22, quality="best"):
 
 
 def run():
+    configure_proxy()
     action, key = sys.argv[1:3]
     quality=sys.argv[3] if len(sys.argv)>3 else "best"
+    if action in ("combined","bandcamp","resolve","probe"):
+        import sources
+        if action=="probe":
+            return sources.probe()
+        if action=="resolve":
+            return sources.resolve(json.loads(key),quality,sys.argv[4]=="auto")
+        return sources.search(key) if action=="combined" else sources.bandcamp(key)
     if action in ("sc-search","sc-audio"):
         return soundcloud(action,key,quality=quality)
     if action == "audio":
@@ -69,4 +99,5 @@ if __name__ == "__main__":
     try:
         print(json.dumps(run()))
     except Exception as error:
-        print(json.dumps({"error": str(error)}))
+        import sources
+        print(json.dumps({"error": sources.reason(error)}))

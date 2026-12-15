@@ -13,7 +13,7 @@ root = Path(__file__).resolve().parents[1]
 dist = root / "dist"
 base = dist / "KiZplayer"
 cache = dist / "downloads"
-archive = dist / "KiZplayer-1.5.1-windows-x64.zip"
+archive = dist / "KiZplayer-1.5.2-windows-x64.zip"
 
 
 def digest(path):
@@ -63,7 +63,16 @@ def prepare():
 
 
 def package():
-    exe = (root / "KiZplayer.exe").read_bytes().lower()
+    cache.mkdir(parents=True,exist_ok=True)
+    node=fetch("https://nodejs.org/dist/v22.24.0/win-x64/node.exe","node-v22.24.0.exe",
+               "f691be7921d1e32d13307f3ed4ef16958d2ea36b69586c5a51043cbd220ca825")
+    license_file=fetch("https://raw.githubusercontent.com/nodejs/node/v22.24.0/LICENSE","node-v22.24.0-LICENSE",
+                       "c738ae413cf561f174e34f6961f8ca458aae2369a73640dda6234c629b98bcc4")
+    shutil.copyfile(node,base/"tools/node.exe")
+    shutil.copyfile(license_file,base/"tools/NODE-LICENSE.txt")
+    subprocess.run([base/"tools/node.exe","--version"],check=True)
+    binary = Path(sys.argv[sys.argv.index("--exe")+1]) if "--exe" in sys.argv else root / "KiZplayer.exe"
+    exe = binary.read_bytes().lower()
     if any(dll in exe for dll in (b"vcruntime140.dll\0",b"vcruntime140_1.dll\0",b"msvcp140.dll\0")):
         raise SystemExit("Build KiZplayer.exe with native/build.ps1 (static MSVC runtime)")
     for dll in ("vcruntime140.dll","vcruntime140_1.dll","python312.dll"):
@@ -80,9 +89,9 @@ def package():
         shutil.copyfile(desktop,target)
     else:
         target.unlink(missing_ok=True)
-    for filename in ["KiZplayer.exe","native/youtube.py","native/services.py","native/playlists.py","native/cloud.py","live.py","music_cache.py","RELEASE.md","packaging/NOTICE.txt"]:
+    for filename in ["KiZplayer.exe","native/youtube.py","native/sources.py","native/services.py","native/playlists.py","native/cloud.py","live.py","music_cache.py","RELEASE.md","packaging/NOTICE.txt"]:
         dest = base / ("NOTICE.txt" if filename.startswith("packaging/") else filename)
-        shutil.copyfile(root / filename,dest)
+        shutil.copyfile(binary if filename=="KiZplayer.exe" else root / filename,dest)
     with zipfile.ZipFile(archive,"w",compression=zipfile.ZIP_DEFLATED,compresslevel=6) as z:
         for p in sorted(base.rglob("*")):
             if p.is_file() and "__pycache__" not in p.parts:

@@ -16,6 +16,7 @@ if __name__ == "__main__":
     try:
         data = json.loads(sys.stdin.readline())
         if action == "import":
+            youtube.configure_proxy()
             import playlists
             result = playlists.run(data,progress)
         else:

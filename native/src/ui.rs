@@ -71,6 +71,8 @@ pub fn theme(ctx: &Context) {
     v.extreme_bg_color = SOFT;
     v.override_text_color = Some(WHITE);
     v.selection.bg_fill = C::from_rgb(69, 65, 103);
+    v.selection.stroke = Stroke::new(1.5_f32, C::WHITE);
+    v.text_cursor.stroke = v.selection.stroke;
     v.hyperlink_color = ACCENTS[0];
     v.widgets.inactive.bg_fill = SOFT;
     v.widgets.inactive.weak_bg_fill = SOFT;
@@ -394,6 +396,7 @@ impl eframe::App for App {
             && !self.tray.quitting
             && self.tray.set_hidden(frame, true)
         {
+            self.save_session();
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(ViewportCommand::Visible(false));
         }
@@ -662,10 +665,10 @@ impl App {
             picker.style_mut().spacing.button_padding.x = 8.;
             ComboBox::from_id_salt("provider")
                 .width(114.)
-                .selected_text(RichText::new(SOURCES[source]).size(12.))
+                .selected_text(RichText::new(tr(SOURCES[source])).size(12.))
                 .show_ui(&mut picker, |ui| {
-                    for (i, label) in SOURCES.iter().enumerate() {
-                        ui.selectable_value(&mut self.library.source, i, *label);
+                    for i in [ALL, 0, 2, 5, 1, 3, 4] {
+                        ui.selectable_value(&mut self.library.source, i, tr(SOURCES[i]));
                     }
                 });
             if self.library.source != source {
@@ -681,8 +684,13 @@ impl App {
             let input = ui.put(
                 query.shrink2(vec2(11., 5.)),
                 TextEdit::singleline(&mut self.query)
-                    .font(face(13., false))
-                    .hint_text(tr("Трек или ссылка…"))
+                    .font(face(14., true))
+                    .text_color(C::WHITE)
+                    .hint_text(
+                        RichText::new(tr("Трек или ссылка…"))
+                            .color(C::from_rgb(212, 213, 231))
+                            .size(13.),
+                    )
                     .margin(vec2(0., 3.))
                     .frame(false),
             );
@@ -810,11 +818,28 @@ impl App {
                 self.name.clear();
                 self.dialog = Some(Dialog::Create(None))
             }
-            let half = (w - 8.) / 2.;
-            if pill(ui, rect(x, y + 25., half, 32.), tr("Импорт по ссылке"), a) {
+            let p = pos2(x + 16., y + 41.);
+            let play = hit(ui, at(p, 32., 32.)).on_hover_text(tr("Слушать вперемешку"));
+            ui.painter()
+                .circle_filled(p, 16., if play.hovered() { WHITE } else { a });
+            ui.painter().add(Shape::convex_polygon(
+                vec![p + vec2(-4., -7.), p + vec2(7., 0.), p + vec2(-4., 7.)],
+                BG,
+                Stroke::NONE,
+            ));
+            if play.clicked() {
+                self.shuffle_play()
+            }
+            let half = (w - 48.) / 2.;
+            if pill(
+                ui,
+                rect(x + 40., y + 25., half, 32.),
+                tr("Импорт по ссылке"),
+                a,
+            ) {
                 self.dialog = Some(Dialog::Import)
             }
-            let cache_rect = rect(x + half + 8., y + 25., half, 32.);
+            let cache_rect = rect(x + half + 48., y + 25., half, 32.);
             if let Some(job) = &mut self.cache {
                 let finished = job.finished;
                 let text = if finished {
@@ -1306,8 +1331,11 @@ impl App {
                 }
             });
             ui.small(tr(
-                "Для новых загрузок YouTube Music и SoundCloud. Кэш сохраняется.",
+                "Для новых загрузок YouTube Music, SoundCloud и Bandcamp.",
             ));
+            if ui.button(tr("Сеть и диагностика")).clicked() {
+                self.dialog = Some(Dialog::Network)
+            }
             ui.separator();
             self.export_panel(ui);
             ui.checkbox(&mut self.library.captions, tr("Подписи COVER и LYRICS"));
@@ -1415,7 +1443,8 @@ impl App {
             ui.spacing_mut().item_spacing = vec2(9., 11.);
             let title = match &dlg {
                 Dialog::Replace(_)=>"Заменить трек",
-                Dialog::Login(_)=>"YouTube требует входа",
+                Dialog::Network=>"Сеть и диагностика",
+                Dialog::Unavailable(..)=>"Не удалось загрузить трек",
                 Dialog::CacheReport=>"Ошибки загрузки",
                 Dialog::Import => "Импорт по ссылке",
                 Dialog::Lyrics => "Текст песни",
@@ -1444,16 +1473,51 @@ impl App {
                         close=true;
                     }
                 }
-                Dialog::Login(t)=>{
+                Dialog::Network=>{
+                    ui.label(tr("Локальный HTTP-прокси VPN"));
+                    ui.small(tr("Укажите порт HTTP или Mixed из приложения VPN. Оставьте пустым для системных настроек. Расширение браузера не меняет сеть плеера."));
+                    ui.horizontal(|ui|{
+                        ui.label("127.0.0.1 :");
+                        ui.add_enabled(!self.checking,TextEdit::singleline(&mut self.proxy_input).hint_text("7890").desired_width(95.).char_limit(5));
+                    });
+                    let port=if self.proxy_input.is_empty(){Some(0)}else{self.proxy_input.parse::<u16>().ok().filter(|n|*n!=0)};
+                    if port.is_none(){ui.colored_label(self.accent(),tr("Порт от 1 до 65535"));}
+                    if ui.checkbox(&mut self.library.fallback,tr("Искать замену автоматически")).changed(){
+                        network(self.library.proxy_port,self.library.fallback);
+                        self.dirty();
+                    }
+                    ui.small(tr("Проверка временно скачает по одной записи из трёх каталогов."));
+                    ui.horizontal_wrapped(|ui|{
+                        for run in [false,true]{
+                            let name=if run{"Применить и проверить"}else{"Сохранить"};
+                            if ui.add_enabled(!self.checking&&port.is_some(),Button::new(tr(name))).clicked(){
+                                self.library.proxy_port=port.unwrap();
+                                network(self.library.proxy_port,self.library.fallback);
+                                self.dirty();
+                                if run{self.check_network()}else{self.report.clear();close=true;}
+                            }
+                        }
+                    });
+                    if self.checking{ui.label(tr("Проверяем поиск и загрузку…"));}
+                    for (service,status) in &self.report{
+                        ui.label(format!("{service}: {}",tr(status)));
+                    }
+                    if !self.report.is_empty() && ui.button(tr("Скопировать отчёт")).clicked(){
+                        ctx.copy_text(self.report.iter().map(|(s,v)|format!("{s}: {}",tr(v))).collect::<Vec<_>>().join("\n"));
+                    }
+                }
+                Dialog::Unavailable(t,reason)=>{
                     ui.label(format!("{} — {}",t.artist,t.title));
-                    ui.label(tr("Откройте трек в браузере и войдите в YouTube. Сеанс браузера не переносится в плеер. Если ошибка повторится, выберите другую запись."));
-                    if let Some(url)=t.link(){ui.hyperlink_to(tr("Открыть YouTube Music"),url);}
+                    ui.label(tr(reason));
+                    if let Some(url)=t.link(){ui.hyperlink_to(tr("Открыть трек"),url);}
+                    if ui.button(tr("Сеть и диагностика")).clicked(){next=Some(Dialog::Network);close=true;}
                     ui.horizontal(|ui|{
                         if ui.button(tr("Повторить")).clicked(){self.start(t.clone());close=true;}
-                        if ui.button(tr("Найти другую версию")).clicked(){
+                        if ui.button(tr("Заменить")).clicked(){
                             next=Some(replace::Picker::alternate(t,&self.ctx));
                             close=true;
                         }
+                        if ui.button(tr("Пропустить")).clicked(){if self.queue.len()>1{self.step(1);}close=true;}
                     });
                 }
                 Dialog::CacheReport=>{

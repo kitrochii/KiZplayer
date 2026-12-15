@@ -3,6 +3,7 @@ use std::sync::mpsc::{self, Receiver};
 
 enum Target {
     Missing(usize),
+    Preview(usize),
     Row(Page, usize),
     Playback,
 }
@@ -28,14 +29,23 @@ impl Picker {
         picker.search(ctx);
         Dialog::Replace(Box::new(picker))
     }
-    pub fn missing(index: usize, name: &str, ctx: &Context) -> Dialog {
-        Self::new(Target::Missing(index), name.replace(" — ", " "), 0, ctx)
+    pub fn preview(index: usize, name: &str, missing: bool, ctx: &Context) -> Dialog {
+        Self::new(
+            if missing {
+                Target::Missing(index)
+            } else {
+                Target::Preview(index)
+            },
+            name.replace(" — ", " "),
+            2,
+            ctx,
+        )
     }
     pub fn track(page: Page, index: usize, t: &Track, ctx: &Context) -> Dialog {
         Self::new(
             Target::Row(page, index),
             format!("{} {}", t.artist, t.title),
-            if t.source == "sc" { 2 } else { 0 },
+            ALL,
             ctx,
         )
     }
@@ -43,12 +53,12 @@ impl Picker {
         Self::new(
             Target::Playback,
             format!("{} {}", t.artist, t.title),
-            2,
+            if t.source == "sc" { ALL } else { 2 },
             ctx,
         )
     }
     pub fn from_import(&self) -> bool {
-        matches!(self.target, Target::Missing(_))
+        matches!(self.target, Target::Missing(_) | Target::Preview(_))
     }
     fn search(&mut self, ctx: &Context) {
         let query = self.query.trim().to_owned();
@@ -82,9 +92,9 @@ impl Picker {
             }
         }
         ui.horizontal_wrapped(|ui| {
-            for i in [0, 2, 1, 3, 4] {
+            for i in [ALL, 0, 2, 5, 1, 3, 4] {
                 if ui
-                    .selectable_value(&mut self.source, i, SOURCES[i])
+                    .selectable_value(&mut self.source, i, tr(SOURCES[i]))
                     .changed()
                 {
                     self.search(ui.ctx())
@@ -94,6 +104,8 @@ impl Picker {
         ui.horizontal(|ui| {
             let field = ui.add(
                 TextEdit::singleline(&mut self.query)
+                    .text_color(C::WHITE)
+                    .font(face(14., true))
                     .margin(vec2(12., 7.))
                     .desired_width(337.),
             );
@@ -160,6 +172,7 @@ impl Picker {
     pub fn apply(&self, app: &mut App, t: Track) {
         match self.target {
             Target::Missing(i) => app.services.fill_missing(i, t),
+            Target::Preview(i) => app.services.replace_preview(i, t),
             Target::Playback => {
                 if let Some(slot) = app.cursor.and_then(|i| app.queue.get_mut(i)) {
                     *slot = t.clone()

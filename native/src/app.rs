@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Page {
     Home,
     Search,
@@ -17,9 +17,23 @@ pub enum Page {
     List(usize),
     Queue,
 }
+#[derive(serde::Serialize, serde::Deserialize)]
+struct LocalSession {
+    page: Page,
+    solo: bool,
+    studio: bool,
+    query: String,
+    results: Vec<Track>,
+    queue: Vec<Track>,
+    cursor: Option<usize>,
+    shuffled: HashSet<usize>,
+    current: Track,
+    position: f64,
+}
 pub enum Dialog {
     Replace(Box<crate::ui::replace::Picker>),
-    Login(Track),
+    Network,
+    Unavailable(Track, String),
     CacheReport,
     Create(Option<Track>),
     Rename(usize),
@@ -29,6 +43,7 @@ pub enum Dialog {
     Import,
 }
 enum Event {
+    Probe(Res<Vec<(String, String)>>),
     Cached(Track, Res<PathBuf>),
     Results(u64, Res<Vec<Track>>),
     Audio(u64, Res<PathBuf>),
@@ -36,6 +51,10 @@ enum Event {
     Cover(String, Option<image::RgbaImage>),
 }
 pub struct App {
+    resume: f64,
+    pub proxy_input: String,
+    pub checking: bool,
+    pub report: Vec<(String, String)>,
     pub cache: Option<CacheJob>,
     pub solo: bool,
     pub services: crate::services::Services,
@@ -97,9 +116,18 @@ impl App {
             });
         }
         let library = Library::read();
+        network(library.proxy_port, library.fallback);
         crate::lang::set(library.english);
         let current = library.last.clone();
         let mut app = Self {
+            resume: 0.,
+            proxy_input: if library.proxy_port == 0 {
+                String::new()
+            } else {
+                library.proxy_port.to_string()
+            },
+            checking: false,
+            report: vec![],
             cache: None,
             solo: false,
             services: crate::services::Services::new(),
@@ -140,11 +168,55 @@ impl App {
             pending_save: None,
         };
         app.queue = app.tracks();
+        if let Some(session) = std::fs::read(data().join("session.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice::<LocalSession>(&b).ok())
+        {
+            app.page = match session.page {
+                Page::List(n) if n >= app.library.lists.len() => Page::Liked,
+                page => page,
+            };
+            app.studio = session.studio;
+            app.solo = session.solo;
+            app.query = session.query;
+            app.results = session.results;
+            app.queue = session.queue;
+            app.cursor = session.cursor.filter(|&i| i < app.queue.len());
+            app.shuffled = session
+                .shuffled
+                .into_iter()
+                .filter(|&i| i < app.queue.len())
+                .collect();
+            app.current = session.current;
+            app.resume = session.position.clamp(0., app.current.duration as f64);
+        }
+        let current = app.current.clone();
         app.deck.spectrum.eq.set(app.library.eq);
         app.deck.duration = current.duration as f64;
         app.request_cover(&current);
         app.load_lyrics();
         app
+    }
+    pub fn save_session(&self) {
+        let state = LocalSession {
+            page: self.page,
+            solo: self.solo,
+            studio: self.studio,
+            query: self.query.clone(),
+            results: self.results.clone(),
+            queue: self.queue.clone(),
+            cursor: self.cursor,
+            shuffled: self.shuffled.clone(),
+            current: self.current.clone(),
+            position: self.pos(),
+        };
+        let folder = data();
+        let temp = folder.join(format!("session-{}.tmp", std::process::id()));
+        if let Ok(bytes) = serde_json::to_vec(&state) {
+            if std::fs::write(&temp, bytes).is_ok() {
+                let _ = std::fs::rename(temp, folder.join("session.json"));
+            }
+        }
     }
     fn job(&self, f: impl FnOnce() -> Event + Send + 'static) {
         let tx = self.tx.clone();
@@ -203,7 +275,26 @@ impl App {
             return;
         }
         let source = self.library.source;
-        self.job(move || Event::Results(id, catalog::search(&q, source)));
+        let fallback = self.library.fallback;
+        self.job(move || {
+            let result = catalog::search(&q, source);
+            if fallback
+                && matches!(source, 0 | 2 | 5)
+                && result.as_ref().map_or(true, |v| v.is_empty())
+                && !q.contains("://")
+            {
+                return Event::Results(id, catalog::search(&q, ALL));
+            }
+            Event::Results(id, result)
+        });
+    }
+    pub fn check_network(&mut self) {
+        if self.checking {
+            return;
+        }
+        self.checking = true;
+        self.report.clear();
+        self.job(|| Event::Probe(catalog::probe()))
     }
     pub fn liked(&self, t: &Track) -> bool {
         self.library.liked.iter().any(|x| x.same(t))
@@ -316,6 +407,20 @@ impl App {
         self.cursor = Some(index);
         self.shuffled.clear();
     }
+    pub fn shuffle_play(&mut self) {
+        let tracks = self.tracks();
+        if let Some(index) = next_index(tracks.len(), None, 1, true, Some(&mut HashSet::new())) {
+            self.library.shuffle = true;
+            if self.library.repeat == Repeat::One {
+                self.library.repeat = Repeat::Off;
+            }
+            self.select_queue(tracks, index);
+            self.start(self.queue[index].clone());
+            self.dirty();
+        } else {
+            self.notify("Список пуст")
+        }
+    }
     pub fn play(&mut self, t: Track, queue: Vec<Track>) {
         self.cursor = queue.iter().position(|item| item.same(&t));
         self.queue = queue;
@@ -323,6 +428,7 @@ impl App {
         self.start(t)
     }
     pub fn start(&mut self, t: Track) {
+        self.resume = 0.;
         self.deck.stop();
         self.audio_id += 1;
         let id = self.audio_id;
@@ -346,7 +452,7 @@ impl App {
             .sink
             .as_ref()
             .map(|s| s.get_pos().as_secs_f64())
-            .unwrap_or(0.)
+            .unwrap_or(self.resume)
     }
     pub fn toggle(&mut self) {
         if self.busy {
@@ -361,12 +467,16 @@ impl App {
                 s.pause()
             }
         } else {
-            self.start(self.current.clone())
+            let resume = self.resume;
+            self.start(self.current.clone());
+            self.resume = resume;
         }
     }
     pub fn seek(&mut self, pos: f64) {
         let time = pos.clamp(0., self.deck.duration);
-        if !self.deck.seek(time) {
+        if self.deck.sink.is_none() && self.deck.duration > 0. {
+            self.resume = time;
+        } else if !self.deck.seek(time) {
             self.notify("Сначала запустите трек")
         }
     }
@@ -446,6 +556,10 @@ impl App {
     pub fn update(&mut self) {
         while let Ok(event) = self.rx.try_recv() {
             match event {
+                Event::Probe(result) => {
+                    self.checking = false;
+                    self.report = result.unwrap_or_else(|e| vec![("Python".into(), e)]);
+                }
                 Event::Cached(t, result) => {
                     if let (Some(job), Err(reason)) = (&mut self.cache, result) {
                         job.failed.push((t, reason))
@@ -461,8 +575,21 @@ impl App {
                 }
                 Event::Audio(id, result) if id == self.audio_id => {
                     self.busy = false;
-                    match result.and_then(|path| self.deck.open(&path, self.library.volume)) {
+                    let origin = result.as_ref().ok().map(|p| audio_origin(p));
+                    match result
+                        .and_then(|path| self.deck.open(&path, self.library.volume, self.resume))
+                    {
                         Ok(()) => {
+                            self.resume = 0.;
+                            if matches!(self.current.source.as_str(), "yt" | "sc" | "bc") {
+                                if let Some(other) = origin.filter(|s| *s != self.current.origin())
+                                {
+                                    self.notify(format!(
+                                        "{}: {other}",
+                                        crate::lang::tr("Резервный источник")
+                                    ))
+                                }
+                            }
                             self.current.duration = self.deck.duration.round() as u64;
                             if self.current.source == "file" {
                                 for t in &mut self.library.files {
@@ -479,10 +606,11 @@ impl App {
                         }
                         Err(msg) => {
                             self.error = msg.clone();
-                            if msg == "YouTube требует входа для этой записи."
+                            if matches!(self.current.source.as_str(), "yt" | "sc" | "bc")
                                 && self.dialog.is_none()
+                                && msg != "Нет устройства воспроизведения"
                             {
-                                self.dialog = Some(Dialog::Login(self.current.clone()))
+                                self.dialog = Some(Dialog::Unavailable(self.current.clone(), msg))
                             } else {
                                 self.notify(msg)
                             }
@@ -557,6 +685,7 @@ pub struct CacheJob {
 }
 impl Drop for App {
     fn drop(&mut self) {
+        self.save_session();
         let _ = self.library.save();
     }
 }
@@ -586,10 +715,9 @@ fn next_index(
                 }
             }
         }
-        let seed = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .subsec_nanos() as usize;
+        // Windows clock ticks can all be multiples of the playlist length.
+        use std::hash::{BuildHasher, RandomState};
+        let seed = RandomState::new().hash_one(n) as usize;
         return (0..n)
             .filter(|i| !seen.contains(i))
             .nth(seed % (n - seen.len()));

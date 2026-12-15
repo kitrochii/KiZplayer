@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parent
 BASE = Path(os.environ.get("LOCALAPPDATA") or os.environ.get("XDG_DATA_HOME") or Path.home()/".local/share")
 CACHE = Path(os.environ.get("KIZ_DATA", BASE/"KiZplayer")) / "Music"
 ENCODER = ROOT / "tools" / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg")
+NODE = ROOT / "tools" / ("node.exe" if os.name == "nt" else "node")
 TYPES = {"webm": "audio/webm", "m4a": "audio/mp4"}
 LOCKS = [threading.Lock() for _ in range(32)]
 SLOTS = threading.BoundedSemaphore(2)
@@ -23,7 +24,7 @@ class Unavailable(Exception):
 
 def store_audio(path, stem, quality):
     """Keep compatible originals; convert Opus and cap new cache entries when requested."""
-    if path.suffix == ".webm" or quality in ("64","96"):
+    if path.suffix not in (".m4a",".mp3") or quality in ("64","96"):
         encoded=path.parent/"converted.m4a"
         subprocess.run([str(ENCODER) if ENCODER.is_file() else "ffmpeg", "-nostdin","-v","error",
                         "-i",str(path),"-vn","-c:a","aac","-b:a",
@@ -60,7 +61,7 @@ def download(video, quality=None):
             args = [sys.executable, "-B", "-m", "yt_dlp",
                     "--ignore-config", "--no-playlist", "--quiet", "--no-warnings",
                     "--socket-timeout", "10", "--retries", "1", "--extractor-retries", "1",
-                    "--js-runtimes", "node", "--max-filesize", "100M",
+                    "--js-runtimes", "node:"+str(NODE) if NODE.is_file() else "node", "--max-filesize", "100M",
                     "-f", "bestaudio[ext=m4a]/bestaudio[ext=webm]",
                     "-o", "track.%(ext)s", "https://music.youtube.com/watch?v=" + video]
             if ENCODER.is_file():
@@ -70,6 +71,15 @@ def download(video, quality=None):
             result = subprocess.run(args, cwd=tmp, env=env, capture_output=True, timeout=85,
                                     creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
             if result.returncode:
+                details = result.stderr.lower()
+                if b"certificate_verify_failed" in details:
+                    raise Unavailable("tls")
+                if b"proxy" in details and b"connect" in details:
+                    raise Unavailable("proxy")
+                if b"timed out" in details:
+                    raise Unavailable("timeout")
+                if b"http error 403" in details:
+                    raise Unavailable("403")
                 if any(key in result.stderr.lower() for key in (b"sign in",b"login_required",b"login required",b"requires authentication")):
                     raise Unavailable("YouTube требует входа для этой записи.")
                 raise Unavailable("YouTube не отдал аудиодорожку.")

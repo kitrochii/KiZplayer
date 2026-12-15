@@ -5,11 +5,32 @@ use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
     process::Command,
+    sync::atomic::{AtomicBool, AtomicU16, Ordering},
     time::Duration,
 };
 
 pub type Res<T> = Result<T, String>;
-pub const SOURCES: [&str; 5] = ["YouTube Music", "Audius", "SoundCloud", "Deezer", "iTunes"];
+pub const SOURCES: [&str; 7] = [
+    "YouTube Music",
+    "Audius",
+    "SoundCloud",
+    "Deezer",
+    "iTunes",
+    "Bandcamp",
+    "Все каталоги",
+];
+pub const ALL: usize = 6;
+static PROXY: AtomicU16 = AtomicU16::new(0);
+static FALLBACK: AtomicBool = AtomicBool::new(true);
+pub fn network(port: u16, fallback: bool) {
+    PROXY.store(port, Ordering::Relaxed);
+    FALLBACK.store(fallback, Ordering::Relaxed);
+}
+pub fn music_command() -> Command {
+    let mut cmd = python();
+    cmd.env("KIZ_HTTP_PORT", PROXY.load(Ordering::Relaxed).to_string());
+    cmd
+}
 pub fn root() -> PathBuf {
     let path = std::env::current_exe()
         .unwrap()
@@ -75,6 +96,7 @@ impl Track {
         let id = self.safe_id();
         Some(match self.source.as_str(){
             "yt"=>format!("https://music.youtube.com/watch?v={id}"),
+            "bc" if self.url.strip_prefix("https://").and_then(|v|v.split_once('/')).is_some_and(|(host,path)|host.ends_with(".bandcamp.com") && host.bytes().all(|c|c.is_ascii_alphanumeric()||matches!(c,b'.'|b'-')) && path.starts_with("track/"))=>self.url.clone(),
             "it"=>format!("https://music.apple.com/song/{id}"),
             "dz"=>format!("https://www.deezer.com/track/{id}"),
             "sc" if self.url.starts_with("https://soundcloud.com/")=>self.url.clone(),
@@ -95,6 +117,7 @@ impl Track {
             "yt" => "YouTube Music",
             "au" => "Audius",
             "sc" => "SoundCloud",
+            "bc" => "Bandcamp",
             "dz" => "Deezer · превью",
             "it" => "iTunes · превью",
             "demo" => "KiZplayer",
@@ -157,11 +180,29 @@ impl Track {
             return Some(root().join("web/api/media/Barry_Dylan.m4a"));
         }
         let p = data().join("Music");
-        if self.source == "sc" {
-            return ["m4a", "mp3"]
+        if matches!(self.source.as_str(), "sc" | "yt" | "bc") {
+            let stem = if self.source == "yt" {
+                self.safe_id()
+            } else {
+                format!("{}-{}", self.source, self.safe_id())
+            };
+            let direct = ["m4a", "mp3"]
                 .iter()
-                .map(|ext| p.join(format!("sc-{}.{ext}", self.safe_id())))
-                .find(|p| p.is_file());
+                .map(|ext| p.join(format!("{stem}.{ext}")))
+                .find(|p| p.metadata().is_ok_and(|m| m.is_file() && m.len() > 0));
+            if direct.is_some() || !FALLBACK.load(Ordering::Relaxed) {
+                return direct;
+            }
+            let alt = fs::read_to_string(self.alt_file()).ok()?;
+            if !alt
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+                || !(alt.ends_with(".mp3") || alt.ends_with(".m4a"))
+            {
+                return None;
+            }
+            let path = p.join(alt);
+            return path.is_file().then_some(path);
         }
         let file = if self.source == "demo" {
             p.join("first-light.wav")
@@ -173,6 +214,24 @@ impl Track {
             p.join(format!("{}.m4a", self.safe_id()))
         };
         file.is_file().then_some(file)
+    }
+    fn alt_file(&self) -> PathBuf {
+        data()
+            .join("Music")
+            .join(format!("{}-{}.alt", self.source, self.safe_id()))
+    }
+}
+pub fn audio_origin(path: &Path) -> &'static str {
+    let name = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
+    if name.starts_with("sc-") {
+        "SoundCloud"
+    } else if name.starts_with("bc-") {
+        "Bandcamp"
+    } else {
+        "YouTube Music"
     }
 }
 #[derive(Clone, Serialize, Deserialize)]
@@ -205,6 +264,8 @@ impl Repeat {
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
 pub struct Library {
+    pub proxy_port: u16,
+    pub fallback: bool,
     pub eq: [i8; 5],
     pub quality: u8,
     pub animations: bool,
@@ -237,6 +298,8 @@ impl Default for Library {
     fn default() -> Self {
         Self {
             english: false,
+            proxy_port: 0,
+            fallback: true,
             eq: [0; 5],
             quality: 0,
             zoom: 1.,
@@ -255,7 +318,7 @@ impl Default for Library {
             align: 1,
             flip: false,
             art: 0,
-            source: 0,
+            source: ALL,
             shuffle: false,
             repeat: Repeat::Off,
             tint: 0,
@@ -323,8 +386,39 @@ pub fn python() -> Command {
         tool_command("runtime/bin/python3", "python3")
     }
 }
+pub fn explanation(code: &str) -> &'static str {
+    match code {
+        "OK" => "OK",
+        "login" => "YouTube требует входа для этой записи.",
+        "tls" => "Ошибка TLS: проверьте дату и сертификаты",
+        "dns" => "Не удалось найти сервер DNS",
+        "proxy" => "Нет соединения с прокси",
+        "timeout" => "Сервер не ответил вовремя",
+        "403" => "Сервис ограничил доступ (403)",
+        "429" => "Слишком много запросов (429)",
+        "disk" => "Нет доступа к кэшу",
+        "ffmpeg" => "Ошибка обработки аудио FFmpeg",
+        "empty" => "Ничего не найдено",
+        "missing" => "Компонент не запускается",
+        _ => "Источник: трек недоступен",
+    }
+}
+pub fn probe() -> Res<Vec<(String, String)>> {
+    let report = yt(&["probe", "test"])?;
+    Ok(report
+        .as_object()
+        .ok_or("Каталог недоступен")?
+        .iter()
+        .map(|(name, code)| {
+            (
+                name.clone(),
+                explanation(code.as_str().unwrap_or_default()).to_string(),
+            )
+        })
+        .collect())
+}
 fn yt(args: &[&str]) -> Res<Value> {
-    let out = python()
+    let out = music_command()
         .args(["-B", "-X", "utf8"])
         .arg(root().join("native/youtube.py"))
         .args(args)
@@ -339,10 +433,12 @@ fn yt(args: &[&str]) -> Res<Value> {
     )
     .map_err(|_| "Адаптер музыки не ответил. Проверьте папку runtime.")?;
     if let Some(msg) = v["error"].as_str() {
-        return Err(if args[0].starts_with("sc-") {
+        return Err(if msg != "unavailable" || args[0] == "resolve" {
+            explanation(msg).into()
+        } else if args[0].starts_with("sc-") {
             "SoundCloud: запись или поиск недоступны".into()
-        } else if msg.starts_with("YouTube") {
-            msg.into()
+        } else if matches!(args[0], "combined" | "bandcamp") {
+            "Каталог недоступен".into()
         } else {
             "YouTube Music не ответил".into()
         });
@@ -358,6 +454,17 @@ fn val(v: &Value) -> String {
     v.as_str().unwrap_or_default().to_owned()
 }
 pub fn search(q: &str, source: usize) -> Res<Vec<Track>> {
+    if source == ALL || source == 5 {
+        return serde_json::from_value(yt(&[
+            if source == ALL {
+                "combined"
+            } else {
+                "bandcamp"
+            },
+            q,
+        ])?)
+        .map_err(|_| "Не удалось прочитать каталог".into());
+    }
     if source == 2 {
         return serde_json::from_value(yt(&["sc-search", q])?)
             .map_err(|_| "Ошибка поиска SoundCloud".into());
@@ -456,20 +563,32 @@ pub fn download(t: &Track, quality: u8) -> Res<PathBuf> {
     if t.source == "demo" {
         return crate::demo::audio();
     }
-    if t.source == "yt" || t.source == "sc" {
+    if matches!(t.source.as_str(), "yt" | "sc" | "bc") {
         let file = PathBuf::from(val(&yt(&[
-            if t.source == "sc" {
-                "sc-audio"
-            } else {
-                "audio"
-            },
-            &t.id,
+            "resolve",
+            &serde_json::to_string(t).map_err(|_| "Ошибка кэша")?,
             match quality {
                 1 => "96",
                 2 => "64",
                 _ => "best",
             },
+            if FALLBACK.load(Ordering::Relaxed) {
+                "auto"
+            } else {
+                "only"
+            },
         ])?));
+        if !file.is_file() {
+            return Err("Ошибка кэша".into());
+        }
+        if audio_origin(&file) != t.origin()
+            || (t.source == "sc"
+                && file.file_stem().and_then(|s| s.to_str()) != Some(&format!("sc-{}", t.id)))
+        {
+            if let Some(name) = file.file_name().and_then(|n| n.to_str()) {
+                let _ = fs::write(t.alt_file(), name);
+            }
+        }
         return Ok(file);
     }
     let dir = data().join("Music");
@@ -561,6 +680,7 @@ pub fn cover(t: &Track, custom: Option<PathBuf>) -> Option<image::RgbaImage> {
             match t.source.as_str() {
                 "yt" => "yt",
                 "sc" => "sc",
+                "bc" => "bc",
                 "it" => "it",
                 "dz" => "dz",
                 _ => "au",

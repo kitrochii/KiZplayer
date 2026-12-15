@@ -7,6 +7,7 @@ are listed in native/Cargo.toml and Cargo.lock in the source repository.
 
 The portable package includes CPython 3.12.10 (see runtime/LICENSE.txt),
 ytmusicapi, yt-dlp, Telethon and dependencies (see media_lib/*.dist-info).
+Node.js v22.24.0 is bundled for yt-dlp (tools/NODE-LICENSE.txt, https://nodejs.org/).
 FFmpeg is a separate, unmodified executable, Gyan.dev essentials build 9.0.2,
 distributed via imageio-ffmpeg 0.8.2, licensed under GPL v3 or later.
 License: tools/COPYING.GPLv3. FFmpeg is invoked as a command-line process.

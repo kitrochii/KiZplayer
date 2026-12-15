@@ -10,7 +10,7 @@ pub struct Deck {
     pub spectrum: crate::spectrum::Spectrum,
 }
 impl Deck {
-    pub fn open(&mut self, path: &Path, volume: f32) -> Res<()> {
+    pub fn open(&mut self, path: &Path, volume: f32, resume: f64) -> Res<()> {
         let file = File::open(path).map_err(|_| "Файл не найден")?;
         let decoder = Decoder::try_from(file).map_err(|_| "Формат записи не поддерживается")?;
         if self.stream.is_none() {
@@ -24,7 +24,15 @@ impl Deck {
             self.duration = time.as_secs_f64()
         }
         sink.set_volume(volume);
+        let seek = resume > 0. && resume < self.duration;
+        if seek {
+            sink.pause();
+        }
         sink.append(self.spectrum.tap(decoder));
+        if seek {
+            let _ = sink.try_seek(Duration::from_secs_f64(resume));
+            sink.play();
+        }
         self.sink = Some(sink);
         Ok(())
     }

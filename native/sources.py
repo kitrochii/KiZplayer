@@ -1,0 +1,188 @@
+"""Short-lived public catalog search, playback failover and connection checks."""
+import html
+import json
+import re
+import subprocess
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import requests
+import music_cache
+from live import search as yt_search
+from playlists import norm, score, song
+from youtube import soundcloud
+
+BC_SEARCH = "https://bandcamp.com/api/bcsearch_public_api/1/autocomplete_elastic"
+BC_LINK = re.compile(r"https://[a-z0-9-]+\.bandcamp\.com/track/[\w-]+/?")
+NAMES = {"sc":"SoundCloud", "yt":"YouTube Music", "bc":"Bandcamp"}
+
+
+def reason(error):
+    text = str(error).lower()
+    if "требует входа" in text or "sign in" in text:
+        return "login"
+    if "proxy" in text:
+        return "proxy"
+    if "certificate" in text or "tls" in text or "ssl:" in text:
+        return "tls"
+    if any(s in text for s in ("getaddrinfo", "name resolution", "resolve host")):
+        return "dns"
+    if "timed out" in text or "timeout" in text or isinstance(error, subprocess.TimeoutExpired):
+        return "timeout"
+    if "429" in text:
+        return "429"
+    if "403" in text or "not available in your country" in text:
+        return "403"
+    if isinstance(error, PermissionError):
+        return "disk"
+    if isinstance(error, subprocess.CalledProcessError) or "ffmpeg" in text:
+        return "ffmpeg"
+    return "unavailable"
+
+
+def bandcamp(query):
+    response = requests.post(BC_SEARCH, json={"search_text":query, "search_filter":"t",
+                                            "full_page":True}, timeout=(5,10))
+    response.raise_for_status()
+    items = []
+    for row in response.json()["auto"]["results"]:
+        url = row.get("item_url_path") or ""
+        if row.get("type")!="t" or not BC_LINK.fullmatch(url):
+            continue
+        image = row.get("img") or ""
+        items.append(dict(source="bc", id=str(row["id"]), artist=row["band_name"],
+                          title=row["name"], url=url, duration=0,
+                          image=image if image.startswith("https://") else ""))
+    return items
+
+
+def bc_audio(track, quality):
+    key, url = track["id"], track["url"]
+    if not re.fullmatch(r"[0-9]{1,20}",key) or not BC_LINK.fullmatch(url):
+        raise ValueError("track")
+    response = requests.get(url, timeout=(5,12))
+    response.raise_for_status()
+    match = re.search(r'data-tralbum="([^"]+)"', response.text)
+    if not match:
+        raise ValueError("stream")
+    tracks = json.loads(html.unescape(match[1]))["trackinfo"]
+    entry = next(t for t in tracks if str(t["track_id"])==key)
+    media = (entry.get("file") or {}).get("mp3-128","")
+    if not media.startswith("https://") or not (urlsplit(media).hostname or "").endswith(".bcbits.com"):
+        raise ValueError("stream")
+    with tempfile.TemporaryDirectory(dir=music_cache.CACHE) as tmp:
+        path = Path(tmp)/"track.mp3"
+        with requests.get(media, stream=True, timeout=(5,15)) as audio, path.open("wb") as dest:
+            audio.raise_for_status()
+            if not audio.headers.get("Content-Type","").startswith("audio/"):
+                raise ValueError("audio")
+            for block in audio.iter_content(65536):
+                if dest.tell()+len(block)>120_000_000:
+                    raise ValueError("size")
+                dest.write(block)
+            if not dest.tell():
+                raise ValueError("empty")
+        return music_cache.store_audio(path,"bc-"+key,quality)
+
+
+def lookup(source, query):
+    if source=="yt":
+        return yt_search("yt",query)
+    if source=="sc":
+        return soundcloud("sc-search",query)
+    return bandcamp(query)
+
+
+def collect(query, exclude=None):
+    errors, items = [], []
+    with ThreadPoolExecutor(3) as pool:
+        jobs = [pool.submit(lookup,s,query) for s in NAMES if s!=exclude]
+        for job in jobs:
+            try:
+                items.extend(job.result())
+            except Exception as exc:
+                errors.append(exc)
+    if not items and len(errors)==len(jobs):
+        raise errors[0]
+    return items
+
+
+def search(query):
+    if urlsplit(query).hostname in ("youtube.com","youtu.be","www.youtube.com","music.youtube.com","m.youtube.com"):
+        return lookup("yt",query)
+    words = set(norm(query).split())
+    def relevance(t):
+        tokens = set(norm(t["artist"]+" "+t["title"]).split())
+        common = len(words & tokens)
+        return (common, common/max(1,len(tokens)), t["source"]=="sc")
+    return sorted(collect(query), key=relevance, reverse=True)[:80]
+
+
+def fetch(track, quality):
+    source, key = track["source"], track["id"]
+    if source not in NAMES or not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}",key):
+        raise ValueError("track")
+    stem = key if source=="yt" else source+"-"+key
+    for ext in (".m4a",".mp3"):
+        path = music_cache.CACHE/(stem+ext)
+        if path.is_file() and path.stat().st_size:
+            return path
+    if source=="yt":
+        return music_cache.download(key,quality)
+    if source=="sc":
+        return Path(soundcloud("sc-audio",key,quality=quality,url=track.get("url","")))
+    return bc_audio(track,quality)
+
+
+def resolve(track, quality, auto):
+    music_cache.CACHE.mkdir(parents=True,exist_ok=True)
+    try:
+        return str(fetch(track,quality))
+    except Exception as original:
+        if not auto or reason(original) in ("disk","proxy","ffmpeg"):
+            raise
+        row = song(track["artist"],track["title"],track["duration"])
+        try:
+            options = collect(f"{row[0]} {row[1]}",None if track["source"]=="sc" else track["source"])
+        except Exception:
+            raise original
+        attempts = 0
+        for candidate in sorted(options,key=lambda t:score(row,t),reverse=True):
+            if (candidate["source"],candidate["id"])==(track["source"],track["id"]):
+                continue
+            if score(row,candidate)<0.93 or norm(candidate["title"])!=norm(row[1]):
+                continue
+            if attempts >= 3:
+                break
+            attempts += 1
+            try:
+                return str(fetch(candidate,quality))
+            except Exception:
+                continue
+        raise original
+
+
+def probe():
+    # This process handles only this request. Never count an existing cache hit as a network success.
+    def check(source):
+        try:
+            items = lookup(source,"Пилот Фобии" if source=="bc" else "greyrock фобии")
+            if not items:
+                return "empty"
+            fetch(items[0],"best")
+            return "OK"
+        except Exception as exc:
+            return reason(exc)
+    with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(3) as pool:
+        music_cache.CACHE = Path(tmp)
+        results = dict(zip(NAMES.values(),pool.map(check,NAMES)))
+    for name,binary,flag in (("Node.js",music_cache.NODE,"--version"),("FFmpeg",music_cache.ENCODER,"-version")):
+        try:
+            subprocess.run([binary,flag],capture_output=True,timeout=6,check=True,
+                           creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+            results[name]="OK"
+        except (OSError,subprocess.SubprocessError):
+            results[name]="missing"
+    return results

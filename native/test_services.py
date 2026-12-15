@@ -11,6 +11,18 @@ import cloud
 
 
 class ServiceTests(unittest.TestCase):
+    def test_audio_fallback(self):
+        import sources
+        track = dict(source="sc",id="1",artist="greyrock",title="фобии",duration=107)
+        options = [track,dict(track,id="2",title="фобии (remix)"),dict(track,id="3")]
+        with patch.object(sources,"collect",return_value=options) as search, \
+             patch.object(sources,"fetch",side_effect=[ValueError("403"),ValueError("403"),"audio"]) as fetch:
+            with self.assertRaises(ValueError):
+                sources.resolve(track,"best",False)
+            search.assert_not_called()
+            self.assertEqual(sources.resolve(track,"best",True),"audio")
+            self.assertEqual([call.args[0]["id"] for call in fetch.call_args_list],["1","1","3"])
+
     def test_vk_public_audio(self):
         html = '<div data-audio="[1,2,3,&quot;Song&quot;,&quot;Artist&quot;,145]"></div>'
         self.assertEqual(playlists.vk(html)[1][0][:3], ("Artist","Song",145))
