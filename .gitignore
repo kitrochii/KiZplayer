@@ -1,0 +1,14 @@
+/*
+!/.gitignore
+!/native/
+!/live.py
+!/music_cache.py
+!/player.ico
+!/README.md
+!/RELEASE.md
+!/docs/
+!/packaging/
+**/__pycache__/
+**/target/
+*.pyc
+*.part

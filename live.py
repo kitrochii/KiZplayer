@@ -1,0 +1,151 @@
+import json
+import re
+import sys
+import webbrowser
+import music_cache
+from functools import lru_cache
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT / "lib"))
+import requests
+from ytmusicapi import YTMusic
+
+ADDRESS = ("127.0.0.1", 18761)
+HOST = "%s:%d" % ADDRESS
+URL = "http://" + HOST
+
+
+class Session(requests.Session):
+    def request(self, *args, **kwargs):
+        kwargs["timeout"] = (5, 12)
+        return super().request(*args, **kwargs)
+
+
+def youtube():
+    return YTMusic(requests_session=Session())
+
+
+def track(t):
+    pic = (t.get("thumbnails") or [{}])[-1].get("url", "")
+    return dict(id=t["videoId"], source="yt", title=t["title"],
+                artist=t["artists"][0]["name"], duration=t.get("duration_seconds") or 0,
+                image=re.sub(r"=w\d+-h\d+", "=w480-h480", pic))
+
+
+@lru_cache(60)
+def search(source, query):
+    url = urlsplit(query)
+    if url.hostname in ("youtu.be", "youtube.com", "www.youtube.com", "music.youtube.com", "m.youtube.com"):
+        params = parse_qs(url.query)
+        video = url.path.strip("/") if url.hostname == "youtu.be" else params.get("v", [""])[0]
+        if re.fullmatch(r"[\w-]{11}", video):
+            t = youtube().get_song(video)["videoDetails"]
+            return [dict(id=video, source="yt", title=t["title"], artist=t["author"].removesuffix(" - Topic"),
+                         duration=int(t["lengthSeconds"]), image=t["thumbnail"]["thumbnails"][-1]["url"])]
+        playlist = params.get("list", [""])[0]
+        if re.fullmatch(r"[\w-]+", playlist):
+            return [track(t) for t in youtube().get_playlist(playlist, limit=100)["tracks"][:100]
+                    if t.get("videoId") and t.get("artists")]
+        return []
+    if source == "yt":
+        return [track(t) for t in youtube().search(query, filter="songs", limit=20)
+                if t.get("videoId") and t.get("artists") and t.get("isAvailable", True)]
+    response = requests.get("https://api.audius.co/v1/tracks/search", params={"query":query, "limit":25}, timeout=12)
+    response.raise_for_status()
+    return [dict(id=t["id"], source="au", title=t["title"], artist=t["user"]["name"],
+                 duration=t["duration"], image=(t.get("artwork") or {}).get("480x480", ""))
+            for t in response.json()["data"] if t.get("is_streamable") and not t.get("is_stream_gated")]
+
+
+def norm(s):
+    return re.sub(r"[\W_]", "", s.casefold())
+
+
+@lru_cache(150)
+def lyrics(video, title, artist, duration):
+    plain = None
+    if re.fullmatch(r"[\w-]{11}", video):
+        try:
+            yt = youtube()
+            key = yt.get_watch_playlist(video, limit=1).get("lyrics")
+            data = key and yt.get_lyrics(key, timestamps=True)
+            if data and data["lyrics"]:
+                if data["hasTimestamps"]:
+                    return dict(source="YouTube Music", lines=[[l.start_time/1000, l.text] for l in data["lyrics"]])
+                plain = dict(source="YouTube Music", text=data["lyrics"])
+        except Exception as exc:
+            print("YouTube lyrics:", exc)
+    try:
+        r = requests.get("https://lrclib.net/api/search", params={"track_name":title, "artist_name":artist},
+                         headers={"User-Agent":"KiZplayer/1.0 (local player)"}, timeout=10)
+        r.raise_for_status()
+        matches = [t for t in r.json() if norm(t["trackName"]) == norm(title)
+                   and norm(t["artistName"]) == norm(artist)]
+        for t in sorted(matches, key=lambda x: abs((x["duration"] or 0)-duration)):
+            if t["syncedLyrics"] and duration and abs((t["duration"] or 0)-duration) <= 3:
+                return dict(source="LRCLIB", lrc=t["syncedLyrics"])
+            if not plain and t["plainLyrics"]:
+                plain = dict(source="LRCLIB", text=t["plainLyrics"])
+    except requests.RequestException:
+        if not plain:
+            raise
+    return plain or {}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def send(self, body, mime="application/json", status=200):
+        self.send_response(status)
+        self.send_header("Content-Type", mime+"; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if self.headers.get("Host") != HOST or self.headers.get("Sec-Fetch-Site") == "cross-site":
+            return self.send_error(403)
+        u = urlsplit(self.path)
+        q = {k:v[0][:500] for k,v in parse_qs(u.query).items()}
+        files = {"/":("index.html","text/html"), "/style.css":("style.css","text/css"),
+                 "/app.js":("app.js","text/javascript")}
+        try:
+            if u.path in files:
+                file, mime = files[u.path]
+                return self.send((ROOT/file).read_bytes(), mime)
+            if u.path == "/yt-audio":
+                return music_cache.serve(self, q.get("id", ""))
+            if u.path == "/search":
+                value = search(q["source"], q["q"])
+            elif u.path == "/lyrics":
+                args = (q.get("id",""), q["title"], q.get("artist",""), int(q["duration"]))
+                value = lyrics.__wrapped__(*args) if q.get("refresh") else lyrics(*args)
+            elif u.path == "/health":
+                value = "KiZplayer Live"
+            else:
+                return self.send_error(404)
+            self.send(json.dumps(value).encode())
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass
+        except Exception as exc:
+            print(type(exc).__name__, str(exc)[:200])
+            self.send(b"{}",status=502)
+
+
+if __name__ == "__main__":
+    try:
+        server = ThreadingHTTPServer(ADDRESS,Handler)
+    except OSError:
+        if requests.get(URL+"/health", timeout=2).json() != "KiZplayer Live":
+            raise
+        webbrowser.open(URL)
+    else:
+        print("KiZplayer •", URL, "\nЧтобы остановить сервер, закройте это окно.")
+        if "--no-browser" not in sys.argv:
+            webbrowser.open(URL)
+        server.serve_forever()

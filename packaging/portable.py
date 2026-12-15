@@ -1,0 +1,82 @@
+"""Build a Windows portable archive from a prebuilt release binary and clean dependencies."""
+import hashlib
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.request
+import zipfile
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[1]
+dist = root / "dist"
+base = dist / "KiZplayer"
+cache = dist / "downloads"
+archive = dist / "KiZplayer-1.1.0-windows-x64.zip"
+
+
+def digest(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def fetch(url, name, checksum):
+    path = cache / name
+    if not path.exists() or digest(path) != checksum:
+        urllib.request.urlretrieve(url, path)
+    if digest(path) != checksum:
+        raise ValueError("Unexpected checksum for " + name)
+    return path
+
+
+def pip_install(folder, *packages):
+    subprocess.run([sys.executable, "-m", "pip", "install", "--no-compile", "--only-binary=:all:",
+                    "--disable-pip-version-check", "-q", "-t", str(folder), *packages], check=True)
+    shutil.rmtree(folder / "bin", ignore_errors=True)
+    shutil.rmtree(folder / "share", ignore_errors=True)
+
+
+def prepare():
+    if sys.version_info[:2] != (3,12) or sys.platform != "win32":
+        raise SystemExit("Use CPython 3.12 on Windows x64")
+    cache.mkdir(parents=True, exist_ok=True)
+    runtime = fetch("https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip",
+                    "python.zip","4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3")
+    gpl = fetch("https://raw.githubusercontent.com/FFmpeg/FFmpeg/master/COPYING.GPLv3",
+                "COPYING.GPLv3","8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903")
+    if base.exists():
+        shutil.rmtree(base)
+    (base / "tools").mkdir(parents=True)
+    (base / "native").mkdir()
+    with zipfile.ZipFile(runtime) as z:
+        z.extractall(base / "runtime")
+    (base / "runtime/python312._pth").write_text("python312.zip\n.\n../media_lib\n..\n",encoding="ascii")
+    pip_install(base / "media_lib", "-r", str(root / "packaging/requirements.txt"))
+    with tempfile.TemporaryDirectory() as tmp:
+        pip_install(Path(tmp), "imageio-ffmpeg==0.8.2")
+        binary = next((Path(tmp)/"imageio_ffmpeg/binaries").glob("*.exe"))
+        if digest(binary) != "3256173f3f8bffd7df12227c68adf68025edb1832273a9530688a7bb1ed8edec":
+            raise ValueError("Unexpected FFmpeg build")
+        shutil.copyfile(binary,base / "tools/ffmpeg.exe")
+    shutil.copy(gpl,base / "tools")
+
+
+def package():
+    for filename in ["KiZplayer.exe","native/youtube.py","live.py","music_cache.py","RELEASE.md","packaging/NOTICE.txt"]:
+        dest = base / ("NOTICE.txt" if filename.startswith("packaging/") else filename)
+        shutil.copyfile(root / filename,dest)
+    with zipfile.ZipFile(archive,"w",compression=zipfile.ZIP_DEFLATED,compresslevel=6) as z:
+        for p in sorted(base.rglob("*")):
+            if p.is_file() and "__pycache__" not in p.parts:
+                z.write(p,p.relative_to(dist))
+    checksum = digest(archive)
+    (dist/"SHA256SUMS.txt").write_text(checksum+"  "+archive.name+"\n",encoding="ascii")
+    print(archive, archive.stat().st_size,checksum)
+
+
+if __name__=="__main__":
+    if "--reuse" not in sys.argv:
+        prepare()
+    if "--prepare" not in sys.argv:
+        package()

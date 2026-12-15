@@ -1,0 +1,19 @@
+KiZplayer for Windows x64
+https://github.com/kitrochii/KiZplayer
+
+Inspired by ZergonPlayer by NaixZergon: https://player.zergon.win/
+The native renderer and player are written in Rust. Dependencies and versions
+are listed in native/Cargo.toml and Cargo.lock in the source repository.
+
+The portable package includes CPython 3.12.10 (see runtime/LICENSE.txt),
+ytmusicapi, yt-dlp and dependencies (see media_lib/*.dist-info).
+FFmpeg is a separate, unmodified executable, Gyan.dev essentials build 9.0.2,
+distributed via imageio-ffmpeg 0.8.2, licensed under GPL v3 or later.
+License: tools/COPYING.GPLv3. FFmpeg is invoked as a command-line process.
+Sources: https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz
+Build configuration and external libraries: https://www.gyan.dev/ffmpeg/builds/
+https://github.com/GyanD/codexffmpeg
+To inspect the exact configuration run tools\ffmpeg.exe -buildconf.
+
+Music services, lyrics and cover artwork belong to their respective owners.
+No user music library or account credentials are included.
