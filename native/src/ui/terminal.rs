@@ -191,22 +191,45 @@ impl App {
             fill(ui, panel, 16, shade(a, 23, 0.115));
         }
         let h = panel.height();
-        let compact = h < 450.;
+        let compact = h < 425. && panel.width() >= 360.;
         let lyrics_h = (h * 0.16).max(69.);
-        let info_h = (h * 0.155).max(61.);
-        let width = (h - lyrics_h - info_h - 49.).min(panel.width() - 24.);
+        let info_h = (h * 0.155).max(74.);
+        let width = if compact {
+            panel.width() - 38.
+        } else {
+            (h - lyrics_h - info_h - 49.)
+                .max(305.)
+                .min(panel.width() - 38.)
+        };
         let screen = at(panel.center(), width + 7., h - 24.);
         fill(ui, screen, 0, shade(a, 3, 0.064));
         let outer = screen.shrink2(vec2(3.5, 7.));
-        let text_size = (width * 0.036).clamp(10., 14.);
+        let text_size = (width * 0.036).clamp(12.5, 14.);
         let info = rect(outer.left(), outer.bottom() - info_h, width, info_h);
-        let lyric = rect(outer.left(), info.top() - lyrics_h - 13., width, lyrics_h);
-        let cover = rect(
-            outer.left(),
-            outer.top(),
-            width,
-            lyric.top() - outer.top() - 13.,
-        );
+        let (cover, lyric) = if compact {
+            let height = info.top() - outer.top() - 13.;
+            let side = height.min(width * 0.46);
+            (
+                rect(outer.left(), outer.top(), side, height),
+                rect(
+                    outer.left() + side + 10.,
+                    outer.top(),
+                    width - side - 10.,
+                    height,
+                ),
+            )
+        } else {
+            let lyric = rect(outer.left(), info.top() - lyrics_h - 13., width, lyrics_h);
+            (
+                rect(
+                    outer.left(),
+                    outer.top(),
+                    width,
+                    lyric.top() - outer.top() - 13.,
+                ),
+                lyric,
+            )
+        };
         frame(
             ui,
             cover,
@@ -214,7 +237,7 @@ impl App {
             text_size,
             a,
         );
-        let size = (cover.height() - 13.).min(width - 13.);
+        let size = (cover.height() - 13.).min(cover.width() - 13.);
         self.artwork(ui, at(cover.center(), size, size));
         frame(
             ui,
@@ -255,7 +278,7 @@ impl App {
                 a,
             );
         }
-        let ts = if compact { 10. } else { text_size };
+        let ts = text_size;
         let y = info.bottom() - ts * 1.96;
         let times = format!("{}  /  {}", clock(pos), clock(self.deck.duration));
         ui.painter().text(

@@ -36,7 +36,7 @@ fn main() {
         viewport: egui::ViewportBuilder::default()
             .with_title("KiZplayer")
             .with_inner_size([1110., 815.])
-            .with_min_inner_size([780., 610.])
+            .with_min_inner_size([500., 540.])
             .with_icon(egui::IconData {
                 rgba: image.into_raw(),
                 width,

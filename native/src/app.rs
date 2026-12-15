@@ -70,6 +70,8 @@ pub struct App {
     pub report: Vec<(String, String)>,
     pub cache: Option<CacheJob>,
     pub solo: bool,
+    pub narrow_cover: bool,
+    pub zoom_pending: bool,
     pub services: crate::services::Services,
     pub presence: crate::presence::Presence,
     pub tray: crate::tray::Tray,
@@ -149,6 +151,8 @@ impl App {
             report: vec![],
             cache: None,
             solo: false,
+            narrow_cover: false,
+            zoom_pending: true,
             services: crate::services::Services::new(),
             presence: Default::default(),
             tray: crate::tray::Tray::new(ctx.clone()),
@@ -256,6 +260,7 @@ impl App {
         self.ctx.request_repaint_after(Duration::from_secs(4))
     }
     pub fn go(&mut self, page: Page) {
+        self.narrow_cover = false;
         self.solo = false;
         self.page = page;
         self.studio = false;

@@ -102,7 +102,7 @@ def lyric_rows(title, artist):
     if artist:
         params["artist_name"] = artist
     response = requests.get("https://lrclib.net/api/search", params=params,
-                            headers={"User-Agent":"KiZplayer/1.6.0 (local player)"}, timeout=(4, 7))
+                            headers={"User-Agent":"KiZplayer/1.6.1 (local player)"}, timeout=(4, 7))
     response.raise_for_status()
     return response.json()
 

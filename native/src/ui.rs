@@ -219,8 +219,11 @@ fn tabs(ui: &mut Ui, r: Rect, names: &[&str], selected: usize, tint: C) -> Optio
     if selected < names.len() {
         let time = ui.style().animation_time;
         let pos = if time > 0. {
-            ui.ctx()
-                .animate_value_with_time(ui.id().with("active-tab"), selected as f32, time)
+            ui.ctx().animate_value_with_time(
+                ui.id().with(("active-tab", names.len())),
+                selected as f32,
+                time,
+            )
         } else {
             selected as f32
         };
@@ -298,25 +301,55 @@ fn slider(ui: &mut Ui, r: Rect, value: f32, a: C, thick: bool) -> Option<f32> {
     );
     v
 }
-// All dimensions are logical points. Scale the entire UI together on large displays.
-fn zoom_for(size: Vec2) -> f32 {
-    let fit = (size.x / 780.).min(size.y / 610.);
-    (size.y / 960.)
-        .min(size.x / 1190.)
-        .max(1.)
-        .min(fit)
-        .max(0.4)
+// Logical points already include the system DPI. Resize panes, not the font atlas.
+struct LayoutSize {
+    narrow: bool,
+    top: f32,
+    width: f32,
+    height: f32,
+    gap: f32,
+    transport: f32,
 }
-fn layout(size: Vec2) -> (f32, f32, f32) {
-    let margin = (size.y * 0.085).max(22.);
-    let w_limit = (size.x - 54.) / 2.;
-    let height = (size.y - 232. - margin).min(w_limit * 1.52).max(348.);
-    let width = (height * 0.84).max(360.).min(w_limit).floor();
-    (width, height, (margin * 0.33).round())
+fn layout(size: Vec2) -> LayoutSize {
+    let narrow = size.x < 780.;
+    let gap = if narrow {
+        8.
+    } else {
+        ((size.y - 540.) / 30. + 8.).clamp(8., 14.).round()
+    };
+    let top = (size.y * 0.028).clamp(8., 32.) + 35. + gap;
+    let transport = if narrow { 154. } else { 108. };
+    let footer = if narrow { 48. } else { 66. };
+    let cols = if narrow { 1. } else { 2. };
+    let width = ((size.x - 2. * gap - (cols - 1.) * gap) / cols)
+        .floor()
+        .min(810.);
+    let height = (size.y - top - gap - transport - footer)
+        .min(width * 1.65)
+        .floor()
+        .max(245.);
+    LayoutSize {
+        narrow,
+        top,
+        width,
+        height,
+        gap,
+        transport,
+    }
+}
+fn zoom_limit(size: Vec2) -> f32 {
+    ((size.x / 500.).min(size.y / 540.) * 10.)
+        .floor()
+        .clamp(10., 20.)
+        / 10.
 }
 #[test]
 fn responsive_bounds() {
     for (width, height) in [
+        (500., 540.),
+        (640., 600.),
+        (779., 815.),
+        (780., 540.),
         (780., 610.),
         (1280., 720.),
         (1366., 768.),
@@ -326,13 +359,18 @@ fn responsive_bounds() {
         (1024., 1600.),
         (3440., 1440.),
     ] {
-        let display = vec2(width, height);
-        let size = display / zoom_for(display);
-        let (w, h, top) = layout(size);
-        assert!(w * 2. + 18. < size.x);
-        assert!(top + h + 232. <= size.y);
-        if width > height && height >= 1080. {
-            assert!(h > size.y * 0.62)
+        let size = vec2(width, height);
+        for zoom in [1., zoom_limit(size)] {
+            let size = size / zoom;
+            let l = layout(size);
+            let total = if l.narrow {
+                l.width
+            } else {
+                l.width * 2. + l.gap
+            };
+            assert!(total <= size.x && l.width >= 360.);
+            assert!(l.top + l.height + l.gap + l.transport + 46. <= size.y);
+            assert!(l.height >= 260.);
         }
     }
 }
@@ -344,9 +382,8 @@ impl eframe::App for App {
             ctx.style_mut(|s| s.animation_time = motion)
         }
         self.service_events();
-        let screen = ctx.screen_rect().size() * ctx.zoom_factor();
-        let fit = (screen.x / 780.).min(screen.y / 610.);
-        let auto = zoom_for(screen);
+        let size = ctx.screen_rect().size();
+        let current_zoom = ctx.zoom_factor();
         let delta = ctx.input(|i| {
             if i.modifiers.ctrl {
                 if i.key_pressed(Key::Num0) {
@@ -355,9 +392,9 @@ impl eframe::App for App {
                     || i.key_pressed(Key::Equals)
                     || i.raw_scroll_delta.y > 0.
                 {
-                    Some(self.library.zoom + 0.1)
+                    Some(current_zoom + 0.1)
                 } else if i.key_pressed(Key::Minus) || i.raw_scroll_delta.y < 0. {
-                    Some(self.library.zoom - 0.1)
+                    Some(current_zoom - 0.1)
                 } else {
                     None
                 }
@@ -366,7 +403,8 @@ impl eframe::App for App {
             }
         });
         if let Some(next) = delta {
-            self.library.zoom = next.clamp(0.65, (fit / auto).clamp(1., 2.));
+            self.library.zoom = next.clamp(0.9, zoom_limit(size * current_zoom));
+            self.zoom_pending = true;
             self.dirty();
             self.notify(format!(
                 "{}  {:.0}%",
@@ -374,9 +412,21 @@ impl eframe::App for App {
                 self.library.zoom * 100.
             ))
         }
-        let zoom = (auto * self.library.zoom.clamp(0.65, 2.)).min(fit);
-        if (zoom - ctx.zoom_factor()).abs() > 0.003 {
-            ctx.set_zoom_factor(zoom)
+        // Apply the saved zoom once. A resize can only relax an explicit enlargement,
+        // never shrink below 100% or overwrite the user's saved preference.
+        let overflow = current_zoom > 1. && (size.x < 498. || size.y < 538.);
+        if size.x > 1. && size.y > 1. && (self.zoom_pending || overflow) {
+            let requested = if self.zoom_pending {
+                self.library.zoom
+            } else {
+                current_zoom
+            };
+            self.zoom_pending = false;
+            let zoom = requested.clamp(0.9, zoom_limit(size * current_zoom));
+            if (zoom - current_zoom).abs() > 0.003 {
+                ctx.set_zoom_factor(zoom);
+                ctx.request_repaint();
+            }
         }
         self.export.poll(ctx);
         while let Ok(action) = self.tray.events.try_recv() {
@@ -405,7 +455,7 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(ViewportCommand::Visible(false));
         }
-        if self.tray.hidden {
+        if self.tray.hidden || size.x < 1. || size.y < 1. {
             self.update_presence();
             return;
         }
@@ -431,6 +481,7 @@ impl eframe::App for App {
             }
             if ctx.input(|i| i.key_pressed(Key::Escape)) {
                 self.focus = false;
+                self.narrow_cover = false;
                 self.solo = false;
                 self.studio = false;
                 ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false))
@@ -446,34 +497,44 @@ impl eframe::App for App {
             .frame(Frame::NONE.fill(shade(self.accent(), 14, 0.10)))
             .show(ctx, |ui| {
                 let win = ui.max_rect();
-                let (base_w, base_h, _) = layout(screen / auto);
-                let (_, available, y) = layout(win.size());
-                let w = base_w.min((win.width() - 54.) / 2.);
-                let h = base_h.min(available);
-                let gap = 18.;
-                let total = 2. * w + gap;
+                let LayoutSize {
+                    narrow,
+                    width: w,
+                    height: h,
+                    top,
+                    gap,
+                    transport,
+                } = layout(win.size());
+                let total = if narrow { w } else { 2. * w + gap };
                 let x = (win.center().x - total / 2.).round();
-                let top = y + 51.;
-                self.header(ui, rect(x, y, total, 35.));
+                self.header(ui, rect(x, top - gap - 35., total, 35.), narrow);
                 let lhs = rect(x, top, w, h);
-                let rhs = rect(x + w + gap, top, w, h);
+                let rhs = if narrow {
+                    lhs
+                } else {
+                    rect(x + w + gap, top, w, h)
+                };
                 let (display, browser) = if self.library.flip {
                     (rhs, lhs)
                 } else {
                     (lhs, rhs)
                 };
-                let focus = if self.library.animations {
+                let focus = if !narrow && self.library.animations {
                     ctx.animate_bool(Id::new("solo"), self.solo)
                 } else {
                     self.solo as u8 as f32
                 };
-                let focus_h = (win.height() - top - 14. - 108. - 42.).max(h);
+                let focus_h = if narrow {
+                    h
+                } else {
+                    (win.height() - top - gap - transport - 48.).max(h)
+                };
                 let target = rect(win.center().x - w / 2., top, w, focus_h);
                 let display = Rect::from_min_max(
                     display.min.lerp(target.min, focus),
                     display.max.lerp(target.max, focus),
                 );
-                if !self.solo {
+                if !self.solo && !(narrow && self.narrow_cover) {
                     let mut pane = child(ui, browser, "pane");
                     pane.multiply_opacity(1. - focus);
                     let ui = &mut pane;
@@ -485,15 +546,17 @@ impl eframe::App for App {
                         self.browser(&mut sub, browser.shrink(15.))
                     }
                 }
-                self.terminal(ui, display);
-                let controls = rect(x, display.bottom() + 14., total, 108.);
-                self.transport(ui, controls);
+                if !narrow || self.solo || self.narrow_cover {
+                    self.terminal(ui, display);
+                }
+                let controls = rect(x, display.bottom() + gap, total, transport);
+                self.transport(ui, controls, narrow);
                 if !self.solo {
-                    if focus < 0.05 {
+                    if !narrow && focus < 0.05 {
                         self.credits(ui, controls.center().x, controls.bottom() + 18.);
                     }
                     {
-                        let p = pos2(58., win.bottom() - 30.);
+                        let p = pos2(58., win.bottom() - 23.);
                         let b = hit(ui, at(p, 103., 39.)).on_hover_text("Telegram");
                         let c = if b.hovered() { WHITE } else { self.accent() };
                         icon(ui, p - vec2(0., 7.), "\u{e724}", 14., c);
@@ -505,7 +568,7 @@ impl eframe::App for App {
                 }
                 if pill(
                     ui,
-                    at(win.right_bottom() - vec2(43., 29.), 56., 30.),
+                    at(win.right_bottom() - vec2(43., 23.), 56., 30.),
                     if self.library.english { "RU" } else { "EN" },
                     self.accent(),
                 ) {
@@ -537,6 +600,7 @@ impl eframe::App for App {
                         BG,
                     );
                     if hit(ui, bar).clicked() {
+                        self.narrow_cover = false;
                         self.solo = false;
                         self.studio = true;
                     }
@@ -608,7 +672,7 @@ impl App {
             icon(ui, r.center(), MUSIC, r.width() * 0.39, self.accent())
         }
     }
-    fn header(&mut self, ui: &mut Ui, r: Rect) {
+    fn header(&mut self, ui: &mut Ui, r: Rect, narrow: bool) {
         let p = r.left_center();
         let mark = ui.painter().text(
             p,
@@ -631,6 +695,26 @@ impl App {
             self.go(Page::Home)
         }
         let end = r.right_center();
+        if narrow {
+            if let Some(i) = tabs(
+                ui,
+                at(end - vec2(144., 0.), 288., 35.),
+                &["Обложка", "Музыка", "Студия"],
+                if self.solo || self.narrow_cover {
+                    0
+                } else if self.studio {
+                    2
+                } else {
+                    1
+                },
+                self.tint(),
+            ) {
+                self.solo = false;
+                self.narrow_cover = i == 0;
+                self.studio = i == 2;
+            }
+            return;
+        }
         if let Some(i) = tabs(
             ui,
             at(end - vec2(111., 0.), 144., 35.),
@@ -1035,7 +1119,7 @@ impl App {
             self.dirty()
         }
     }
-    fn transport(&mut self, ui: &mut Ui, r: Rect) {
+    fn transport(&mut self, ui: &mut Ui, r: Rect, narrow: bool) {
         fill(ui, r, 16, shade(self.accent(), 23, 0.115));
         let a = self.accent();
         let t = self.current.clone();
@@ -1065,7 +1149,11 @@ impl App {
         };
         let text_width = width(&t.title, 15.5, true)
             .max(width(artist, 12.8, false))
-            .min((cx - x - 270.).max(1.));
+            .min(if narrow {
+                (end - x - 293.).max(1.)
+            } else {
+                (cx - x - 270.).max(1.)
+            });
         let heart_x = x + 59. + text_width.ceil() + 24.;
         self.heart(ui, pos2(heart_x, y), &t);
         label(
@@ -1095,6 +1183,8 @@ impl App {
         ) {
             self.dialog = Some(Dialog::Add(t))
         }
+        let meta_y = y;
+        let y = if narrow { r.top() + 84. } else { y };
         if tool(ui, pos2(cx - 101., y), "\u{e892}", "Предыдущий", GRAY) {
             self.step(-1)
         }
@@ -1151,7 +1241,7 @@ impl App {
         }
         if tool(
             ui,
-            pos2(end - 203., y),
+            pos2(if narrow { cx - 153. } else { end - 203. }, y),
             "\u{e8b1}",
             "Перемешать",
             if self.library.shuffle { a } else { GRAY },
@@ -1160,7 +1250,7 @@ impl App {
             self.shuffled.clear();
             self.dirty()
         }
-        let p = pos2(end - 170., y);
+        let p = pos2(if narrow { cx + 153. } else { end - 170. }, y);
         let tip = match self.library.repeat {
             Repeat::Off => "Повтор выключен",
             Repeat::All => "Повтор плейлиста",
@@ -1203,6 +1293,7 @@ impl App {
             self.library.repeat = self.library.repeat.next();
             self.dirty()
         }
+        let y = meta_y;
         {
             if tool(
                 ui,
@@ -1387,19 +1478,22 @@ impl App {
             ui.horizontal(|ui| {
                 ui.label(tr("Масштаб"));
                 let screen = ui.ctx().screen_rect().size() * ui.ctx().zoom_factor();
-                let max = ((screen.x / 780.).min(screen.y / 610.) / zoom_for(screen)).clamp(1., 2.);
-                let current = self.library.zoom.min(max);
+                let max = zoom_limit(screen);
+                let current = ui.ctx().zoom_factor();
                 if ui.button("−").clicked() {
-                    self.library.zoom = (current - 0.1).max(0.65)
+                    self.zoom_pending = true;
+                    self.library.zoom = (current - 0.1).max(0.9)
                 }
                 if ui
                     .button(format!("{:.0}%", current * 100.))
                     .on_hover_text("Ctrl + 0")
                     .clicked()
                 {
+                    self.zoom_pending = true;
                     self.library.zoom = 1.
                 }
                 if ui.button("+").clicked() {
+                    self.zoom_pending = true;
                     self.library.zoom = (current + 0.1).min(max)
                 }
                 ui.small("Ctrl + / −");
@@ -1515,6 +1609,8 @@ impl App {
                 });
             });
             ui.separator();
+            ScrollArea::vertical().id_salt(("dialog-body",std::mem::discriminant(&dlg)))
+                .max_height((ctx.screen_rect().height()-105.).max(100.)).show(ui,|ui|{
             match &mut dlg {
                 Dialog::Import => {
                     close |= self.import_panel(ui);
@@ -1700,6 +1796,7 @@ impl App {
                     }
                 }
             }
+            });
         });
         if close || modal.should_close() {
             if let Dialog::Replace(picker) = &dlg {
