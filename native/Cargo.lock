@@ -1952,6 +1952,7 @@ dependencies = [
  "hound",
  "image",
  "ksni",
+ "raw-window-handle",
  "rfd",
  "rodio",
  "rustfft",
@@ -1960,6 +1961,7 @@ dependencies = [
  "tray-icon",
  "ureq",
  "windows 0.58.0",
+ "windows-sys 0.61.2",
  "winresource",
 ]
 

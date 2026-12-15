@@ -28,6 +28,44 @@ pub struct Tray {
     pub quitting: bool,
 }
 impl Tray {
+    // Hidden Win32 windows receive no automatic WM_PAINT. Keep the queue,
+    // export and menu responsive without drawing the terminal at full speed.
+    #[cfg(windows)]
+    pub fn set_hidden(&mut self, frame: &eframe::Frame, hide: bool) -> bool {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        use windows_sys::Win32::{Foundation::HWND, UI::WindowsAndMessaging::*};
+        const TIMER: usize = 0x4b495a;
+        unsafe extern "system" fn wake(hwnd: HWND, _: u32, _: usize, _: u32) {
+            unsafe {
+                PostMessageW(hwnd, WM_PAINT, 0, 0);
+            }
+        }
+        let Ok(handle) = frame.window_handle() else {
+            return false;
+        };
+        let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+            return false;
+        };
+        let hwnd = handle.hwnd.get() as HWND;
+        // Both the timer and callback belong to the window's UI thread.
+        // Destroying the window also removes any pending window timer.
+        unsafe {
+            if hide {
+                if SetTimer(hwnd, TIMER, 200, Some(wake)) == 0 {
+                    return false;
+                }
+            } else if self.hidden {
+                KillTimer(hwnd, TIMER);
+            }
+        }
+        self.hidden = hide;
+        true
+    }
+    #[cfg(not(windows))]
+    pub fn set_hidden(&mut self, _: &eframe::Frame, hide: bool) -> bool {
+        self.hidden = hide;
+        true
+    }
     pub fn new(ctx: Context) -> Self {
         let (tx, events) = mpsc::channel();
         Self {

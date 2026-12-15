@@ -298,7 +298,7 @@ fn responsive_bounds() {
     }
 }
 impl eframe::App for App {
-    fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &Context, frame: &mut eframe::Frame) {
         App::update(self);
         let zoom = zoom_for(ctx.screen_rect().size() * ctx.zoom_factor());
         if (zoom - ctx.zoom_factor()).abs() > 0.003 {
@@ -310,7 +310,7 @@ impl eframe::App for App {
             match action {
                 Toggle => self.toggle(),
                 Open => {
-                    self.tray.hidden = false;
+                    self.tray.set_hidden(frame, false);
                     ctx.send_viewport_cmd(ViewportCommand::Visible(true));
                     ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
                     ctx.send_viewport_cmd(ViewportCommand::Focus);
@@ -324,10 +324,10 @@ impl eframe::App for App {
         if ctx.input(|i| i.viewport().close_requested())
             && self.tray.available()
             && !self.tray.quitting
+            && self.tray.set_hidden(frame, true)
         {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(ViewportCommand::Visible(false));
-            self.tray.hidden = true;
         }
         if self.tray.hidden {
             return;

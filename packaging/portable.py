@@ -13,7 +13,7 @@ root = Path(__file__).resolve().parents[1]
 dist = root / "dist"
 base = dist / "KiZplayer"
 cache = dist / "downloads"
-archive = dist / "KiZplayer-1.1.0-windows-x64.zip"
+archive = dist / "KiZplayer-1.2.0-windows-x64.zip"
 
 
 def digest(path):

@@ -1,14 +1,27 @@
 # KiZplayer
 
-**Музыкальный плеер для Windows с пиксельной обложкой и текстом в стиле терминала.** Строки печатаются в такт песне, а под ними — 48 полос спектра, рассчитанных по аудиосигналу.
+**Музыкальный плеер для Windows и Linux с пиксельной обложкой и текстом в стиле терминала.** Строки печатаются в такт песне, а под ними — 48 полос спектра, рассчитанных по аудиосигналу.
 
-[**Скачать для Windows x64**](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-1.1.0-windows-x64.zip) · [Релизы](https://github.com/kitrochii/KiZplayer/releases) · [Telegram](https://t.me/foreverkitrochii)
+[**Windows x64 · ZIP**](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-1.2.0-windows-x64.zip) · [**Linux x86_64 · AppImage**](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-x86_64.AppImage) · [Релизы](https://github.com/kitrochii/KiZplayer/releases) · [Telegram](https://t.me/foreverkitrochii)
 
 ![KiZplayer — greyrock, фобии](docs/player.png)
 
 ## Запуск
 
-Распакуйте ZIP целиком и откройте `KiZplayer.exe`. В комплекте уже есть нужные компоненты. Первую запись **First Light** плеер синтезирует локально. Для прослушивания собственных файлов перетащите их в окно или нажмите `Ctrl+O`.
+**Windows:** распакуйте ZIP целиком и откройте `KiZplayer.exe`.
+
+**Linux x86_64:** скачайте AppImage, откройте терминал в папке загрузки и выполните:
+
+```sh
+chmod +x KiZplayer-x86_64.AppImage
+./KiZplayer-x86_64.AppImage
+```
+
+Сборка рассчитана на системы с glibc 2.35 или новее, X11 или XWayland, OpenGL и ALSA. Если нет FUSE, запустите `./KiZplayer-x86_64.AppImage --appimage-extract-and-run`. Для управления чужой медиасессией по MPRIS установите `playerctl`.
+
+**Крестик** прячет окно в системный трей. Воспроизведение и экспорт продолжаются. Щелчок по значку возвращает окно, правая кнопка открывает меню с паузой и выходом. В Linux нужен StatusNotifierItem (в GNOME — расширение AppIndicator). Если трей недоступен, крестик завершает работу.
+
+Первую запись **First Light** плеер синтезирует локально. Для прослушивания собственных файлов перетащите их в окно или нажмите `Ctrl+O`.
 
 ## Поиск и библиотека
 
@@ -34,9 +47,25 @@
 
 `Пробел` — пуск/пауза · `←` / `→` — 5 секунд · `Ctrl+F` — поиск · `Esc` — выйти из полноэкранного режима.
 
-Плейлисты и настройки находятся в `%LOCALAPPDATA%\KiZplayer\native.json`, кэш аудио — в подпапке `Music`.
+Плейлисты и настройки находятся в `native.json`, кэш аудио — в подпапке `Music`. Каталог данных: `%LOCALAPPDATA%\KiZplayer` в Windows, `${XDG_DATA_HOME:-~/.local/share}/KiZplayer` в Linux.
 
 ## Сборка
+
+### Linux
+
+Установите Rust stable через rustup. Для Ubuntu 22.04 и новее:
+
+```sh
+sudo apt install build-essential pkg-config libasound2-dev libgl1-mesa-dev fonts-dejavu-core python3-pip python3-venv imagemagick curl
+cargo test --locked --release --manifest-path native/Cargo.toml
+bash packaging/linux.sh
+```
+
+Результат — `dist/KiZplayer-x86_64.AppImage`. Внутри находятся Python, адаптеры, FFmpeg и шрифты. [GitHub Actions](https://github.com/kitrochii/KiZplayer/actions/workflows/linux.yml) собирает AppImage и проверяет запуск окна в Xvfb.
+
+Для запуска из исходников без упаковки: установите FFmpeg, создайте виртуальное окружение Python 3.12, активируйте его, выполните `pip install -r packaging/requirements.txt` и `cargo run --release --manifest-path native/Cargo.toml`.
+
+### Windows
 
 Windows x64, Rust stable MSVC, Visual Studio Build Tools с C++ и Windows SDK, Python 3.12 x64. Выполните из корня проекта в PowerShell:
 
