@@ -61,7 +61,56 @@ def search(source, query):
 
 
 def norm(s):
-    return re.sub(r"[\W_]", "", s.casefold())
+    return re.sub(r"[\W_]", "", s.casefold().replace("ё", "е"))
+
+
+def lyric_queries(title, artist):
+    # A SoundCloud uploader may put both credits in the title, in either order.
+    title = re.sub(r"\s*[\[(](?:official (?:music )?(?:video|audio)|lyrics?|текст)[\])]\s*$",
+                   "", title.strip(), flags=re.I).strip()
+    artist = artist.removesuffix(" - Topic").strip()
+    if not norm(title):
+        return
+    if norm(artist):
+        yield title, artist
+    parts = re.split(r"\s+[-–—]\s+|[–—]", title, maxsplit=1)
+    if len(parts) == 2 and all(norm(part) for part in parts):
+        left, right = parts
+        yield left, right
+        yield right, left
+    if len(norm(title)) >= 4:
+        yield title, None
+
+
+def lrclib(title, artist, duration):
+    params = {"track_name": title}
+    if artist:
+        params["artist_name"] = artist
+    response = requests.get("https://lrclib.net/api/search", params=params,
+                            headers={"User-Agent":"KiZplayer/1.5.3 (local player)"}, timeout=(4, 7))
+    response.raise_for_status()
+    rows = response.json()
+    matches = [t for t in rows if norm(t.get("trackName") or "") == norm(title)]
+    if artist:
+        matches = [t for t in matches if norm(t.get("artistName") or "") == norm(artist)]
+    else:
+        # Count artists before filtering on duration or lyrics availability:
+        # a namesake with no lyrics still makes a title ambiguous.
+        artists = {norm(t.get("artistName") or "") for t in matches}
+        if len(rows) >= 20 or len(matches) > 5 or len(artists) != 1 or "" in artists:
+            return {}
+    def distance(t):
+        return abs((t.get("duration") or 0) - duration)
+    plain = None
+    for t in sorted(matches, key=distance):
+        aligned = duration > 0 and distance(t) <= 3
+        if not artist and duration and not aligned:
+            continue
+        if aligned and (t.get("syncedLyrics") or "").strip():
+            return dict(source="LRCLIB", lrc=t["syncedLyrics"])
+        if not plain and (t.get("plainLyrics") or "").strip():
+            plain = dict(source="LRCLIB", text=t["plainLyrics"])
+    return plain or {}
 
 
 @lru_cache(150)
@@ -79,16 +128,12 @@ def lyrics(video, title, artist, duration):
         except Exception as exc:
             print("YouTube lyrics:", exc)
     try:
-        r = requests.get("https://lrclib.net/api/search", params={"track_name":title, "artist_name":artist},
-                         headers={"User-Agent":"KiZplayer/1.0 (local player)"}, timeout=10)
-        r.raise_for_status()
-        matches = [t for t in r.json() if norm(t["trackName"]) == norm(title)
-                   and norm(t["artistName"]) == norm(artist)]
-        for t in sorted(matches, key=lambda x: abs((x["duration"] or 0)-duration)):
-            if t["syncedLyrics"] and duration and abs((t["duration"] or 0)-duration) <= 3:
-                return dict(source="LRCLIB", lrc=t["syncedLyrics"])
-            if not plain and t["plainLyrics"]:
-                plain = dict(source="LRCLIB", text=t["plainLyrics"])
+        for name, credit in lyric_queries(title, artist):
+            if not credit and plain:
+                break
+            found = lrclib(name, credit, duration)
+            if found:
+                return found if "lrc" in found else plain or found
     except requests.RequestException:
         if not plain:
             raise

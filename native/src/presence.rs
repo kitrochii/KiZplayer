@@ -150,7 +150,7 @@ fn activity(t: &Track, playing: bool, pos: f64, duration: f64, now: u64) -> Valu
             String::new()
         };
         if !image.is_empty() {
-            a["assets"] = json!({"large_image":image,"large_url":url})
+            a["assets"] = json!({"large_image":image,"large_url":url,"large_text":cut(&format!("{} — {}",t.artist,t.title))})
         }
     }
     a
@@ -306,10 +306,12 @@ fn discord_clock_and_private_files() {
     let mut t = Track {
         source: "yt".into(),
         id: "8qFiG1SjtgI".into(),
+        artist: "greyrock".into(),
+        title: "фобии".into(),
         ..Default::default()
     };
     let a = activity(&t, true, 53., 107., 100000);
-    assert!(a["assets"].get("large_text").is_none());
+    assert_eq!(a["assets"]["large_text"], "greyrock — фобии");
     assert_eq!(a["timestamps"], json!({"start":47000,"end":154000}));
     assert_eq!(
         a["assets"]["large_url"],

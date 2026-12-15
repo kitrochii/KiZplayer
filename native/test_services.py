@@ -5,12 +5,38 @@ from unittest.mock import AsyncMock, Mock, patch
 from pathlib import Path
 
 import playlists
+import live
 
 os.environ.setdefault("KIZ_DATA", tempfile.gettempdir())
 import cloud
 
 
 class ServiceTests(unittest.TestCase):
+    def test_soundcloud_credits_in_title(self):
+        song = dict(trackName="Осколки", artistName="pyatno", duration=132,
+                    plainLyrics="plain", syncedLyrics="[00:01]timed")
+        def search(url, params, **kwargs):
+            valid = (params.get("artist_name"), params["track_name"]) == ("pyatno", "осколки")
+            return Mock(json=lambda: [song] if valid else [])
+        with patch.object(live.requests, "get", side_effect=search):
+            for title in ("осколки - pyatno", "pyatno — осколки (official audio)"):
+                result = live.lyrics.__wrapped__("", title, "uploader", 133)
+                self.assertEqual(result["lrc"], song["syncedLyrics"])
+            self.assertEqual(live.lyrics.__wrapped__("", title, "uploader", 150)["text"], "plain")
+
+    def test_title_only_requires_unique_artist(self):
+        song = dict(trackName="Осколки", artistName="pyatno", duration=132, syncedLyrics="sync")
+        rows = [song]
+        with patch.object(live.requests, "get", side_effect=lambda url, params, **kw:
+                          Mock(json=lambda: [] if "artist_name" in params else rows)):
+            lookup = lambda duration: live.lyrics.__wrapped__("", "осколки", "uploader", duration)
+            self.assertEqual(lookup(132)["lrc"], "sync")
+            self.assertEqual(lookup(160), {})
+            rows.append(dict(song, artistName="other", duration=240))
+            self.assertEqual(lookup(132), {})
+            rows[:] = [song] * 20
+            self.assertEqual(lookup(132), {})
+
     def test_audio_fallback(self):
         import sources
         track = dict(source="sc",id="1",artist="greyrock",title="фобии",duration=107)

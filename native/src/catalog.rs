@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::{
     fs,
     io::{Read, Write},
@@ -435,6 +435,8 @@ fn yt(args: &[&str]) -> Res<Value> {
     if let Some(msg) = v["error"].as_str() {
         return Err(if msg != "unavailable" || args[0] == "resolve" {
             explanation(msg).into()
+        } else if args[0] == "lyrics" {
+            "Нет связи с LRCLIB".into()
         } else if args[0].starts_with("sc-") {
             "SoundCloud: запись или поиск недоступны".into()
         } else if matches!(args[0], "combined" | "bandcamp") {
@@ -773,7 +775,7 @@ impl Lyrics {
         }
     }
 }
-pub fn lyrics(t: &Track) -> Res<Lyrics> {
+pub fn lyrics(t: &Track, refresh: bool) -> Res<Lyrics> {
     if t.source == "demo" {
         return Ok(crate::demo::words());
     }
@@ -789,53 +791,35 @@ pub fn lyrics(t: &Track) -> Res<Lyrics> {
             return Lyrics::file(&file);
         }
     }
-    let cache = data().join(format!("lyrics-{}.json", t.safe_id()));
-    let v = if t.source == "yt" {
-        match fs::read(&cache)
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-        {
-            Some(v) => v,
-            None => {
-                let v = yt(&[
-                    "lyrics",
-                    &t.id,
-                    &t.title,
-                    &t.artist,
-                    &t.duration.to_string(),
-                ])?;
-                if v.get("source").is_some() {
-                    let _ = fs::write(cache, v.to_string());
-                }
-                v
-            }
+    let cache = match t.source.as_str() {
+        "yt" => Some(data().join(format!("lyrics-{}.json", t.safe_id()))),
+        "sc" | "bc" | "au" => {
+            Some(data().join(format!("lyrics-{}-{}.json", t.source, t.safe_id())))
         }
+        _ => None,
+    };
+    let cached = cache
+        .as_ref()
+        .filter(|_| !refresh)
+        .and_then(|path| fs::read(path).ok())
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+    let v = if let Some(v) = cached {
+        v
     } else {
-        let resp: Value = get("https://lrclib.net/api/search")
-            .query("artist_name", &t.artist)
-            .query("track_name", &t.title)
-            .call()
-            .map_err(|_| "Нет связи с LRCLIB")?
-            .into_json()
-            .map_err(|_| "Нет текста")?;
-        let mut item = Value::Null;
-        for song in resp.as_array().ok_or("Нет текста")? {
-            if val(&song["trackName"]).to_lowercase() != t.title.to_lowercase()
-                || val(&song["artistName"]).to_lowercase() != t.artist.to_lowercase()
-            {
-                continue;
-            }
-            if (song["duration"].as_f64().unwrap_or(0.) - t.duration as f64).abs() <= 3.
-                && song["syncedLyrics"].is_string()
-            {
-                item = json!({"lrc":song["syncedLyrics"],"source":"LRCLIB"});
-                break;
-            }
-            if song["plainLyrics"].is_string() {
-                item = json!({"text":song["plainLyrics"],"source":"LRCLIB"})
-            }
+        let video = if t.source == "yt" { &t.id } else { "" };
+        let v = yt(&[
+            "lyrics",
+            video,
+            &t.title,
+            &t.artist,
+            &t.duration.to_string(),
+        ])?;
+        if let Some(path) =
+            cache.filter(|_| v.get("source").is_some() && (t.duration > 0 || t.source == "yt"))
+        {
+            let _ = fs::write(path, v.to_string());
         }
-        item
+        v
     };
     let source = val(&v["source"]);
     if let Some(rows) = v["lines"].as_array() {

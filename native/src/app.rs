@@ -334,6 +334,9 @@ impl App {
         self.dirty();
     }
     pub fn load_lyrics(&mut self) {
+        self.refresh_lyrics(false)
+    }
+    pub fn refresh_lyrics(&mut self, refresh: bool) {
         self.words_id += 1;
         let id = self.words_id;
         self.lyrics = Lyrics {
@@ -347,7 +350,7 @@ impl App {
                 id,
                 match custom.filter(|p| p.is_file()) {
                     Some(p) => Lyrics::file(&p),
-                    None => catalog::lyrics(&t),
+                    None => catalog::lyrics(&t, refresh),
                 },
             )
         });

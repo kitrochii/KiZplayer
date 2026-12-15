@@ -167,7 +167,7 @@ mod tests {
             out: path.clone(),
             title: format!("{} — {}", t.artist, t.title),
             h: 1080,
-            words: lyrics(&t).unwrap(),
+            words: lyrics(&t, false).unwrap(),
             art: cover(&t, None).unwrap(),
             style: 0,
             density: 54,

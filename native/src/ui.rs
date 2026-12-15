@@ -600,7 +600,10 @@ impl App {
             face(22., true),
             WHITE,
         );
-        if hit(ui, rect(p.x, p.y - 17., 98., 34.)).clicked() {
+        if hit(ui, rect(p.x, p.y - 17., 98., 34.))
+            .on_hover_text(concat!("KiZplayer ", env!("CARGO_PKG_VERSION")))
+            .clicked()
+        {
             self.go(Page::Home)
         }
         let end = r.right_center();
@@ -733,12 +736,14 @@ impl App {
                 self.file_dialog()
             }
         } else {
-            let picker_w = w - if matches!(self.page, Page::List(_)) {
-                108.
-            } else {
-                74.
-            };
-            let mut area = child(ui, rect(x, y - 17., picker_w, 35.), "choose_list");
+            let picker_w = w
+                - 76.
+                - if matches!(self.page, Page::List(_)) {
+                    108.
+                } else {
+                    74.
+                };
+            let mut area = child(ui, rect(x + 76., y - 17., picker_w, 35.), "choose_list");
             area.spacing_mut().interact_size.y = 34.;
             area.spacing_mut().item_spacing.y = 4.;
             area.visuals_mut().selection.bg_fill = self.tint();
@@ -819,28 +824,42 @@ impl App {
                 self.name.clear();
                 self.dialog = Some(Dialog::Create(None))
             }
-            let p = pos2(x + 16., y + 41.);
-            let play = hit(ui, at(p, 32., 32.)).on_hover_text(tr("Слушать вперемешку"));
-            ui.painter()
-                .circle_filled(p, 16., if play.hovered() { WHITE } else { a });
+            let button = rect(x, y - 17., 68., 34.);
+            let play = hit(ui, button).on_hover_text(tr("Слушать вперемешку"));
+            fill(ui, button, 17, if play.hovered() { WHITE } else { a });
+            let p = button.center() - vec2(13., 0.);
             ui.painter().add(Shape::convex_polygon(
                 vec![p + vec2(-4., -7.), p + vec2(7., 0.), p + vec2(-4., 7.)],
                 BG,
                 Stroke::NONE,
             ));
+            // Draw the crossed arrows explicitly: the Linux icon fallback is ⇆.
+            let c = button.center() + vec2(11., 0.);
+            let stroke = Stroke::new(1.9_f32, BG);
+            for sign in [-1_f32, 1.] {
+                let point = |dx, dy: f32| c + vec2(dx, sign * dy);
+                ui.painter().add(Shape::line(
+                    vec![
+                        point(-10., -6.),
+                        point(-6., -6.),
+                        point(4., 6.),
+                        point(10., 6.),
+                    ],
+                    stroke,
+                ));
+                ui.painter().add(Shape::line(
+                    vec![point(7., 3.), point(10., 6.), point(7., 9.)],
+                    stroke,
+                ));
+            }
             if play.clicked() {
                 self.shuffle_play()
             }
-            let half = (w - 48.) / 2.;
-            if pill(
-                ui,
-                rect(x + 40., y + 25., half, 32.),
-                tr("Импорт по ссылке"),
-                a,
-            ) {
+            let half = (w - 8.) / 2.;
+            if pill(ui, rect(x, y + 25., half, 32.), tr("Импорт по ссылке"), a) {
                 self.dialog = Some(Dialog::Import)
             }
-            let cache_rect = rect(x + half + 48., y + 25., half, 32.);
+            let cache_rect = rect(x + half + 8., y + 25., half, 32.);
             if let Some(job) = &mut self.cache {
                 let finished = job.finished;
                 let text = if finished {
@@ -1405,7 +1424,8 @@ impl App {
                 }
                 if ui.button(tr("Автопоиск")).clicked() {
                     self.library.custom_text.remove(&self.current.key());
-                    self.load_lyrics()
+                    self.dirty();
+                    self.refresh_lyrics(true)
                 }
             });
             ui.separator();
