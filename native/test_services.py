@@ -1,15 +1,13 @@
 import os
 import tempfile
-import threading
-from urllib.parse import parse_qs,urlsplit
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 from pathlib import Path
 
 import playlists
 
 os.environ.setdefault("KIZ_DATA", tempfile.gettempdir())
-import drive
+import cloud
 
 
 class ServiceTests(unittest.TestCase):
@@ -29,61 +27,62 @@ class ServiceTests(unittest.TestCase):
             self.assertEqual(playlists.resolve(row,client)["source"],"yt")
             self.assertEqual(search.call_count,1)
 
-    def test_sync_merges_edits_and_uses_remote_revision(self):
+    def test_merge(self):
         a,b,c,d = [dict(source="yt",id=n) for n in "abcd"]
         def doc(items):
             return dict(liked=items,lists=[dict(name="Mix",tracks=items)])
-        with tempfile.TemporaryDirectory() as tmp, patch.object(drive,"BASE",Path(tmp)/"base"), \
-             patch.object(drive,"vault",return_value={"client":{},"refresh":"mock","scope":drive.SCOPE}), \
-             patch.object(drive,"token",return_value={"access_token":"mock"}), \
-             patch.object(drive.requests,"Session") as session:
-            drive.BASE.write_text(drive.json.dumps(doc([a,b])))
-            listing = Mock()
-            listing.json.return_value={"files":[{"id":"test"}]}
-            remote = Mock(headers={"ETag":"version"})
-            remote.json.return_value=doc([b,d])
-            session.return_value.get.side_effect=[listing,listing,remote]
-            result=drive.sync(doc([a,c]))
-            self.assertEqual(result,doc([d,c]))
-            request=session.return_value.patch.call_args.kwargs
-            self.assertEqual(request["headers"],{"If-Match":"version"})
-            self.assertEqual(request["json"],result)
+        self.assertEqual(cloud.merge(doc([a,b]),doc([a,c]),doc([b,d])),doc([d,c]))
 
-    def test_browser_sign_in(self):
-        def browser(url):
-            query=parse_qs(urlsplit(url).query)
-            self.assertEqual(urlsplit(url).hostname,"accounts.google.com")
-            self.assertEqual(query["scope"],["https://www.googleapis.com/auth/drive.file"])
-            self.assertEqual(query["code_challenge_method"],["S256"])
-            threading.Thread(target=drive.requests.get,args=(query["redirect_uri"][0],),
-                             kwargs=dict(params=dict(state=query["state"][0],code="fixture"),timeout=4)).start()
-            return True
-        with tempfile.TemporaryDirectory() as tmp, patch.object(drive,"BASE",Path(tmp)/"base"), \
-             patch.object(drive,"desktop_client",return_value={"client_id":"test.apps.googleusercontent.com"}), \
-             patch.object(drive.webbrowser,"open",side_effect=browser), \
-             patch.object(drive,"token",return_value={"refresh_token":"mock"}) as token, \
-             patch.object(drive,"vault") as vault:
-            drive.connect()
-            self.assertEqual(token.call_args.kwargs["code"],"fixture")
-            self.assertEqual(vault.call_args.args[1]["refresh"],"mock")
-
-    def test_first_sync_creates_visible_folder_and_file(self):
-        with patch.object(drive,"vault",return_value={"client":{},"refresh":"mock","scope":drive.SCOPE}), \
-             patch.object(drive,"token",return_value={"access_token":"mock"}), \
-             patch.object(drive.requests,"Session") as session:
-            conn=session.return_value
-            conn.get.return_value.json.return_value={"files":[]}
-            conn.post.return_value.json.return_value={"id":"folder-id"}
-            drive.sync(dict(liked=[],lists=[]))
-            folder,upload=conn.post.call_args_list
-            self.assertEqual(folder.kwargs["json"],{"name":"KiZplayer","mimeType":drive.FOLDER})
-            self.assertIn(b'"parents": ["folder-id"]',upload.kwargs["data"])
-            self.assertIn(b"playlists.json",upload.kwargs["data"])
-
-    def test_no_local_files(self):
+    def test_local_files_rejected(self):
         with self.assertRaises(ValueError):
-            drive.validate(dict(liked=[dict(source="file",id="/my/private/audio.wav")],lists=[]))
+            cloud.validate(dict(liked=[dict(source="file",id="/private/song")],lists=[]))
 
 
-if __name__ == "__main__":
+class TelegramTests(unittest.IsolatedAsyncioTestCase):
+    async def test_code_then_two_factor(self):
+        client=AsyncMock()
+        client.send_code_request.return_value.phone_code_hash="fixture"
+        client.sign_in.side_effect=[cloud.errors.SessionPasswordNeededError(None),True]
+        with patch.object(cloud,"prompt",side_effect=["12345","fixture-password"]) as ask:
+            await cloud.login(client,"+1 202 555 0100")
+        self.assertEqual([c.args[0] for c in ask.await_args_list],["code","password"])
+        client.sign_in.assert_awaited_with(password="fixture-password")
+
+    async def test_create_archive_and_reuse(self):
+        client=AsyncMock()
+        client.iter_dialogs=Mock(return_value=Mock(__aiter__=Mock(return_value=self.empty())))
+        client.iter_messages=Mock(side_effect=lambda *a,**kw:self.empty())
+        group=Mock(creator=True,megagroup=True,username=None)
+        full=Mock(full_chat=Mock(about=cloud.MARK,participants_count=1,linked_chat_id=None))
+        client.side_effect=[Mock(chats=[group]),full,full]
+        self.assertIs(await cloud.find_group(client),group)
+        self.assertTrue(client.await_args_list[0].args[0].megagroup)
+        doc=dict(lists=[],liked=[dict(source="yt",id="A")])
+        await cloud.sync(client,group,doc)
+        client.edit_folder.assert_awaited_with(group,1)
+        media=client.send_file.await_args.args[1]
+        self.assertEqual(cloud.json.loads(media.getvalue()),doc)
+        msg=Mock(raw_text=cloud.MARK,out=True,id=1)
+        msg.file.name=media.name
+        msg.file.size=len(media.getvalue())
+        async def history(*a,**kw):
+            yield msg
+        client.iter_messages=history
+        client.download_media.return_value=media.getvalue()
+        with tempfile.TemporaryDirectory() as tmp,patch.object(cloud,"BASE",Path(tmp)/"base"):
+            self.assertEqual(await cloud.sync(client,group,dict(liked=[],lists=[])),doc)
+        client.send_file.assert_awaited_once()
+
+    async def empty(self):
+        for value in []:
+            yield value
+
+    async def test_stop_if_members_added(self):
+        client=AsyncMock()
+        client.return_value.full_chat=Mock(about=cloud.MARK,participants_count=2,linked_chat_id=None)
+        with self.assertRaisesRegex(ValueError,"private"):
+            await cloud.check_group(client,Mock(creator=True,megagroup=True,username=None))
+
+
+if __name__=="__main__":
     unittest.main()

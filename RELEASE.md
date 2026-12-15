@@ -1,11 +1,9 @@
-# KiZplayer 1.4 · Windows и Linux
+# KiZplayer 1.4.1 · Windows и Linux
 
-* При закрытии вкладок терминал перемещается в центр, а панель управления треком остаётся доступной.
-* Плавное переключение вкладок и отклик лайков. Отключить можно в **Студия → Анимации интерфейса**.
-* Кнопка повтора: выключено → весь плейлист → один трек с «1». Перемешивание проходит всю очередь без повторов до следующего круга.
-* Удалена вкладка «Подключить» и управление внешними медиасессиями.
-* Google Drive: вход в браузере и автоматическая синхронизация `Мой диск/KiZplayer/playlists.json`. Установка Google Drive не нужна. **В этой сборке не настроен клиент Google** — для активации входа требуется [однократная настройка](https://github.com/kitrochii/KiZplayer/blob/main/docs/services.md#google-drive).
+* Сердечко и «+» теперь рядом с названием трека и исполнителем. Центральная группа кнопок воспроизведения остаётся симметричной.
+* Вместо Google Drive — **Студия → Telegram Cloud**. Синхронизация плейлистов и лайков через закрытую группу в архиве. Рядом со входом описаны права сеанса и способ его отзыва.
+* **Вход отключён до [настройки Telegram API](https://github.com/kitrochii/KiZplayer/blob/main/docs/services.md#telegram-cloud)**: в сборке нет `api_id` и `api_hash`. Вход и синхронизация проверены на имитации API, без реального аккаунта.
 
-**Windows x64:** выйдите из старой версии через трей, распакуйте `KiZplayer-1.4.0-windows-x64.zip` целиком и запустите `KiZplayer.exe`.
+**Windows x64:** выйдите из старой версии через трей, распакуйте `KiZplayer-1.4.1-windows-x64.zip` целиком и запустите `KiZplayer.exe`.
 
-**Linux x86_64:** `chmod +x KiZplayer-x86_64.AppImage`, затем `./KiZplayer-x86_64.AppImage`. Нужны glibc 2.35+, X11 или XWayland, OpenGL и ALSA. Без FUSE добавьте `--appimage-extract-and-run`. Для Google Drive нужен `secret-tool`.
+**Linux x86_64:** `chmod +x KiZplayer-x86_64.AppImage`, затем `./KiZplayer-x86_64.AppImage`. Нужны glibc 2.35+, X11 или XWayland, OpenGL и ALSA. Без FUSE добавьте `--appimage-extract-and-run`. Для Telegram нужен `secret-tool`.

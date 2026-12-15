@@ -33,6 +33,9 @@ pub struct Services {
     next_sync: Option<Instant>,
     previous: Option<Value>,
     reauth: bool,
+    phone: String,
+    prompt: String,
+    answer: String,
 }
 fn snapshot(l: &Library) -> Value {
     let online = |ts: &Vec<Track>| {
@@ -90,7 +93,7 @@ fn apply(l: &mut Library, value: &Value) -> Res<()> {
         l.liked = old_liked;
         return Err("Не удалось сохранить медиатеку".into());
     }
-    fs::write(data().join("drive-base.json"), value.to_string())
+    fs::write(data().join("telegram-base.json"), value.to_string())
         .map_err(|_| "Ошибка синхронизации".into())
 }
 impl Services {
@@ -106,7 +109,7 @@ impl Services {
     }
     pub fn new() -> Self {
         Self {
-            linked: data().join("drive.bin").exists(),
+            linked: data().join("telegram.bin").exists(),
             ..Default::default()
         }
     }
@@ -131,14 +134,23 @@ impl Services {
             return;
         };
         let mut stdin = child.stdin.take().unwrap();
-        let stdout = child.stdout.take().unwrap();
-        let (tx, events) = mpsc::channel();
-        let bytes = input.to_string();
-        std::thread::spawn(move || {
-            if stdin.write_all(bytes.as_bytes()).is_err() {
+        if action == "link" {
+            if writeln!(stdin, "{input}").is_err() {
+                let _ = child.kill();
+                let _ = child.wait();
+                *status = "Не удалось войти в Telegram".into();
                 return;
             }
-            drop(stdin);
+            child.stdin = Some(stdin);
+        } else {
+            let bytes = input.to_string();
+            std::thread::spawn(move || {
+                let _ = writeln!(stdin, "{bytes}");
+            });
+        }
+        let stdout = child.stdout.take().unwrap();
+        let (tx, events) = mpsc::channel();
+        std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
                 if let Ok(v) = serde_json::from_str::<Value>(&line) {
                     if tx.send(v).is_err() {
@@ -147,17 +159,12 @@ impl Services {
                 }
             }
         });
-        *status = if action == "link" {
-            "Завершите вход в браузере"
-        } else {
-            "Загрузка…"
-        }
-        .into();
+        *status = "Загрузка…".into();
         self.task = Some(Task {
             action,
             events,
             child,
-            snapshot: input,
+            snapshot: if action == "sync" { input } else { Value::Null },
         });
     }
     fn cancel(&mut self, ui: &mut Ui) {
@@ -165,7 +172,9 @@ impl Services {
             self.task = None;
             self.import_status.clear();
             self.cloud_status.clear();
-            self.linked = data().join("drive.bin").exists();
+            self.prompt.clear();
+            self.answer.clear();
+            self.linked = data().join("telegram.bin").exists();
         }
     }
 }
@@ -203,6 +212,11 @@ impl App {
                         v["progress"][1]
                     )
                 }
+                Ok(v) if v["prompt"].is_string() && task.action == "link" => {
+                    s.prompt = v["prompt"].as_str().unwrap().into();
+                    s.cloud_status.clear();
+                    return;
+                }
                 Ok(v) => break v,
                 Err(mpsc::TryRecvError::Empty) => return,
                 Err(_) => break Value::Null,
@@ -225,7 +239,9 @@ impl App {
             }
             return;
         }
-        s.linked = data().join("drive.bin").exists();
+        s.prompt.clear();
+        s.answer.clear();
+        s.linked = data().join("telegram.bin").exists();
         if task.action == "link" && value.get("result").is_some() {
             s.reauth = false;
             s.next_sync = None;
@@ -235,12 +251,20 @@ impl App {
         self.ctx.request_repaint();
         s.cloud_status = if value.get("result").is_none() {
             if value["error"] == "client" {
-                "В этой сборке не настроен вход Google. См. «Настройка».".into()
+                "Не настроен Telegram API. См. «Настройка».".into()
+            } else if value["error"] == "private" {
+                "Синхронизация остановлена: проверьте описание и участников группы.".into()
+            } else if value["error"] == "wait" {
+                "Telegram просит повторить позже".into()
+            } else if value["error"] == "phone" {
+                "Проверьте номер и код страны".into()
+            } else if value["error"] == "code" {
+                "Проверьте код или пароль и войдите снова".into()
             } else if value["error"] == "relogin" {
                 s.reauth = true;
-                "Войдите в Google повторно".into()
+                "Войдите в Telegram повторно".into()
             } else if task.action == "link" {
-                "Не удалось подключить Google Drive".into()
+                "Не удалось войти в Telegram".into()
             } else {
                 "Ошибка синхронизации".into()
             }
@@ -262,9 +286,9 @@ impl App {
                 }
             }
         } else if s.linked {
-            "Диск подключён".into()
+            "Вход выполнен".into()
         } else {
-            "Диск отключён".into()
+            "Сеанс завершён".into()
         };
     }
     pub fn import_panel(&mut self, ui: &mut Ui) -> bool {
@@ -349,19 +373,55 @@ impl App {
             ui.small(tr(self.presence.status()));
         }
         ui.separator();
-        ui.heading("Google Drive");
+        ui.heading("Telegram Cloud");
         ui.small(tr(
             "Только плейлисты и лайки. Локальные файлы остаются на устройстве.",
         ));
         let s = &mut self.services;
+        if !s.linked || s.reauth || s.task.as_ref().is_some_and(|t| t.action == "link") {
+            ui.small(tr("KiZplayer создаст личную группу в архиве. Код и пароль передаются только Telegram и не сохраняются. Сеанс защищён средствами ОС, но даёт доступ ко всему аккаунту. Отозвать: Telegram → Настройки → Устройства."));
+            ui.small(tr(
+                "Архив не шифрует данные. Не добавляйте участников в группу.",
+            ));
+        }
         if let Some(task) = &s.task {
             if task.action != "import" {
+                if !s.prompt.is_empty() {
+                    let hint = if s.prompt == "password" {
+                        "Пароль двухэтапной проверки"
+                    } else {
+                        "Код из Telegram"
+                    };
+                    ui.label(tr(hint));
+                    ui.horizontal(|ui| {
+                        let field = ui.add(
+                            TextEdit::singleline(&mut s.answer)
+                                .id_salt(&s.prompt)
+                                .password(true)
+                                .char_limit(256)
+                                .desired_width(135.),
+                        );
+                        if !s.answer.is_empty()
+                            && (ui.button(tr("Продолжить")).clicked()
+                                || field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)))
+                        {
+                            if let Some(input) =
+                                s.task.as_mut().and_then(|t| t.child.stdin.as_mut())
+                            {
+                                let _ = writeln!(input, "{}", json!(s.answer));
+                            }
+                            s.answer.clear();
+                            s.prompt.clear();
+                            s.cloud_status = "Загрузка…".into();
+                        }
+                    });
+                }
                 s.cancel(ui)
             } else {
                 ui.label(tr("Дождитесь завершения операции"));
             }
         } else if s.linked && !s.reauth {
-            ui.small(tr("Автосинхронизация · Мой диск / KiZplayer"));
+            ui.small(tr("Автосинхронизация · Архив / KiZplayer Cloud"));
             ui.horizontal_wrapped(|ui| {
                 if ui.button(tr("Синхронизировать")).clicked() {
                     s.start("sync", snapshot(&self.library))
@@ -371,9 +431,28 @@ impl App {
                 }
             });
         } else {
+            let configured = data().join("telegram-api.json").is_file()
+                || root().join("native/telegram-api.json").is_file();
+            if !configured {
+                ui.label(tr("Не настроен Telegram API. См. «Настройка»."));
+            }
             ui.horizontal_wrapped(|ui| {
-                if ui.button(tr("Войти через Google")).clicked() {
-                    s.start("link", Value::Null)
+                ui.add_enabled(
+                    configured,
+                    TextEdit::singleline(&mut s.phone)
+                        .hint_text(tr("+ Номер телефона"))
+                        .desired_width(148.)
+                        .char_limit(24),
+                );
+                if ui
+                    .add_enabled(
+                        configured && !s.phone.trim().is_empty(),
+                        Button::new(tr("Войти в Telegram")),
+                    )
+                    .clicked()
+                {
+                    let phone = std::mem::take(&mut s.phone);
+                    s.start("link", json!(phone))
                 }
                 if s.linked && ui.button(tr("Отключить")).clicked() {
                     s.start("unlink", Value::Null)

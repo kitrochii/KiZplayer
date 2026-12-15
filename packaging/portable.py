@@ -13,7 +13,7 @@ root = Path(__file__).resolve().parents[1]
 dist = root / "dist"
 base = dist / "KiZplayer"
 cache = dist / "downloads"
-archive = dist / "KiZplayer-1.4.0-windows-x64.zip"
+archive = dist / "KiZplayer-1.4.1-windows-x64.zip"
 
 
 def digest(path):
@@ -52,7 +52,7 @@ def prepare():
     with zipfile.ZipFile(runtime) as z:
         z.extractall(base / "runtime")
     (base / "runtime/python312._pth").write_text("python312.zip\n.\n../media_lib\n..\n",encoding="ascii")
-    pip_install(base / "media_lib", "-r", str(root / "packaging/requirements.txt"))
+    pip_install(base / "media_lib", "--no-binary=pyaes", "-r", str(root / "packaging/requirements.txt"))
     with tempfile.TemporaryDirectory() as tmp:
         pip_install(Path(tmp), "imageio-ffmpeg==0.8.2")
         binary = next((Path(tmp)/"imageio_ffmpeg/binaries").glob("*.exe"))
@@ -63,13 +63,16 @@ def prepare():
 
 
 def package():
-    desktop = root / "native/google-desktop.json"
-    target = base / "native/google-desktop.json"
+    shutil.rmtree(base / "media_lib/bin", ignore_errors=True)
+    for old in ("drive.py","google-desktop.json"):
+        (base/"native"/old).unlink(missing_ok=True)
+    desktop = root / "native/telegram-api.json"
+    target = base / "native/telegram-api.json"
     if desktop.is_file():
         shutil.copyfile(desktop,target)
     else:
         target.unlink(missing_ok=True)
-    for filename in ["KiZplayer.exe","native/youtube.py","native/services.py","native/playlists.py","native/drive.py","live.py","music_cache.py","RELEASE.md","packaging/NOTICE.txt"]:
+    for filename in ["KiZplayer.exe","native/youtube.py","native/services.py","native/playlists.py","native/cloud.py","live.py","music_cache.py","RELEASE.md","packaging/NOTICE.txt"]:
         dest = base / ("NOTICE.txt" if filename.startswith("packaging/") else filename)
         shutil.copyfile(root / filename,dest)
     with zipfile.ZipFile(archive,"w",compression=zipfile.ZIP_DEFLATED,compresslevel=6) as z:

@@ -10,3 +10,7 @@ brotli==1.2.1
 pycryptodomex==3.24.2
 mutagen==1.48.1
 websockets==17.4.0
+telethon==1.46.0
+pyaes==1.6.1
+rsa==4.9.1
+pyasn1==0.6.5

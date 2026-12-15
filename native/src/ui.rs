@@ -908,11 +908,26 @@ impl App {
                 ui.ctx().open_url(OpenUrl::new_tab(link))
             }
         }
-        self.heart(ui, pos2(cx - 177., y), &t);
+        let artist = if self.busy {
+            tr("Загрузка…")
+        } else {
+            &t.artist
+        };
+        let width = |text: &str, size, bold| {
+            ui.painter()
+                .layout_no_wrap(text.into(), face(size, bold), WHITE)
+                .size()
+                .x
+        };
+        let text_width = width(&t.title, 15.5, true)
+            .max(width(artist, 12.8, false))
+            .min((cx - x - 270.).max(1.));
+        let heart_x = x + 59. + text_width.ceil() + 24.;
+        self.heart(ui, pos2(heart_x, y), &t);
         label(
             ui,
             pos2(x + 59., y - 10.),
-            cx - x - 256.,
+            text_width.ceil(),
             &t.title,
             15.5,
             true,
@@ -921,17 +936,19 @@ impl App {
         label(
             ui,
             pos2(x + 59., y + 11.),
-            cx - x - 256.,
-            if self.busy {
-                tr("Загрузка…")
-            } else {
-                &t.artist
-            },
+            text_width.ceil(),
+            artist,
             12.8,
             false,
             GRAY,
         );
-        if tool(ui, pos2(cx - 145., y), PLUS, "Добавить в плейлист", GRAY) {
+        if tool(
+            ui,
+            pos2(heart_x + 32., y),
+            PLUS,
+            "Добавить в плейлист",
+            GRAY,
+        ) {
             self.dialog = Some(Dialog::Add(t))
         }
         if tool(ui, pos2(cx - 101., y), "\u{e892}", "Предыдущий", GRAY) {

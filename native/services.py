@@ -14,16 +14,15 @@ def progress(done, total, phase="match"):
 if __name__ == "__main__":
     action = sys.argv[1]
     try:
-        data = json.load(sys.stdin)
+        data = json.loads(sys.stdin.readline())
         if action == "import":
             import playlists
             result = playlists.run(data,progress)
         else:
-            import drive
-            result = drive.run(action,data)
+            import asyncio
+            import cloud
+            result = asyncio.run(cloud.run(action,data))
         print(json.dumps(dict(result=result)))
     except Exception as exc:
         code=str(exc)
-        if action=="sync" and getattr(getattr(exc,"response",None),"status_code",None) in (400,401):
-            code="relogin"
-        print(json.dumps(dict(error=code if code in ("vk","client","relogin") else action)))
+        print(json.dumps(dict(error=code if code in ("vk","client","relogin","private","phone","code","wait") else action)))

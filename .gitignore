@@ -14,4 +14,7 @@
 *.pyc
 *.part
 google-desktop.json
+telegram-api.json
+telegram.bin
+*.session
 client_secret*.json

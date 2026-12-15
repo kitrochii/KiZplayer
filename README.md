@@ -2,7 +2,7 @@
 
 **Музыкальный плеер для Windows и Linux с пиксельной обложкой и текстом в стиле терминала.** Строки печатаются в такт песне, а под ними — 48 полос спектра, рассчитанных по аудиосигналу.
 
-[**Windows x64 · ZIP**](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-1.4.0-windows-x64.zip) · [**Linux x86_64 · AppImage**](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-x86_64.AppImage) · [Релизы](https://github.com/kitrochii/KiZplayer/releases) · [Telegram](https://t.me/foreverkitrochii)
+[**Windows x64 · ZIP**](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-1.4.1-windows-x64.zip) · [**Linux x86_64 · AppImage**](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-x86_64.AppImage) · [Релизы](https://github.com/kitrochii/KiZplayer/releases) · [Telegram](https://t.me/foreverkitrochii)
 
 ![KiZplayer — greyrock, фобии](docs/player.png)
 
@@ -27,7 +27,7 @@ chmod +x KiZplayer-x86_64.AppImage
 
 Выберите сервис слева от строки поиска, введите запрос и нажмите `Enter`. Сердечко рядом с песней и в панели управления сохраняет трек в **Плейлисты → Избранное**. Правая кнопка мыши открывает меню плейлистов и очереди.
 
-**Плейлисты → Импорт по ссылке** читает доступные публично треки из Spotify, SoundCloud, Яндекс Музыки, YouTube Music и VK Музыки. Проверьте найденные песни перед созданием плейлиста. Подробнее: [импорт, Discord RPC и Google Drive](docs/services.md).
+**Плейлисты → Импорт по ссылке** читает доступные публично треки из Spotify, SoundCloud, Яндекс Музыки, YouTube Music и VK Музыки. Проверьте найденные песни перед созданием плейлиста. Подробнее: [импорт, Discord RPC и Telegram](docs/services.md).
 
 Повторный клик по активной вкладке «Плеер» или «Студия» оставляет по центру терминал с панелью воспроизведения. Нажмите вкладку ещё раз, чтобы вернуть панели. Кнопка **EN / RU** справа внизу меняет язык. `Ctrl` + колёсико или `Ctrl` + `+` / `−` меняют масштаб, `Ctrl+0` возвращает автоматический размер.
 
@@ -47,7 +47,7 @@ chmod +x KiZplayer-x86_64.AppImage
 
 * Отключите подписи COVER и LYRICS, чтобы оставить непрерывные рамки в окне и на видео.
 * «Анимации интерфейса» включают плавное переключение вкладок, движение терминала и отклик сердечек.
-* Discord RPC и синхронизация с Google Drive включаются отдельно. Для Google нужен настроенный Desktop-клиент приложения. [Настройка](docs/services.md).
+* Discord RPC и синхронизация через закрытую группу Telegram включаются отдельно. В сборке 1.4.1 для входа в Telegram нужна [настройка API приложения](docs/services.md#telegram-cloud).
 
 * Нажмите на обложку, чтобы сменить стиль. В Студии доступны пиксели, мозаика, цветные символы, точки, штриховка, эскиз и оригинал.
 * Выберите вывод по буквам, словам или строкам. Тексты загружаются из YouTube Music и LRCLIB. Можно открыть свой UTF-8 `LRC` или `TXT`. Одноимённый LRC рядом с локальным файлом подхватывается автоматически.

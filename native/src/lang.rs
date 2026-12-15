@@ -134,17 +134,22 @@ pub fn tr(text: &str) -> &str {
         "Подключение…" => "Connecting…",
         "Создать приложение" => "Create app",
         "Показывать трек в Discord" => "Show current song in Discord",
-        "Войти через Google" => "Sign in with Google",
-        "Автосинхронизация · Мой диск / KiZplayer" => {
-            "Auto-sync · My Drive / KiZplayer"
-        }
-        "В этой сборке не настроен вход Google. См. «Настройка»." => {
-            "Google sign-in is not configured in this build. See Setup."
-        }
-        "Войдите в Google повторно" => "Sign in to Google again",
+        "Войти в Telegram"=>"Sign in to Telegram",
+        "Автосинхронизация · Архив / KiZplayer Cloud"=>"Auto-sync · Archive / KiZplayer Cloud",
+        "Не настроен Telegram API. См. «Настройка»."=>"Telegram API not configured. See Setup.",
+        "Войдите в Telegram повторно"=>"Sign in to Telegram again",
+        "Синхронизация остановлена: проверьте описание и участников группы."=>"Sync stopped: check group description and members.",
+        "Telegram просит повторить позже"=>"Telegram asks you to try again later",
+        "Проверьте номер и код страны"=>"Check phone number and country code",
+        "Проверьте код или пароль и войдите снова"=>"Check your code or password and sign in again",
+        "Код из Telegram"=>"Telegram code",
+        "Пароль двухэтапной проверки"=>"Two-step verification password",
+        "Продолжить"=>"Continue",
+        "+ Номер телефона"=>"+ Phone number",
+        "KiZplayer создаст личную группу в архиве. Код и пароль передаются только Telegram и не сохраняются. Сеанс защищён средствами ОС, но даёт доступ ко всему аккаунту. Отозвать: Telegram → Настройки → Устройства."=>"KiZplayer creates a private archived group. Only Telegram handles authentication. Code and password are not saved. The OS protects the session, which grants full account access. Revoke in Telegram → Settings → Devices.",
+        "Архив не шифрует данные. Не добавляйте участников в группу."=>"Archiving adds no encryption. Do not add members to the group.",
         "Настройка" => "Setup",
         "Синхронизировать" => "Sync now",
-        "Завершите вход в браузере" => "Finish signing in in your browser",
         "Только плейлисты и лайки. Локальные файлы остаются на устройстве." => {
             "Only playlists and likes. Local files stay on this device."
         }
@@ -167,9 +172,9 @@ pub fn tr(text: &str) -> &str {
         "Импорт завершён" => "Import finished",
         "Ошибка синхронизации" => "Sync failed",
         "Синхронизировано" => "Synced",
-        "Диск подключён" => "Drive connected",
-        "Диск отключён" => "Drive disconnected",
-        "Не удалось подключить Google Drive" => "Could not connect Google Drive",
+        "Вход выполнен"=>"Signed in",
+        "Сеанс завершён"=>"Signed out",
+        "Не удалось войти в Telegram"=>"Telegram sign-in failed",
         "Библиотека изменилась. Повторите синхронизацию." => {
             "Library changed. Sync again."
         }
