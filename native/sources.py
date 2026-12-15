@@ -161,8 +161,86 @@ def fetch(track, quality):
     return bc_audio(track,quality)
 
 
+def clean_title(title):
+    return re.sub(r"\s*[-–—(\[]\s*(?:(?:\d{4} )?remaster(?:ed)?(?: \d{4})?|official (?:music )?(?:video|audio)|lyrics?|(?:prod|feat|ft)\.? [^)\]]+)[)\]]?\s*$",
+                  "", title, flags=re.I).strip()
+
+
+def match_import(row, candidate):
+    artist, title, duration, _ = row
+    seconds = candidate.get("duration") or 0
+    if seconds and (seconds <= 31 and (not duration or duration > 40) or duration and abs(seconds-duration)>max(8,duration*.045)):
+        return 0
+    name = clean_title(candidate["title"])
+    credits = [(candidate["artist"], name)]
+    parts = re.split(r"\s*[-–—|]\s*", name, maxsplit=1)
+    if len(parts)==2:
+        credits.extend([parts,parts[::-1]])
+    best = 0
+    for who, what in credits:
+        if norm(clean_title(what)) != norm(title):
+            continue
+        primary = re.split(r",\s*|\s+&\s+",who)[0]
+        for credit in [who,primary]:
+            value = score(row,dict(candidate,title=title,artist=credit))
+            if value >= .86:
+                best = max(best,value)
+    return best
+
+
+def imported_audio(track, quality, auto):
+    # Spotify supplies metadata, never the audio. Resolve only on play/cache.
+    artist = re.split("[,;]",track["artist"])[0].strip()
+    title = clean_title(track["title"]) or track["title"]
+    row = song(artist,title,track["duration"])
+    query = f"{artist} {title}"
+    tried = set()
+    errors = []
+    def attempt(items, limit):
+        ranked = sorted(((match_import(row,t),t) for t in items),key=lambda p:p[0],reverse=True)
+        for similarity, t in ranked:
+            key = t["source"],t["id"]
+            if not similarity or key in tried:
+                continue
+            tried.add(key)
+            try:
+                return str(fetch(t,quality))
+            except Exception as exc:
+                if reason(exc) in ("disk","proxy","ffmpeg"):
+                    raise
+                errors.append(exc)
+                limit -= 1
+                if limit == 0:
+                    break
+    with ThreadPoolExecutor(2) as pool:
+        jobs = [pool.submit(lookup,source,query) for source in (("sc","yt") if auto else ("yt",))]
+        for job in jobs:
+            try:
+                items = job.result()
+            except Exception as exc:
+                errors.append(exc)
+                continue
+            result = attempt(items,3 if auto else 1)
+            if result:
+                return result
+    if auto and not any(reason(e) in ("login","proxy") for e in errors):
+        try:
+            uploads = youtube_uploads(query)
+        except Exception as exc:
+            errors.append(exc)
+        else:
+            result = attempt(uploads,2)
+            if result:
+                return result
+    if errors:
+        raise errors[-1]
+    raise ValueError("unavailable")
+
+
 def resolve(track, quality, auto):
     music_cache.CACHE.mkdir(parents=True,exist_ok=True)
+    if track["source"]=="sp":
+        return imported_audio(track,quality,auto)
     try:
         return str(fetch(track,quality))
     except Exception as original:

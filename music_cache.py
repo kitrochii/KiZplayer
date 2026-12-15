@@ -60,7 +60,8 @@ def download(video, quality=None):
             env = dict(os.environ, PYTHONPATH=str(ROOT / "media_lib"), PYTHONIOENCODING="utf-8")
             args = [sys.executable, "-B", "-m", "yt_dlp",
                     "--ignore-config", "--no-playlist", "--quiet", "--no-warnings",
-                    "--socket-timeout", "10", "--retries", "1", "--extractor-retries", "1",
+                     "--socket-timeout", "10", "--retries", "1", "--extractor-retries", "1",
+                     "-N", "6", "--fragment-retries", "2", "--abort-on-unavailable-fragments",
                     "--js-runtimes", "node:"+str(NODE) if NODE.is_file() else "node", "--max-filesize", "100M",
                     "-f", "bestaudio[ext=m4a]/bestaudio[ext=webm]",
                     "-o", "track.%(ext)s", "https://www.youtube.com/watch?v=" + video]

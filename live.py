@@ -87,7 +87,7 @@ def lrclib(title, artist, duration):
     if artist:
         params["artist_name"] = artist
     response = requests.get("https://lrclib.net/api/search", params=params,
-                            headers={"User-Agent":"KiZplayer/1.5.4 (local player)"}, timeout=(4, 7))
+                            headers={"User-Agent":"KiZplayer/1.5.5 (local player)"}, timeout=(4, 7))
     response.raise_for_status()
     rows = response.json()
     matches = [t for t in rows if norm(t.get("trackName") or "") == norm(title)]

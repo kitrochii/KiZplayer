@@ -12,6 +12,11 @@ mkdir -p "$app"/{native,tools,fonts}
 cp "${CARGO_TARGET_DIR:-native/target}/release/kizplayer" "$app/AppRun"
 cp live.py music_cache.py "$app/"
 cp native/{youtube,sources,services,playlists,cloud,update}.py "$app/native/"
+cp native/spotify.cjs "$app/native/"
+curl -fsSL --retry 3 https://registry.npmjs.org/playwright-core/-/playwright-core-1.66.0.tgz -o "$work/playwright.tgz"
+echo "48c71e982a7bfa578df2dd534f26aab915d19e85ea7aa931ea550da25ef30890  $work/playwright.tgz" | sha256sum -c -
+mkdir "$app/tools/playwright-core"
+tar -xzf "$work/playwright.tgz" --strip-components=1 -C "$app/tools/playwright-core"
 node=node-v22.24.0-linux-x64
 curl -fsSL --retry 3 "https://nodejs.org/dist/v22.24.0/$node.tar.xz" -o "$work/node.tar.xz"
 echo "d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2  $work/node.tar.xz" | sha256sum -c -

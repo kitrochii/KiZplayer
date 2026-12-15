@@ -222,6 +222,12 @@ pub fn tr(text: &str) -> &str {
             "Cannot read playlist. Check the link and public access."
         }
         "Импорт завершён" => "Import finished",
+        "Ошибка импорта"=>"Import failed",
+        "Spotify: список сохраняется сразу. Звук ищется при запуске или кэшировании."=>"Spotify: import the list first. Audio is matched on play or cache.",
+        "Для длинного плейлиста нужен Edge, Chrome или Chromium. Можно открыть CSV / JSON."=>"Long playlists require Edge, Chrome or Chromium. You can also open a CSV / JSON file.",
+        "Spotify не отдал весь список. Повторите импорт или откройте CSV / JSON."=>"Spotify returned an incomplete list. Try again or open a CSV / JSON file.",
+        "Не удалось открыть список Spotify. Для закрытого плейлиста используйте CSV / JSON."=>"Cannot open Spotify playlist. For private playlists use CSV / JSON.",
+        "Не удалось прочитать CSV / JSON Spotify"=>"Could not read Spotify CSV / JSON",
         "Ошибка синхронизации" => "Sync failed",
         "Синхронизировано" => "Synced",
         "Вход выполнен"=>"Signed in",

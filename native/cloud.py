@@ -94,7 +94,7 @@ def merge(base, local, remote):
 def validate(doc):
     for group in [doc["liked"]]+[item["tracks"] for item in doc["lists"]]:
         for t in group:
-            if t["source"] not in ("sc","yt","bc","au","it","dz","demo") or not re.fullmatch(r"[\w-]{1,100}",t["id"],re.ASCII):
+            if t["source"] not in ("sc","yt","bc","sp","au","it","dz","demo") or not re.fullmatch(r"[\w-]{1,100}",t["id"],re.ASCII):
                 raise ValueError("track")
             if t.get("image") and not t["image"].startswith("https://"):
                 raise ValueError("image")
@@ -191,7 +191,7 @@ async def run(action, data):
     api_id, api_hash = credentials()
     state = {} if action == "link" else vault("lookup")
     client = TelegramClient(StringSession(state.get("session")), api_id, api_hash,
-                            device_model="KiZplayer", app_version="1.5.4",
+                            device_model="KiZplayer", app_version="1.5.5",
                             receive_updates=False, flood_sleep_threshold=0, connection_retries=2)
     try:
         await client.connect()

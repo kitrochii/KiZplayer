@@ -25,6 +25,8 @@ impl Drop for Task {
 pub struct Services {
     task: Option<Task>,
     link: String,
+    export_text: String,
+    choices: Vec<(String, usize)>,
     import_status: String,
     cloud_status: String,
     preview: Option<List>,
@@ -282,17 +284,33 @@ impl App {
             return;
         }
         if task.action == "import" {
+            s.choices = serde_json::from_value(result["choices"].clone()).unwrap_or_default();
+            if s.choices.is_empty() {
+                s.export_text.clear();
+            }
             s.preview = serde_json::from_value(result.clone()).ok();
             s.missing = serde_json::from_value(result["missing"].clone()).unwrap_or_default();
-            s.import_status = if s.preview.is_some() {
+            s.import_status = if s.preview.is_some() || !s.choices.is_empty() {
                 String::new()
             } else if value["error"] == "vk" {
                 "VK не открыл список треков. Нужна публичная ссылка с ключом доступа.".into()
             } else {
-                "Не удалось прочитать плейлист. Проверьте ссылку и открытый доступ.".into()
+                match value["error"].as_str(){
+                    Some("browser")=>"Для длинного плейлиста нужен Edge, Chrome или Chromium. Можно открыть CSV / JSON.",
+                    Some("incomplete"|"changed")=>"Spotify не отдал весь список. Повторите импорт или откройте CSV / JSON.",
+                    Some("spotify")=>"Не удалось открыть список Spotify. Для закрытого плейлиста используйте CSV / JSON.",
+                    Some("file")=>"Не удалось прочитать CSV / JSON Spotify",
+                    Some("empty")=>"Список пуст",
+                    _=>"Не удалось прочитать плейлист. Проверьте ссылку и открытый доступ.",
+                }.into()
             };
             if !matches!(self.dialog, Some(crate::app::Dialog::Import)) {
-                self.notify("Импорт завершён")
+                let message = if s.import_status.is_empty() {
+                    "Импорт завершён"
+                } else {
+                    "Ошибка импорта"
+                };
+                self.notify(message)
             }
             return;
         }
@@ -354,7 +372,7 @@ impl App {
             "Публичный плейлист · Spotify, SoundCloud, Яндекс Музыка, YouTube Music, VK Музыка",
         ));
         ui.small(tr(
-            "Сначала YouTube Music, затем SoundCloud. Доступны только открытые треки.",
+            "Spotify: список сохраняется сразу. Звук ищется при запуске или кэшировании.",
         ));
         if s.task.is_none() {
             if ui
@@ -366,6 +384,8 @@ impl App {
                 .changed()
             {
                 s.preview = None;
+                s.choices.clear();
+                s.export_text.clear();
                 s.import_status.clear()
             }
             let mut skip = None;
@@ -385,20 +405,21 @@ impl App {
                         .on_hover_text(tr("Искать в SoundCloud"))
                         .clicked();
                 }
+                let count = s.missing.len() + list.tracks.len();
+                ui.spacing_mut().item_spacing.y = 5.;
                 ScrollArea::vertical()
                     .min_scrolled_height(150.)
                     .max_height(160.)
-                    .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.y = 5.;
-                        for (missing, i, name) in
-                            s.missing
-                                .iter()
-                                .enumerate()
-                                .map(|(i, (_, name, _))| (true, i, name.clone()))
-                                .chain(list.tracks.iter().enumerate().map(|(i, t)| {
-                                    (false, i, format!("{} — {}", t.artist, t.title))
-                                }))
-                        {
+                    .show_rows(ui, 30., count, |ui, range| {
+                        for row in range {
+                            let (missing, i, name) = if let Some((_, name, _)) = s.missing.get(row)
+                            {
+                                (true, row, name.clone())
+                            } else {
+                                let i = row - s.missing.len();
+                                let t = &list.tracks[i];
+                                (false, i, format!("{} — {}", t.artist, t.title))
+                            };
                             ui.horizontal(|ui| {
                                 if ui
                                     .button(tr("Заменить"))
@@ -434,11 +455,52 @@ impl App {
                     self.go(crate::app::Page::List(self.library.lists.len() - 1));
                     return true;
                 }
-            } else if ui
-                .add_enabled(!s.link.trim().is_empty(), Button::new(tr("Импортировать")))
-                .clicked()
-            {
-                s.start("import", json!(s.link))
+            } else if !s.choices.is_empty() {
+                let mut selected = None;
+                ScrollArea::vertical().max_height(190.).show(ui, |ui| {
+                    for (i, (name, n)) in s.choices.iter().enumerate() {
+                        if ui
+                            .add_enabled(*n > 0, Button::new(format!("{name} · {n}")))
+                            .clicked()
+                        {
+                            selected = Some(i);
+                        }
+                    }
+                });
+                if let Some(index) = selected {
+                    s.start("import", json!({"index":index,"text":s.export_text}));
+                } else if ui.button(tr("Отменить")).clicked() {
+                    s.choices.clear();
+                    s.export_text.clear();
+                }
+            } else {
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .add_enabled(!s.link.trim().is_empty(), Button::new(tr("Импортировать")))
+                        .clicked()
+                    {
+                        s.start("import", json!(s.link))
+                    }
+                    if ui.button("Spotify · CSV / JSON").clicked() {
+                        if let Some(file) = rfd::FileDialog::new()
+                            .add_filter("Spotify", &["csv", "json"])
+                            .pick_file()
+                        {
+                            if let Some(text) = file
+                                .metadata()
+                                .ok()
+                                .filter(|m| m.len() <= 32 * 1024 * 1024)
+                                .and_then(|_| fs::read_to_string(file).ok())
+                            {
+                                s.link.clear();
+                                s.export_text = text;
+                                s.start("import", json!({"text":s.export_text}));
+                            } else {
+                                s.import_status = "Не удалось прочитать CSV / JSON Spotify".into();
+                            }
+                        }
+                    }
+                });
             }
             if let Some((i, missing)) = skip {
                 s.skip_preview(i, missing)

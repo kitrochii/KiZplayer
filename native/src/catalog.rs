@@ -96,6 +96,7 @@ impl Track {
         let id = self.safe_id();
         Some(match self.source.as_str(){
             "yt"=>format!("https://music.youtube.com/watch?v={id}"),
+            "sp" if id.len()==22=>format!("https://open.spotify.com/track/{id}"),
             "bc" if self.url.strip_prefix("https://").and_then(|v|v.split_once('/')).is_some_and(|(host,path)|host.ends_with(".bandcamp.com") && host.bytes().all(|c|c.is_ascii_alphanumeric()||matches!(c,b'.'|b'-')) && path.starts_with("track/"))=>self.url.clone(),
             "it"=>format!("https://music.apple.com/song/{id}"),
             "dz"=>format!("https://www.deezer.com/track/{id}"),
@@ -115,6 +116,7 @@ impl Track {
     pub fn origin(&self) -> &str {
         match self.source.as_str() {
             "yt" => "YouTube Music",
+            "sp" => "Spotify",
             "au" => "Audius",
             "sc" => "SoundCloud",
             "bc" => "Bandcamp",
@@ -180,7 +182,7 @@ impl Track {
             return Some(root().join("web/api/media/Barry_Dylan.m4a"));
         }
         let p = data().join("Music");
-        if matches!(self.source.as_str(), "sc" | "yt" | "bc") {
+        if matches!(self.source.as_str(), "sc" | "yt" | "bc" | "sp") {
             let stem = if self.source == "yt" {
                 self.safe_id()
             } else {
@@ -190,7 +192,7 @@ impl Track {
                 .iter()
                 .map(|ext| p.join(format!("{stem}.{ext}")))
                 .find(|p| p.metadata().is_ok_and(|m| m.is_file() && m.len() > 0));
-            if direct.is_some() || !FALLBACK.load(Ordering::Relaxed) {
+            if direct.is_some() || (self.source != "sp" && !FALLBACK.load(Ordering::Relaxed)) {
                 return direct;
             }
             let alt = fs::read_to_string(self.alt_file()).ok()?;
@@ -567,7 +569,7 @@ pub fn download(t: &Track, quality: u8) -> Res<PathBuf> {
     if t.source == "demo" {
         return crate::demo::audio();
     }
-    if matches!(t.source.as_str(), "yt" | "sc" | "bc") {
+    if matches!(t.source.as_str(), "yt" | "sc" | "bc" | "sp") {
         let file = PathBuf::from(val(&yt(&[
             "resolve",
             &serde_json::to_string(t).map_err(|_| "Ошибка кэша")?,
@@ -686,6 +688,7 @@ pub fn cover(t: &Track, custom: Option<PathBuf>) -> Option<image::RgbaImage> {
             match t.source.as_str() {
                 "yt" => "yt",
                 "sc" => "sc",
+                "sp" => "sp",
                 "bc" => "bc",
                 "it" => "it",
                 "dz" => "dz",
@@ -797,7 +800,7 @@ pub fn lyrics(t: &Track, refresh: bool) -> Res<Lyrics> {
     }
     let cache = match t.source.as_str() {
         "yt" => Some(data().join(format!("lyrics-{}.json", t.safe_id()))),
-        "sc" | "bc" | "au" => {
+        "sc" | "bc" | "au" | "sp" => {
             Some(data().join(format!("lyrics-{}-{}.json", t.source, t.safe_id())))
         }
         _ => None,

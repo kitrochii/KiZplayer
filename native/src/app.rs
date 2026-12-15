@@ -51,6 +51,9 @@ enum Event {
     Cover(String, Option<image::RgbaImage>),
 }
 pub struct App {
+    upcoming: Option<Upcoming>,
+    automatic: bool,
+    skipped: usize,
     pub updates: crate::updates::Updates,
     resume: f64,
     pub proxy_input: String,
@@ -121,6 +124,9 @@ impl App {
         crate::lang::set(library.english);
         let current = library.last.clone();
         let mut app = Self {
+            upcoming: None,
+            automatic: false,
+            skipped: 0,
             updates: Default::default(),
             resume: 0.,
             proxy_input: if library.proxy_port == 0 {
@@ -433,6 +439,8 @@ impl App {
         self.start(t)
     }
     pub fn start(&mut self, t: Track) {
+        self.automatic = false;
+        self.skipped = 0;
         self.resume = 0.;
         self.deck.stop();
         self.audio_id += 1;
@@ -444,7 +452,51 @@ impl App {
         self.request_cover(&t);
         self.load_lyrics();
         let quality = self.library.quality;
-        self.job(move || Event::Audio(id, catalog::download(&t, quality)))
+        let prepared = self
+            .upcoming
+            .take()
+            .filter(|p| p.track.same(&t) && quality == p.quality);
+        self.job(move || {
+            let result = prepared
+                .and_then(|p| p.job.join().ok())
+                .unwrap_or_else(|| catalog::download(&t, quality));
+            Event::Audio(id, result)
+        })
+    }
+    fn prepare_next(&mut self) {
+        if self.upcoming.is_some()
+            || self.current.source != "sp"
+            || self.queue.len() < 2
+            || self.library.repeat == Repeat::One
+            || self.cache.is_some()
+            || !self.playing()
+            || self.pos() < 5.
+        {
+            return;
+        }
+        let Some(cursor) = self.cursor else { return };
+        let mut seen = self.shuffled.clone();
+        let Some(index) = next_index(
+            self.queue.len(),
+            Some(cursor),
+            1,
+            self.library.repeat == Repeat::All,
+            self.library.shuffle.then_some(&mut seen),
+        ) else {
+            return;
+        };
+        let track = self.queue[index].clone();
+        if track.source != "sp" {
+            return;
+        }
+        let quality = self.library.quality;
+        let next = track.clone();
+        self.upcoming = Some(Upcoming {
+            index,
+            track,
+            quality,
+            job: thread::spawn(move || catalog::download(&next, quality)),
+        });
     }
     pub fn playing(&self) -> bool {
         self.deck
@@ -504,8 +556,23 @@ impl App {
             !automatic || self.library.repeat == Repeat::All,
             shuffle,
         ) {
+            let index = self
+                .upcoming
+                .as_ref()
+                .filter(|p| {
+                    by == 1
+                        && self.library.shuffle
+                        && !self.shuffled.contains(&p.index)
+                        && self.queue.get(p.index).is_some_and(|t| t.same(&p.track))
+                })
+                .map_or(index, |p| p.index);
             self.cursor = Some(index);
-            self.start(self.queue[index].clone())
+            let skipped = self.skipped;
+            self.start(self.queue[index].clone());
+            self.automatic = automatic;
+            if automatic {
+                self.skipped = skipped;
+            }
         } else {
             self.shuffled.clear()
         }
@@ -586,6 +653,7 @@ impl App {
                         .and_then(|path| self.deck.open(&path, self.library.volume, self.resume))
                     {
                         Ok(()) => {
+                            self.skipped = 0;
                             self.presence.invalidate();
                             self.resume = 0.;
                             if matches!(self.current.source.as_str(), "yt" | "sc" | "bc") {
@@ -612,8 +680,30 @@ impl App {
                             self.dirty()
                         }
                         Err(msg) => {
+                            if self.automatic
+                                && self.current.source == "sp"
+                                && self.skipped < 2
+                                && self.library.repeat != Repeat::One
+                                && self.queue.len() > self.skipped + 1
+                                && (self.library.repeat == Repeat::All
+                                    || if self.library.shuffle {
+                                        self.shuffled.len() + 1 < self.queue.len()
+                                    } else {
+                                        self.cursor.is_some_and(|i| i + 1 < self.queue.len())
+                                    })
+                                && msg != "Нет устройства воспроизведения"
+                            {
+                                self.notify(format!(
+                                    "{}: {}",
+                                    crate::lang::tr("Пропущено"),
+                                    self.current.title
+                                ));
+                                self.skipped += 1;
+                                self.advance(1, true);
+                                continue;
+                            }
                             self.error = msg.clone();
-                            if matches!(self.current.source.as_str(), "yt" | "sc" | "bc")
+                            if matches!(self.current.source.as_str(), "yt" | "sc" | "bc" | "sp")
                                 && self.dialog.is_none()
                                 && msg != "Нет устройства воспроизведения"
                             {
@@ -648,6 +738,7 @@ impl App {
                 _ => {}
             }
         }
+        self.prepare_next();
         if self.deck.sink.as_ref().is_some_and(|s| s.empty()) {
             self.deck.stop();
             self.advance(1, true)
@@ -681,6 +772,12 @@ impl App {
                 }))
         }
     }
+}
+struct Upcoming {
+    index: usize,
+    track: Track,
+    quality: u8,
+    job: thread::JoinHandle<Res<PathBuf>>,
 }
 pub struct CacheJob {
     pub finished: bool,

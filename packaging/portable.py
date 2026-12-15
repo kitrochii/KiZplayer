@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tarfile
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -13,7 +14,7 @@ root = Path(__file__).resolve().parents[1]
 dist = root / "dist"
 base = dist / "KiZplayer"
 cache = dist / "downloads"
-archive = dist / "KiZplayer-1.5.4-windows-x64.zip"
+archive = dist / "KiZplayer-1.5.5-windows-x64.zip"
 
 
 def digest(path):
@@ -64,6 +65,13 @@ def prepare():
 
 def package():
     cache.mkdir(parents=True,exist_ok=True)
+    browser = fetch("https://registry.npmjs.org/playwright-core/-/playwright-core-1.66.0.tgz",
+                    "playwright-core-1.66.0.tgz","48c71e982a7bfa578df2dd534f26aab915d19e85ea7aa931ea550da25ef30890")
+    with tempfile.TemporaryDirectory() as tmp, tarfile.open(browser) as tar:
+        tar.extractall(tmp,filter="data")
+        dest=base/"tools/playwright-core"
+        shutil.rmtree(dest,ignore_errors=True)
+        shutil.copytree(Path(tmp)/"package",dest)
     node=fetch("https://nodejs.org/dist/v22.24.0/win-x64/node.exe","node-v22.24.0.exe",
                "f691be7921d1e32d13307f3ed4ef16958d2ea36b69586c5a51043cbd220ca825")
     license_file=fetch("https://raw.githubusercontent.com/nodejs/node/v22.24.0/LICENSE","node-v22.24.0-LICENSE",
@@ -89,8 +97,8 @@ def package():
         shutil.copyfile(desktop,target)
     else:
         target.unlink(missing_ok=True)
-    (base/"portable.txt").write_text("1.5.4",encoding="ascii")
-    for filename in ["KiZplayer.exe","native/youtube.py","native/sources.py","native/services.py","native/playlists.py","native/cloud.py","native/update.py","live.py","music_cache.py","RELEASE.md","packaging/NOTICE.txt"]:
+    (base/"portable.txt").write_text("1.5.5",encoding="ascii")
+    for filename in ["KiZplayer.exe","native/spotify.cjs","native/youtube.py","native/sources.py","native/services.py","native/playlists.py","native/cloud.py","native/update.py","live.py","music_cache.py","RELEASE.md","packaging/NOTICE.txt"]:
         dest = base / ("NOTICE.txt" if filename.startswith("packaging/") else filename)
         shutil.copyfile(binary if filename=="KiZplayer.exe" else root / filename,dest)
     with zipfile.ZipFile(archive,"w",compression=zipfile.ZIP_DEFLATED,compresslevel=6) as z:

@@ -14,6 +14,42 @@ import cloud
 
 
 class ServiceTests(unittest.TestCase):
+    def test_spotify_preview_limit_and_order(self):
+        import json
+        key = "a"*22
+        entity = dict(name="list",trackList=[dict(title="Song",subtitle="Artist")]*100)
+        page = '<script id="__NEXT_DATA__">'+json.dumps(
+            dict(props=dict(pageProps=dict(state=dict(data=dict(entity=entity))))))+'</script>'
+        rows = [playlists.spotify_row(dict(title=str(i%77),artist="А, Б")) for i in range(1001)]
+        rows[500] = playlists.song("","")
+        with patch.object(playlists,"get",return_value=Mock(text=page)), \
+             patch.object(playlists,"full_spotify",return_value=("list",rows)) as browser, \
+             patch.object(playlists,"youtube") as client:
+            result = playlists.run("spotify:playlist:"+key,print)
+            browser.assert_called_once_with(key,print)
+            client.assert_not_called()
+        self.assertEqual(result["missing"],[[500,"—",0]])
+        self.assertEqual([t["title"] for t in result["tracks"]],[str(i%77) for i in range(1001) if i!=500])
+
+    def test_spotify_files(self):
+        csv = '\ufeffTrack Name,Artist Name(s),Duration (ms)\n"One, Two",Artist,123400\n'
+        self.assertEqual(playlists.run(dict(text=csv),print)["tracks"][0]["duration"],123)
+        text = '{"playlists":[{"name":"A","items":[]},{"name":"Б","items":[{"track":{"artistName":"В","trackName":"Г"}}]}]}'
+        self.assertEqual(playlists.run(dict(text=text),print)["choices"],[["A",0],["Б",1]])
+        self.assertEqual(playlists.run(dict(text=text,index=1),print)["tracks"][0]["title"],"Г")
+
+    def test_spotify_audio_fallback(self):
+        import sources
+        song = dict(source="sp",artist="pyatno",title="Осколки",duration=132,id="orig")
+        options = [dict(song,source="sc",id="preview",duration=30),
+                   dict(song,source="sc",id="mix",title="Осколки (remix)"),
+                   dict(song,source="sc",id="drm"),
+                   dict(song,source="sc",id="ok",artist="uploader",title="осколки- pyatno")]
+        with patch.object(sources,"lookup",return_value=options), \
+             patch.object(sources,"fetch",side_effect=[ValueError("DRM"),"song.m4a"]) as fetch:
+            self.assertEqual(sources.imported_audio(song,"best",True),"song.m4a")
+            self.assertEqual([c.args[0]["id"] for c in fetch.call_args_list],["drm","ok"])
+
     def test_bulk_replacements_keep_positions_and_continue_after_errors(self):
         song = dict(source="sc", artist="uploader",title="pyatno — Осколки",duration=132)
         other = dict(song,title="other song")

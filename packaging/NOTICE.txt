@@ -8,6 +8,7 @@ are listed in native/Cargo.toml and Cargo.lock in the source repository.
 The portable package includes CPython 3.12.10 (see runtime/LICENSE.txt),
 ytmusicapi, yt-dlp, Telethon and dependencies (see media_lib/*.dist-info).
 Node.js v22.24.0 is bundled for yt-dlp (tools/NODE-LICENSE.txt, https://nodejs.org/).
+Playwright Core 1.66.0 (Apache-2.0, tools/playwright-core/LICENSE) reads public Spotify playlists in an installed browser.
 FFmpeg is a separate, unmodified executable, Gyan.dev essentials build 9.0.2,
 distributed via imageio-ffmpeg 0.8.2, licensed under GPL v3 or later.
 License: tools/COPYING.GPLv3. FFmpeg is invoked as a command-line process.

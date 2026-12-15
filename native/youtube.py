@@ -47,6 +47,7 @@ def soundcloud(action, key, limit=22, quality="best", url=""):
     cache.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(dir=cache) as tmp:
         opts.update(format="bestaudio[ext=m4a]/bestaudio[ext=mp3]/bestaudio",max_filesize=120_000_000,
+                    concurrent_fragment_downloads=6,skip_unavailable_fragments=False,fragment_retries=2,
                     outtmpl=str(Path(tmp)/"track.%(ext)s"))
         if quality in ("64","96"):
             opts["format_sort"]=["abr:"+quality]
@@ -61,8 +62,8 @@ def soundcloud(action, key, limit=22, quality="best", url=""):
                         raise ValueError("track")
                     ydl.process_info(info)
                     break
-                except Exception:
-                    if idx+1==len(links):
+                except Exception as error:
+                    if idx+1==len(links) or "drm" in str(error).lower():
                         raise
         for ext in ["m4a","mp3","opus","ogg","webm"]:
             p=Path(tmp)/("track."+ext)

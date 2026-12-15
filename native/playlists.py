@@ -1,7 +1,13 @@
 """Read public playlist metadata; never download audio during matching."""
 import html
+import csv
+import hashlib
+import io
 import json
+import os
+from pathlib import Path
 import re
+import subprocess
 import unicodedata
 from difflib import SequenceMatcher
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -20,12 +26,76 @@ def song(artist, title, seconds=0, direct=None):
     return (artist.strip(), title.strip(), round(seconds or 0), direct)
 
 
+def spotify_row(t):
+    if not t:
+        return song("", "")
+    title = (t.get("title") or "").strip()
+    artist = (t.get("artist") or "").replace("\xa0"," ").strip()
+    if not title or not artist:
+        return song(artist,title)
+    key = (t.get("id") or "").split(":")[-1]
+    if not re.fullmatch("[a-zA-Z0-9]{22}",key):
+        key = hashlib.sha256(json.dumps([artist,title,t.get("duration")]).encode()).hexdigest()[:32]
+    image = t.get("image") or ""
+    if not image.startswith("https://i.scdn.co/"):
+        image = ""
+    duration = max(0,round(t.get("duration") or 0))
+    direct = dict(source="sp",id=key,title=title,artist=artist,duration=duration,image=image)
+    return song(artist,title,duration,direct)
+
+
 def spotify(page):
-    data = re.search(r'<script[^>]*id="__NEXT_DATA__"[^>]*>(.*?)</script>', page, re.S)
+    data = re.search(r"""<script[^>]*id=["']__NEXT_DATA__["'][^>]*>(.*?)</script>""", page, re.S)
     entity = json.loads(data[1])["props"]["pageProps"]["state"]["data"]["entity"]
-    rows = [song(t["subtitle"], t["title"], t.get("duration", 0)/1000)
-            for t in entity["trackList"] if t.get("subtitle") and t.get("title")]
+    rows = [spotify_row(dict(id=t.get("uri"),artist=t.get("subtitle"),title=t.get("title"),
+                             duration=(t.get("duration") or 0)/1000)) if t else song("","")
+            for t in entity["trackList"]]
     return entity["name"], rows
+
+
+def full_spotify(key, progress):
+    # Embeds expose only a preview for long playlists; offset repeats page one.
+    root = Path(__file__).resolve().parents[1]
+    node = root/"tools"/("node.exe" if os.name=="nt" else "node")
+    if not node.is_file():
+        raise ValueError("browser")
+    with subprocess.Popen([node,root/"native/spotify.cjs",key], stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                          creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0)) as proc:
+        for line in proc.stdout:
+            data = json.loads(line)
+            if "progress" in data:
+                progress(*data["progress"],"read")
+            elif "tracks" in data:
+                return data["name"], [spotify_row(t) for t in data["tracks"]]
+            else:
+                raise ValueError(data.get("error","spotify"))
+    raise ValueError("browser")
+
+
+def spotify_file(text):
+    text = text.lstrip("\ufeff \r\n")
+    if text.startswith("{"):
+        lists = json.loads(text).get("playlists") or []
+        if not lists:
+            raise ValueError("file")
+        # Spotify's account export can contain several named playlists.
+        return [(p.get("name") or "Spotify", [spotify_row(dict(
+            id=t.get("trackUri"),title=t.get("trackName"),artist=t.get("artistName")))
+            if (t:=item.get("track")) else song("","") for item in p["items"]]) for p in lists]
+    delimiter = max(",;\t",key=text.splitlines()[0].count)
+    reader = csv.DictReader(io.StringIO(text),delimiter=delimiter)
+    rows = []
+    for row in reader:
+        fields = {k.strip().lower():v for k,v in row.items() if k and v}
+        title = fields.get("track name") or fields.get("title") or fields.get("track")
+        artist = fields.get("artist name(s)") or fields.get("artist") or fields.get("artists") or fields.get("artist name")
+        ms = fields.get("duration (ms)") or fields.get("duration_ms") or "0"
+        rows.append(spotify_row(dict(id=fields.get("track uri") or fields.get("spotify uri"),
+                                     title=title,artist=artist,duration=int(ms)/1000 if ms.isdigit() else 0)))
+    if not any(r[3] for r in rows):
+        raise ValueError("file")
+    return [("Spotify",rows)]
 
 
 def vk(page):
@@ -61,6 +131,8 @@ def sc_song(t):
 
 
 def read_playlist(link, client, progress=lambda *_:None):
+    if re.fullmatch(r"spotify:playlist:[a-zA-Z0-9]{22}",link.strip()):
+        link = "https://open.spotify.com/playlist/"+link.strip().split(":")[-1]
     p = urlsplit(link.strip())
     host = p.hostname or ""
     if p.scheme not in ("https", "http"):
@@ -71,13 +143,19 @@ def read_playlist(link, client, progress=lambda *_:None):
         if urlsplit(target).hostname in ("open.spotify.com","soundcloud.com","m.soundcloud.com","vk.com","vk.ru"):
             return read_playlist(target,client,progress)
     if host in ("open.spotify.com", "play.spotify.com"):
-        key = re.fullmatch(r"(?:(?:intl-[\w-]+|embed)/)?playlist/([a-zA-Z0-9]+)", path)
+        key = re.fullmatch(r"(?:(?:intl-[\w-]+|embed|user/[^/]+)/)*playlist/([a-zA-Z0-9]{22})", path)
         if key:
-            return spotify(get("https://open.spotify.com/embed/playlist/"+key[1]).text)
+            try:
+                name,rows = spotify(get("https://open.spotify.com/embed/playlist/"+key[1]).text)
+                if 0 < len(rows) < 100 and all(r[3] for r in rows):
+                    return name,rows
+            except (requests.RequestException,KeyError,ValueError,TypeError,AttributeError):
+                pass
+            return full_spotify(key[1],progress)
     if host in ("music.youtube.com", "www.youtube.com", "youtube.com", "m.youtube.com", "youtu.be"):
         key = parse_qs(p.query).get("list", [""])[0]
         if re.fullmatch(r"[\w-]+", key):
-            data = client.get_playlist(key, limit=None)
+            data = (client or youtube()).get_playlist(key, limit=None)
             rows = []
             for t in data["tracks"]:
                 if t.get("artists") and t.get("title"):
@@ -155,7 +233,7 @@ def score(row, t):
 
 def resolve(row, client):
     artist,title,_,direct = row
-    if not artist or not title or (direct and direct["source"]=="yt"):
+    if not artist or not title or (direct and direct["source"] in ("yt","sp")):
         return direct
     query = f"{artist} {title}"
     try:
@@ -213,17 +291,38 @@ def replace_missing(missing, progress, accept):
         progress(i+1,len(missing))
 
 
-def run(link, progress):
-    client = youtube()
-    name,rows = read_playlist(link,client,progress)
+def preview(name,rows,progress):
     if not rows:
         raise ValueError("empty")
     tracks,missing = [],[]
+    client = None
     for i,row in enumerate(rows):
-        progress(i+1,len(rows))
-        t = resolve(row,client)
+        if not all(row[:2]) or (row[3] and row[3]["source"] in ("sp","yt")):
+            t = row[3]
+        else:
+            progress(i+1,len(rows))
+            if client is None:
+                try:
+                    client = youtube()
+                except Exception:
+                    client = False
+            t = resolve(row,client)
         if t:
             tracks.append(t)
         else:
             missing.append([i," — ".join(filter(None,row[:2])) or "—",row[2]])
     return dict(name=name, tracks=tracks, missing=missing)
+
+
+def run(link, progress):
+    if isinstance(link,dict):
+        try:
+            lists = spotify_file(link["text"])
+            if "index" not in link and len(lists)>1:
+                return dict(choices=[[name,len(rows)] for name,rows in lists])
+            name,rows = lists[link.get("index",0)]
+        except (ValueError,IndexError,TypeError,KeyError,csv.Error,AttributeError):
+            raise ValueError("file")
+    else:
+        name,rows = read_playlist(link,None,progress)
+    return preview(name,rows,progress)
