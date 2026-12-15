@@ -1501,14 +1501,18 @@ impl App {
                 Dialog::Network=>{
                     ui.label(tr("Локальный HTTP-прокси VPN"));
                     ui.small(tr("Укажите порт HTTP или Mixed из приложения VPN. Оставьте пустым для системных настроек. Расширение браузера не меняет сеть плеера."));
+                    if ui.checkbox(&mut self.library.direct,tr("Напрямую, без системного прокси")).changed(){
+                        network(self.library.proxy_port,self.library.fallback,self.library.direct);
+                        self.dirty();
+                    }
                     ui.horizontal(|ui|{
                         ui.label("127.0.0.1 :");
-                        ui.add_enabled(!self.checking,TextEdit::singleline(&mut self.proxy_input).hint_text("7890").desired_width(95.).char_limit(5));
+                        ui.add_enabled(!self.checking&&!self.library.direct,TextEdit::singleline(&mut self.proxy_input).hint_text("7890").desired_width(95.).char_limit(5));
                     });
                     let port=if self.proxy_input.is_empty(){Some(0)}else{self.proxy_input.parse::<u16>().ok().filter(|n|*n!=0)};
                     if port.is_none(){ui.colored_label(self.accent(),tr("Порт от 1 до 65535"));}
                     if ui.checkbox(&mut self.library.fallback,tr("Искать замену автоматически")).changed(){
-                        network(self.library.proxy_port,self.library.fallback);
+                        network(self.library.proxy_port,self.library.fallback,self.library.direct);
                         self.dirty();
                     }
                     ui.small(tr("Проверка временно скачает по одной записи из трёх каталогов."));
@@ -1517,7 +1521,7 @@ impl App {
                             let name=if run{"Применить и проверить"}else{"Сохранить"};
                             if ui.add_enabled(!self.checking&&port.is_some(),Button::new(tr(name))).clicked(){
                                 self.library.proxy_port=port.unwrap();
-                                network(self.library.proxy_port,self.library.fallback);
+                                network(self.library.proxy_port,self.library.fallback,self.library.direct);
                                 self.dirty();
                                 if run{self.check_network()}else{self.report.clear();close=true;}
                             }

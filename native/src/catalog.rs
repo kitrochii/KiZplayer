@@ -21,14 +21,25 @@ pub const SOURCES: [&str; 7] = [
 ];
 pub const ALL: usize = 6;
 static PROXY: AtomicU16 = AtomicU16::new(0);
+static DIRECT: AtomicBool = AtomicBool::new(false);
 static FALLBACK: AtomicBool = AtomicBool::new(true);
-pub fn network(port: u16, fallback: bool) {
+pub fn network(port: u16, fallback: bool, direct: bool) {
     PROXY.store(port, Ordering::Relaxed);
+    DIRECT.store(direct, Ordering::Relaxed);
     FALLBACK.store(fallback, Ordering::Relaxed);
 }
 pub fn music_command() -> Command {
     let mut cmd = python();
     cmd.env("KIZ_HTTP_PORT", PROXY.load(Ordering::Relaxed).to_string());
+    if DIRECT.load(Ordering::Relaxed) {
+        cmd.env("KIZ_HTTP_PORT", "direct");
+    }
+    // A launcher or IDE may supply options meant for its own runtimes.
+    cmd.current_dir(root())
+        .env_remove("NODE_OPTIONS")
+        .env_remove("NODE_PATH")
+        .env_remove("PYTHONHOME")
+        .env_remove("PYTHONPATH");
     cmd
 }
 pub fn root() -> PathBuf {
@@ -268,6 +279,7 @@ impl Repeat {
 pub struct Library {
     pub auto_update: bool,
     pub proxy_port: u16,
+    pub direct: bool,
     pub fallback: bool,
     pub eq: [i8; 5],
     pub quality: u8,
@@ -303,6 +315,7 @@ impl Default for Library {
             english: false,
             auto_update: true,
             proxy_port: 0,
+            direct: false,
             fallback: true,
             eq: [0; 5],
             quality: 0,
@@ -415,7 +428,13 @@ pub fn probe() -> Res<Vec<(String, String)>> {
         .iter()
         .map(|(name, code)| {
             (
-                name.clone(),
+                match name.split_once(':') {
+                    Some(("search", service)) => {
+                        format!("{} · {service}", crate::lang::tr("Поиск"))
+                    }
+                    Some(("audio", service)) => format!("{} · {service}", crate::lang::tr("Аудио")),
+                    _ => name.clone(),
+                },
                 explanation(code.as_str().unwrap_or_default()).to_string(),
             )
         })
@@ -427,7 +446,18 @@ fn yt(args: &[&str]) -> Res<Value> {
         .arg(root().join("native/youtube.py"))
         .args(args)
         .output()
-        .map_err(|_| "Для YouTube нужен Python 3.12")?;
+        .map_err(|_| "Не удалось запустить модуль поиска. Проверьте папку runtime.")?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        return Err(
+            if err.contains("ModuleNotFoundError") || err.contains("ImportError") {
+                "Не хватает компонентов поиска. Распакуйте сборку целиком."
+            } else {
+                "Адаптер музыки не ответил. Проверьте папку runtime."
+            }
+            .into(),
+        );
+    }
     let v: Value = serde_json::from_slice(
         out.stdout
             .split(|b| *b == b'\n')
@@ -460,6 +490,13 @@ fn val(v: &Value) -> String {
     v.as_str().unwrap_or_default().to_owned()
 }
 pub fn search(q: &str, source: usize) -> Res<Vec<Track>> {
+    let q = q.trim();
+    if q.starts_with("spotify:track:")
+        || q.starts_with("https://open.spotify.com/") && q.contains("/track/")
+    {
+        return serde_json::from_value(yt(&["spotify-track", q])?)
+            .map_err(|_| "Не удалось прочитать каталог".into());
+    }
     if source == ALL || source == 5 {
         return serde_json::from_value(yt(&[
             if source == ALL {

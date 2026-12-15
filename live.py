@@ -11,7 +11,6 @@ from urllib.parse import parse_qs, urlsplit
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "lib"))
 import requests
-from ytmusicapi import YTMusic
 
 ADDRESS = ("127.0.0.1", 18761)
 HOST = "%s:%d" % ADDRESS
@@ -25,13 +24,14 @@ class Session(requests.Session):
 
 
 def youtube():
+    from ytmusicapi import YTMusic
     return YTMusic(requests_session=Session())
 
 
 def track(t):
-    pic = (t.get("thumbnails") or [{}])[-1].get("url", "")
+    pic = (t.get("thumbnails") or [{}])[-1].get("url") or ""
     return dict(id=t["videoId"], source="yt", title=t["title"],
-                artist=t["artists"][0]["name"], duration=t.get("duration_seconds") or 0,
+                artist=t["artists"][0].get("name") or "YouTube", duration=round(t.get("duration_seconds") or 0),
                 image=re.sub(r"=w\d+-h\d+", "=w480-h480", pic))
 
 
@@ -52,7 +52,7 @@ def search(source, query):
         return []
     if source == "yt":
         return [track(t) for t in youtube().search(query, filter="songs", limit=20)
-                if t.get("videoId") and t.get("artists") and t.get("isAvailable", True)]
+                 if t and t.get("videoId") and t.get("title") and t.get("artists") and t.get("isAvailable", True)]
     response = requests.get("https://api.audius.co/v1/tracks/search", params={"query":query, "limit":25}, timeout=12)
     response.raise_for_status()
     return [dict(id=t["id"], source="au", title=t["title"], artist=t["user"]["name"],
@@ -87,7 +87,7 @@ def lrclib(title, artist, duration):
     if artist:
         params["artist_name"] = artist
     response = requests.get("https://lrclib.net/api/search", params=params,
-                            headers={"User-Agent":"KiZplayer/1.5.7 (local player)"}, timeout=(4, 7))
+                            headers={"User-Agent":"KiZplayer/1.5.8 (local player)"}, timeout=(4, 7))
     response.raise_for_status()
     rows = response.json()
     matches = [t for t in rows if norm(t.get("trackName") or "") == norm(title)]

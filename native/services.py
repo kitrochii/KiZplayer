@@ -32,4 +32,4 @@ if __name__ == "__main__":
         print(json.dumps(dict(result=result)))
     except Exception as exc:
         code=str(exc)
-        print(json.dumps(dict(error=code if code in ("vk","client","relogin","private","phone","code","wait","browser","launch","adapter","spotify","changed","incomplete","file","empty") else action)))
+        print(json.dumps(dict(error=code if code in ("vk","client","relogin","private","phone","code","wait","browser","launch","adapter","engine","spotify","changed","incomplete","file","empty") else action)))

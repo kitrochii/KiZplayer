@@ -7,6 +7,7 @@ const key = process.argv[2];
 let browser;
 
 function browserPaths() {
+  if (process.argv[3]) return [process.argv[3]];
   const custom = process.env.KIZ_SPOTIFY_BROWSER;
   const candidates = custom && path.isAbsolute(custom) ? [custom] : [];
   if (process.platform === 'win32') {
@@ -34,6 +35,7 @@ async function openBrowser() {
   try { ({chromium} = require('../tools/playwright-core')); }
   catch { throw Error('adapter'); }
   const options = {headless: true, timeout: 15000, chromiumSandbox: true};
+  if (process.env.KIZ_HTTP_PORT === 'direct') options.args = ['--no-proxy-server'];
   const port = Number(process.env.KIZ_HTTP_PORT);
   if (port > 0 && port <= 65535) options.proxy = {server: `http://127.0.0.1:${port}`};
   const paths = browserPaths();

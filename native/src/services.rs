@@ -1,6 +1,7 @@
 use crate::{app::App, catalog::*, lang::tr};
 use eframe::egui::*;
 use serde_json::{json, Value};
+mod spotify_json;
 use std::{
     fs,
     io::{BufRead, BufReader, Write},
@@ -25,8 +26,8 @@ impl Drop for Task {
 pub struct Services {
     task: Option<Task>,
     link: String,
-    export_text: String,
-    choices: Vec<(String, usize)>,
+    choices: Vec<spotify_json::Preview>,
+    reading: Option<mpsc::Receiver<Result<Vec<spotify_json::Preview>, &'static str>>>,
     import_status: String,
     choose_browser: bool,
     browser: Option<std::path::PathBuf>,
@@ -101,6 +102,39 @@ fn apply(l: &mut Library, value: &Value) -> Res<()> {
         .map_err(|_| "Ошибка синхронизации".into())
 }
 impl Services {
+    fn select_export(&mut self, index: usize) {
+        let selected = self.choices.swap_remove(index);
+        self.choices.clear();
+        self.preview = Some(selected.list);
+        self.missing = selected.missing;
+        self.import_status.clear();
+    }
+
+    fn open_export(&mut self, path: std::path::PathBuf) {
+        self.choose_browser = false;
+        self.import_status.clear();
+        self.link.clear();
+        if path
+            .extension()
+            .is_some_and(|s| s.eq_ignore_ascii_case("json"))
+        {
+            let (tx, rx) = mpsc::channel();
+            self.reading = Some(rx);
+            self.import_status = "Загрузка…".into();
+            std::thread::spawn(move || {
+                let _ = tx.send(spotify_json::read(&path));
+            });
+        } else if let Some(text) = path
+            .metadata()
+            .ok()
+            .filter(|m| m.len() <= 32 * 1024 * 1024)
+            .and_then(|_| fs::read_to_string(path).ok())
+        {
+            self.start("import", json!({"text":text}));
+        } else {
+            self.import_status = "Не удалось прочитать CSV / JSON Spotify".into();
+        }
+    }
     fn skip_missing(&mut self, index: usize) {
         self.missing.remove(index);
         for (position, ..) in &mut self.missing[index..] {
@@ -208,6 +242,24 @@ impl Services {
 impl App {
     pub fn service_events(&mut self) {
         let s = &mut self.services;
+        if let Some(rx) = &s.reading {
+            match rx.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => {
+                    self.ctx.request_repaint_after(Duration::from_millis(100));
+                    return;
+                }
+                Ok(Ok(groups)) => {
+                    s.choices = groups;
+                    s.import_status.clear();
+                    if s.choices.len() == 1 {
+                        s.select_export(0);
+                    }
+                }
+                Ok(Err(message)) => s.import_status = message.into(),
+                Err(_) => s.import_status = "Не удалось открыть файл".into(),
+            }
+            s.reading = None;
+        }
         if s.linked && !s.reauth && s.task.is_none() {
             let delay = s
                 .next_sync
@@ -244,10 +296,10 @@ impl App {
                 Ok(v) if v["progress"].is_array() => {
                     s.import_status = format!(
                         "{}  {} / {}",
-                        tr(if v["phase"] == "read" {
-                            "Загрузка…"
-                        } else {
-                            "Сопоставление"
+                        tr(match v["phase"].as_str() {
+                            Some("read") => "Загрузка…",
+                            Some("engine") => "Загрузка модуля Spotify (≈130 МБ)",
+                            _ => "Сопоставление",
                         }),
                         v["progress"][0],
                         v["progress"][1]
@@ -277,19 +329,20 @@ impl App {
             return;
         }
         if task.action == "import" {
-            s.choose_browser = matches!(value["error"].as_str(), Some("browser" | "launch"));
-            s.choices = serde_json::from_value(result["choices"].clone()).unwrap_or_default();
-            if s.choices.is_empty() {
-                s.export_text.clear();
-            }
+            s.choose_browser = matches!(
+                value["error"].as_str(),
+                Some("browser" | "launch" | "engine" | "spotify")
+            );
             s.preview = serde_json::from_value(result.clone()).ok();
             s.missing = serde_json::from_value(result["missing"].clone()).unwrap_or_default();
-            s.import_status = if s.preview.is_some() || !s.choices.is_empty() {
+            s.import_status = if s.preview.is_some() {
                 String::new()
             } else if value["error"] == "vk" {
                 "VK не открыл список треков. Нужна публичная ссылка с ключом доступа.".into()
             } else {
                 match value["error"].as_str(){
+                    Some("engine")=>"Не удалось загрузить модуль Spotify. Проверьте сеть и место на диске или откройте JSON.",
+                    None=>"Адаптер музыки не ответил. Проверьте папку runtime.",
                     Some("browser")=>"Браузер не найден. Выберите Helium (chrome.exe) или другой браузер на Chromium.",
                     Some("launch")=>"Не удалось запустить браузер. Выберите другой браузер на Chromium.",
                     Some("adapter")=>"Модуль импорта Spotify не запустился. Распакуйте сборку целиком.",
@@ -370,7 +423,12 @@ impl App {
         ui.small(tr(
             "Spotify: список сохраняется сразу. Звук ищется при запуске или кэшировании.",
         ));
-        if s.task.is_none() {
+        if s.reading.is_some() {
+            if ui.button(tr("Отменить")).clicked() {
+                s.reading = None;
+                s.import_status.clear();
+            }
+        } else if s.task.is_none() {
             if ui
                 .add(
                     TextEdit::singleline(&mut s.link)
@@ -382,7 +440,6 @@ impl App {
                 s.preview = None;
                 s.choose_browser = false;
                 s.choices.clear();
-                s.export_text.clear();
                 s.import_status.clear()
             }
             let mut skip = None;
@@ -439,9 +496,11 @@ impl App {
             } else if !s.choices.is_empty() {
                 let mut selected = None;
                 ScrollArea::vertical().max_height(190.).show(ui, |ui| {
-                    for (i, (name, n)) in s.choices.iter().enumerate() {
+                    for (i, group) in s.choices.iter().enumerate() {
+                        let name = &group.list.name;
+                        let n = group.list.tracks.len();
                         if ui
-                            .add_enabled(*n > 0, Button::new(format!("{name} · {n}")))
+                            .add_enabled(n > 0, Button::new(format!("{name} · {n}")))
                             .clicked()
                         {
                             selected = Some(i);
@@ -449,10 +508,9 @@ impl App {
                     }
                 });
                 if let Some(index) = selected {
-                    s.start("import", json!({"index":index,"text":s.export_text}));
+                    s.select_export(index);
                 } else if ui.button(tr("Отменить")).clicked() {
                     s.choices.clear();
-                    s.export_text.clear();
                 }
             } else {
                 if s.choose_browser && ui.button(tr("Выбрать браузер и повторить")).clicked()
@@ -481,18 +539,7 @@ impl App {
                             .add_filter("Spotify", &["csv", "json"])
                             .pick_file()
                         {
-                            if let Some(text) = file
-                                .metadata()
-                                .ok()
-                                .filter(|m| m.len() <= 32 * 1024 * 1024)
-                                .and_then(|_| fs::read_to_string(file).ok())
-                            {
-                                s.link.clear();
-                                s.export_text = text;
-                                s.start("import", json!({"text":s.export_text}));
-                            } else {
-                                s.import_status = "Не удалось прочитать CSV / JSON Spotify".into();
-                            }
+                            s.open_export(file);
                         }
                     }
                 });

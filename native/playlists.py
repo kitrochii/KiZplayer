@@ -8,6 +8,8 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import tempfile
+import zipfile
 import unicodedata
 from difflib import SequenceMatcher
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -44,21 +46,107 @@ def spotify_row(t):
     return song(artist,title,duration,direct)
 
 
-def spotify(page):
+def spotify_entity(page):
     data = re.search(r"""<script[^>]*id=["']__NEXT_DATA__["'][^>]*>(.*?)</script>""", page, re.S)
-    entity = json.loads(data[1])["props"]["pageProps"]["state"]["data"]["entity"]
+    return json.loads(data[1])["props"]["pageProps"]["state"]["data"]["entity"]
+
+
+def spotify(page):
+    entity = spotify_entity(page)
     rows = [spotify_row(dict(id=t.get("uri"),artist=t.get("subtitle"),title=t.get("title"),
                              duration=(t.get("duration") or 0)/1000)) if t else song("","")
             for t in entity["trackList"]]
     return entity["name"], rows
 
 
+def spotify_track(query):
+    match = re.fullmatch(r"(?:spotify:track:|https?://open\.spotify\.com/(?:(?:intl-[\w-]+|embed)/)?track/)([a-zA-Z0-9]{22})/?(?:[?#].*)?",query.strip())
+    if not match:
+        return None
+    entity = spotify_entity(get("https://open.spotify.com/embed/track/"+match[1]).text)
+    artists = ", ".join(a["name"] for a in entity.get("artists",[]) if a.get("name"))
+    row = spotify_row(dict(id=match[1],artist=artists,title=entity.get("title") or entity.get("name"),
+                           duration=(entity.get("duration") or 0)/1000))
+    if not row[3]:
+        raise ValueError("spotify")
+    return row[3]
+
+
+# The matching Playwright build uses this exact Chrome for Testing release.
+SHELL_VERSION = "160.0.8195.19"
+SHELLS = {
+    "win64": (132248409,"4dec27f774b4f0dd935c81fcddd480ec8bba5f80acc3d57331164966d7dd9e25"),
+    "linux64": (137509322,"0809928b7d89fff5fbb0f135afd93b950be8d4260631eda83f9ab7bda23e5e2b"),
+}
+
+
+def portable_shell(progress):
+    platform = "win64" if os.name=="nt" else "linux64"
+    size,digest = SHELLS[platform]
+    name = "chrome-headless-shell-"+platform
+    folder = Path(os.environ["KIZ_DATA"])/"spotify-engine"
+    target = folder/SHELL_VERSION
+    exe = target/("chrome-headless-shell.exe" if os.name=="nt" else "chrome-headless-shell")
+    if exe.is_file():
+        return exe
+    folder.mkdir(parents=True,exist_ok=True)
+    url = f"https://storage.googleapis.com/chrome-for-testing-public/{SHELL_VERSION}/{platform}/{name}.zip"
+    with tempfile.TemporaryDirectory(dir=folder) as tmp:
+        archive = Path(tmp)/"shell.zip"
+        sha = hashlib.sha256()
+        progress(0,100,"engine")
+        with requests.get(url,stream=True,timeout=(8,30)) as response, archive.open("wb") as stream:
+            response.raise_for_status()
+            last = 0
+            for block in response.iter_content(256*1024):
+                stream.write(block)
+                sha.update(block)
+                if stream.tell()>size:
+                    raise ValueError("engine")
+                percent = stream.tell()*100//size
+                if percent!=last:
+                    progress(percent,100,"engine")
+                    last=percent
+        if sha.hexdigest()!=digest:
+            raise ValueError("engine")
+        with zipfile.ZipFile(archive) as z:
+            z.extractall(tmp)
+        unpacked = Path(tmp)/name
+        (unpacked/exe.name).chmod(0o755)
+        try:
+            unpacked.rename(target)
+        except OSError:
+            if not exe.is_file():
+                raise
+    return exe
+
+
 def full_spotify(key, progress):
+    try:
+        return browser_playlist(key,progress)
+    except ValueError as exc:
+        if str(exc) not in ("browser","launch","spotify","incomplete") or not os.getenv("KIZ_DATA"):
+            raise
+        prior = str(exc)
+    try:
+        shell=portable_shell(progress)
+    except (OSError,ValueError,requests.RequestException,zipfile.BadZipFile) as exc:
+        if prior in ("spotify","incomplete"):
+            raise ValueError(prior) from exc
+        raise ValueError("engine") from exc
+    progress(0,1,"read")
+    return browser_playlist(key,progress,shell)
+
+
+def browser_playlist(key, progress, shell=None):
     # Embeds expose only a preview for long playlists; offset repeats page one.
     root = Path(__file__).resolve().parents[1]
     node = root/"tools"/("node.exe" if os.name=="nt" else "node")
     try:
-        child = subprocess.Popen([node,root/"native/spotify.cjs",key], stdin=subprocess.PIPE,
+        args=[node,root/"native/spotify.cjs",key]
+        if shell:
+            args.append(shell)
+        child = subprocess.Popen(args, stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                           creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
     except OSError as exc:
@@ -133,6 +221,10 @@ def sc_song(t):
 
 
 def read_playlist(link, client, progress=lambda *_:None):
+    if link.strip().startswith("spotify:track:"):
+        t=spotify_track(link)
+        if t:
+            return t["title"],[song(t["artist"],t["title"],t["duration"],t)]
     if re.fullmatch(r"spotify:playlist:[a-zA-Z0-9]{22}",link.strip()):
         link = "https://open.spotify.com/playlist/"+link.strip().split(":")[-1]
     p = urlsplit(link.strip())
@@ -145,6 +237,10 @@ def read_playlist(link, client, progress=lambda *_:None):
         if urlsplit(target).hostname in ("open.spotify.com","soundcloud.com","m.soundcloud.com","vk.com","vk.ru"):
             return read_playlist(target,client,progress)
     if host in ("open.spotify.com", "play.spotify.com"):
+        if "/track/" in p.path:
+            t=spotify_track(link)
+            if t:
+                return t["title"],[song(t["artist"],t["title"],t["duration"],t)]
         key = re.fullmatch(r"(?:(?:intl-[\w-]+|embed|user/[^/]+)/)*playlist/([a-zA-Z0-9]{22})", path)
         if key:
             try:

@@ -14,6 +14,32 @@ import cloud
 
 
 class ServiceTests(unittest.TestCase):
+    def test_browser_failure_retries_with_portable_engine(self):
+        calls=Mock()
+        with patch.dict(os.environ,KIZ_DATA="test"), \
+             patch.object(playlists,"portable_shell",return_value="engine") as engine, \
+             patch.object(playlists,"browser_playlist",side_effect=[ValueError("launch"),("list",[])]) as read:
+            self.assertEqual(playlists.full_spotify("key",calls),("list",[]))
+            engine.assert_called_once_with(calls)
+            read.assert_called_with("key",calls,"engine")
+
+    def test_spotify_track_never_starts_browser(self):
+        import json
+        entity = dict(title="Song",artists=[dict(name="A"),dict(name="Б")],duration=159000)
+        page='<script id="__NEXT_DATA__">'+json.dumps(
+            dict(props=dict(pageProps=dict(state=dict(data=dict(entity=entity))))))+'</script>'
+        with patch.object(playlists,"get",return_value=Mock(text=page)),patch.object(playlists,"browser_playlist") as browser:
+            track=playlists.spotify_track("https://open.spotify.com/intl-ru/track/"+"a"*22+"?si=xyz")
+            self.assertEqual((track["artist"],track["duration"]),("A, Б",159))
+            browser.assert_not_called()
+
+    def test_broken_music_search_uses_public_video_results(self):
+        import sources
+        song=dict(id="id",title="Song",artist="A")
+        with patch.object(sources,"yt_search",side_effect=ValueError("response")), \
+             patch.object(sources,"youtube_uploads",return_value=[song,dict(song,artist="other")]):
+            self.assertEqual(sources.lookup("yt","A Song"),[song])
+
     def test_spotify_preview_limit_and_order(self):
         import json
         key = "a"*22

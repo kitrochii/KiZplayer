@@ -120,7 +120,7 @@ impl App {
             });
         }
         let library = Library::read();
-        network(library.proxy_port, library.fallback);
+        network(library.proxy_port, library.fallback, library.direct);
         crate::lang::set(library.english);
         let current = library.last.clone();
         let mut app = Self {

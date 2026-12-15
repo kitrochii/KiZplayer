@@ -89,10 +89,31 @@ def bc_audio(track, quality):
 
 def lookup(source, query):
     if source=="yt":
-        return yt_search("yt",query)
+        try:
+            rows=yt_search("yt",query)
+            if rows or query.startswith(("https://","http://")):
+                return rows
+        except Exception as exc:
+            if reason(exc) in ("proxy","tls") or query.startswith(("https://","http://")):
+                raise
+            try:
+                return video_search(query)
+            except Exception:
+                raise exc
+        return video_search(query)
     if source=="sc":
         return soundcloud("sc-search",query)
     return bandcamp(query)
+
+
+def video_search(query):
+    seen=set()
+    tracks=[]
+    for item in youtube_uploads(query):
+        if item["id"] not in seen:
+            seen.add(item["id"])
+            tracks.append(item)
+    return tracks
 
 
 def youtube_uploads(query):
@@ -129,7 +150,7 @@ def collect(query, exclude=None):
                 items.extend(job.result())
             except Exception as exc:
                 errors.append(exc)
-    if not items and len(errors)==len(jobs):
+    if not items and errors:
         raise errors[0]
     return items
 
@@ -280,14 +301,21 @@ def probe():
         try:
             items = lookup(source,"Пилот Фобии" if source=="bc" else "greyrock фобии")
             if not items:
-                return "empty"
-            fetch(items[0],"best")
-            return "OK"
+                return "empty",None
         except Exception as exc:
-            return reason(exc)
+            return reason(exc),None
+        try:
+            fetch(items[0],"best")
+            return "OK","OK"
+        except Exception as exc:
+            return "OK",reason(exc)
     with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(3) as pool:
         music_cache.CACHE = Path(tmp)
-        results = dict(zip(NAMES.values(),pool.map(check,NAMES)))
+        results = {}
+        for name,(search_status,audio_status) in zip(NAMES.values(),pool.map(check,NAMES)):
+            results["search:"+name]=search_status
+            if audio_status:
+                results["audio:"+name]=audio_status
     for name,binary,flag in (("Node.js",music_cache.NODE,"--version"),("FFmpeg",music_cache.ENCODER,"-version")):
         try:
             subprocess.run([binary,flag],capture_output=True,timeout=6,check=True,

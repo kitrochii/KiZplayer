@@ -13,6 +13,14 @@ sys.path.insert(0, str(root / "media_lib"))
 
 def configure_proxy():
     port=os.getenv("KIZ_HTTP_PORT","")
+    if port=="direct":
+        for key in list(os.environ):
+            if key.lower() in ("http_proxy","https_proxy","all_proxy"):
+                del os.environ[key]
+        os.environ["no_proxy"]=os.environ["NO_PROXY"]="*"
+    for key in ("REQUESTS_CA_BUNDLE","CURL_CA_BUNDLE","SSL_CERT_FILE"):
+        if os.getenv(key) and not Path(os.environ[key]).exists():
+            del os.environ[key]
     if port.isdecimal() and 0<int(port)<65536:
         for key in ("http_proxy","https_proxy","HTTP_PROXY","HTTPS_PROXY"):
             os.environ[key]="http://127.0.0.1:"+port
@@ -23,11 +31,20 @@ def soundcloud(action, key, limit=22, quality="best", url=""):
     from music_cache import CACHE, ENCODER, store_audio
     from yt_dlp import YoutubeDL
     opts = {"quiet":True, "noprogress":True, "no_warnings":True, "socket_timeout":10, "retries":1, "extractor_retries":1, "noplaylist":True,
-            "ffmpeg_location":str(ENCODER) if ENCODER.exists() else None}
+             "ffmpeg_location":str(ENCODER) if ENCODER.exists() else None}
+    if os.getenv("KIZ_HTTP_PORT")=="direct":
+        opts["proxy"]=""
     if action == "sc-search":
         opts.update(extract_flat=True, playlistend=limit)
         with YoutubeDL(opts) as ydl:
-            entries = ydl.extract_info(f"scsearch{limit}:"+key, download=False)["entries"]
+            query=f"scsearch{limit}:"+key
+            try:
+                entries=ydl.extract_info(query,download=False)["entries"]
+            except Exception as exc:
+                if not any(s in str(exc) for s in ("401","403","client_id")):
+                    raise
+                with YoutubeDL(dict(opts,cachedir=False)) as fresh:
+                    entries=list(fresh.extract_info(query,download=False)["entries"])
             tracks = []
             for item in entries:
                 if not item or not str(item.get("id","")).isdigit():
@@ -37,7 +54,8 @@ def soundcloud(action, key, limit=22, quality="best", url=""):
                 if title.lower().startswith(artist.lower()+" - "):
                     title = title[len(artist)+3:]
                 images = item.get("thumbnails") or []
-                image = next((i["url"] for i in images if "t500x500" in i["url"]), images[-1]["url"] if images else "")
+                urls=[i["url"] for i in images if i and i.get("url")]
+                image = next((url for url in urls if "t500x500" in url), urls[-1] if urls else "")
                 tracks.append(dict(source="sc", id=str(item["id"]),title=title,artist=artist,
                                    image=image,url=item.get("webpage_url") or "",duration=round(item.get("duration") or 0)))
             return tracks
@@ -76,6 +94,10 @@ def run():
     configure_proxy()
     action, key = sys.argv[1:3]
     quality=sys.argv[3] if len(sys.argv)>3 else "best"
+    if action=="spotify-track":
+        from playlists import spotify_track
+        t=spotify_track(key)
+        return [t] if t else []
     if action in ("combined","bandcamp","resolve","probe"):
         import sources
         if action=="probe":
@@ -88,10 +110,11 @@ def run():
     if action == "audio":
         from music_cache import download
         return str(download(key, quality))
-    from live import lyrics, search
     if action == "search":
-        return search("yt", key)
+        from sources import lookup
+        return lookup("yt", key)
     if action == "lyrics":
+        from live import lyrics
         return lyrics(key, sys.argv[3], sys.argv[4], int(sys.argv[5]))
     raise ValueError("Unknown request")
 
