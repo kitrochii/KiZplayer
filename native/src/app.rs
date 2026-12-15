@@ -18,6 +18,9 @@ pub enum Page {
     Queue,
 }
 pub enum Dialog {
+    Replace(Box<crate::ui::replace::Picker>),
+    Login(Track),
+    CacheReport,
     Create(Option<Track>),
     Rename(usize),
     Delete(usize),
@@ -26,12 +29,14 @@ pub enum Dialog {
     Import,
 }
 enum Event {
+    Cached(Track, Res<PathBuf>),
     Results(u64, Res<Vec<Track>>),
     Audio(u64, Res<PathBuf>),
     Words(u64, Res<Lyrics>),
     Cover(String, Option<image::RgbaImage>),
 }
 pub struct App {
+    pub cache: Option<CacheJob>,
     pub solo: bool,
     pub services: crate::services::Services,
     pub presence: crate::presence::Presence,
@@ -95,6 +100,7 @@ impl App {
         crate::lang::set(library.english);
         let current = library.last.clone();
         let mut app = Self {
+            cache: None,
             solo: false,
             services: crate::services::Services::new(),
             presence: Default::default(),
@@ -134,6 +140,7 @@ impl App {
             pending_save: None,
         };
         app.queue = app.tracks();
+        app.deck.spectrum.eq.set(app.library.eq);
         app.deck.duration = current.duration as f64;
         app.request_cover(&current);
         app.load_lyrics();
@@ -325,7 +332,8 @@ impl App {
         self.error.clear();
         self.request_cover(&t);
         self.load_lyrics();
-        self.job(move || Event::Audio(id, catalog::audio(&t)))
+        let quality = self.library.quality;
+        self.job(move || Event::Audio(id, catalog::download(&t, quality)))
     }
     pub fn playing(&self) -> bool {
         self.deck
@@ -394,9 +402,56 @@ impl App {
         }
         self.dirty()
     }
+    pub fn cache_tracks(&mut self, tracks: Vec<Track>) {
+        if self.cache.is_some() || tracks.is_empty() {
+            return;
+        }
+        self.cache = Some(CacheJob {
+            total: tracks.len(),
+            pending: tracks.into(),
+            failed: vec![],
+            quality: self.library.quality,
+            cancel: false,
+            finished: false,
+        });
+        self.cache_next();
+    }
+    fn cache_next(&mut self) {
+        let Some(job) = &mut self.cache else { return };
+        if !job.cancel {
+            if let Some(t) = job.pending.pop_front() {
+                let quality = job.quality;
+                self.job(move || {
+                    let result = catalog::download(&t, quality);
+                    Event::Cached(t, result)
+                });
+                return;
+            }
+        }
+        if !job.failed.is_empty() {
+            job.finished = true;
+            if self.dialog.is_none() {
+                self.dialog = Some(Dialog::CacheReport)
+            }
+            return;
+        }
+        let msg = if job.cancel {
+            "Кэширование остановлено"
+        } else {
+            "Плейлист в кэше"
+        };
+        self.cache = None;
+        self.notify(msg)
+    }
     pub fn update(&mut self) {
         while let Ok(event) = self.rx.try_recv() {
             match event {
+                Event::Cached(t, result) => {
+                    if let (Some(job), Err(reason)) = (&mut self.cache, result) {
+                        job.failed.push((t, reason))
+                    }
+                    self.cache_next()
+                }
                 Event::Results(id, result) if id == self.search_id => {
                     self.searching = false;
                     match result {
@@ -424,7 +479,13 @@ impl App {
                         }
                         Err(msg) => {
                             self.error = msg.clone();
-                            self.notify(msg)
+                            if msg == "YouTube требует входа для этой записи."
+                                && self.dialog.is_none()
+                            {
+                                self.dialog = Some(Dialog::Login(self.current.clone()))
+                            } else {
+                                self.notify(msg)
+                            }
                         }
                     }
                 }
@@ -485,6 +546,14 @@ impl App {
                 }))
         }
     }
+}
+pub struct CacheJob {
+    pub finished: bool,
+    pub total: usize,
+    pub pending: std::collections::VecDeque<Track>,
+    pub failed: Vec<(Track, String)>,
+    quality: u8,
+    pub cancel: bool,
 }
 impl Drop for App {
     fn drop(&mut self) {

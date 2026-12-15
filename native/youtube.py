@@ -9,8 +9,8 @@ root = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(root))
 sys.path.insert(0, str(root / "media_lib"))
 
-def soundcloud(action, key, limit=22):
-    from music_cache import CACHE, ENCODER
+def soundcloud(action, key, limit=22, quality="best"):
+    from music_cache import CACHE, ENCODER, store_audio
     from yt_dlp import YoutubeDL
     opts = {"quiet":True, "noprogress":True, "no_warnings":True, "socket_timeout":12, "retries":1, "noplaylist":True,
             "ffmpeg_location":str(ENCODER) if ENCODER.exists() else None}
@@ -38,24 +38,25 @@ def soundcloud(action, key, limit=22):
     with tempfile.TemporaryDirectory(dir=cache) as tmp:
         opts.update(format="bestaudio[ext=m4a]/bestaudio[ext=mp3]",max_filesize=120_000_000,
                     outtmpl=str(Path(tmp)/"track.%(ext)s"))
+        if quality in ("64","96"):
+            opts["format_sort"]=["abr:"+quality]
         with YoutubeDL(opts) as ydl:
             ydl.download(["https://api.soundcloud.com/tracks/soundcloud%3Atracks%3A"+key])
         for ext in ["m4a","mp3"]:
             p=Path(tmp)/("track."+ext)
             if p.is_file() and p.stat().st_size:
-                dest=cache/f"sc-{key}.{ext}"
-                p.replace(dest)
-                return str(dest)
+                return str(store_audio(p,"sc-"+key,quality))
     raise ValueError("SoundCloud: нет доступной аудиодорожки")
 
 
 def run():
     action, key = sys.argv[1:3]
+    quality=sys.argv[3] if len(sys.argv)>3 else "best"
     if action in ("sc-search","sc-audio"):
-        return soundcloud(action,key)
+        return soundcloud(action,key,quality=quality)
     if action == "audio":
         from music_cache import download
-        return str(download(key))
+        return str(download(key, quality))
     from live import lyrics, search
     if action == "search":
         return search("yt", key)

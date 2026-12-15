@@ -189,5 +189,5 @@ def run(link, progress):
         if t:
             tracks.append(t)
         else:
-            missing.append(" — ".join(row[:2]) if row[0] else "—")
+            missing.append([i," — ".join(filter(None,row[:2])) or "—"])
     return dict(name=name, tracks=tracks, missing=missing)

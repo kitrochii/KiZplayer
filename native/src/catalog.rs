@@ -201,6 +201,8 @@ impl Repeat {
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
 pub struct Library {
+    pub eq: [i8; 5],
+    pub quality: u8,
     pub animations: bool,
     pub english: bool,
     pub zoom: f32,
@@ -231,6 +233,8 @@ impl Default for Library {
     fn default() -> Self {
         Self {
             english: false,
+            eq: [0; 5],
+            quality: 0,
             zoom: 1.,
             captions: true,
             animations: true,
@@ -433,9 +437,17 @@ pub fn search(q: &str, source: usize) -> Res<Vec<Track>> {
         })
         .collect())
 }
+#[cfg(test)]
 pub fn audio(t: &Track) -> Res<PathBuf> {
+    download(t, 0)
+}
+pub fn download(t: &Track, quality: u8) -> Res<PathBuf> {
     if let Some(p) = t.cached() {
-        return Ok(p);
+        return if p.is_file() {
+            Ok(p)
+        } else {
+            Err("Файл не найден".into())
+        };
     }
     if t.source == "demo" {
         return crate::demo::audio();
@@ -448,6 +460,11 @@ pub fn audio(t: &Track) -> Res<PathBuf> {
                 "audio"
             },
             &t.id,
+            match quality {
+                1 => "96",
+                2 => "64",
+                _ => "best",
+            },
         ])?));
         return Ok(file);
     }

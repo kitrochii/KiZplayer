@@ -28,7 +28,7 @@ pub struct Services {
     import_status: String,
     cloud_status: String,
     preview: Option<List>,
-    missing: Vec<String>,
+    missing: Vec<(usize, String)>,
     linked: bool,
     next_sync: Option<Instant>,
     previous: Option<Value>,
@@ -97,6 +97,13 @@ fn apply(l: &mut Library, value: &Value) -> Res<()> {
         .map_err(|_| "Ошибка синхронизации".into())
 }
 impl Services {
+    pub fn fill_missing(&mut self, index: usize, t: Track) {
+        if let Some(list) = &mut self.preview {
+            let (original, _) = self.missing.remove(index);
+            // Earlier unresolved rows are not in the compact preview yet.
+            list.tracks.insert(original - index, t);
+        }
+    }
     pub fn library_saved(&mut self, l: &Library) {
         if !self.linked || self.reauth {
             return;
@@ -320,14 +327,25 @@ impl App {
                     tr("Пропущено"),
                     s.missing.len()
                 ));
-                ScrollArea::vertical().max_height(160.).show(ui, |ui| {
-                    for t in &list.tracks {
-                        ui.small(format!("{} — {} · {}", t.artist, t.title, tr(t.origin())));
-                    }
-                    for t in &s.missing {
-                        ui.small(format!("× {t}"));
-                    }
-                });
+                ScrollArea::vertical()
+                    .min_scrolled_height(150.)
+                    .max_height(160.)
+                    .show(ui, |ui| {
+                        for (i, (_, name)) in s.missing.iter().enumerate() {
+                            ui.horizontal(|ui| {
+                                if ui.button(tr("Найти")).clicked() {
+                                    self.dialog = Some(crate::ui::replace::Picker::missing(
+                                        i, name, &self.ctx,
+                                    ))
+                                }
+                                ui.add(Label::new(format!("× {name}")).truncate())
+                                    .on_hover_text(name);
+                            });
+                        }
+                        for t in &list.tracks {
+                            ui.small(format!("{} — {} · {}", t.artist, t.title, tr(t.origin())));
+                        }
+                    });
                 if ui
                     .add_enabled(
                         !list.tracks.is_empty() && !list.name.trim().is_empty(),
@@ -467,4 +485,32 @@ impl App {
             ui.label(tr(&s.cloud_status));
         }
     }
+}
+
+#[test]
+fn import_replacements_keep_original_positions() {
+    let track = |id: &str| Track {
+        id: id.into(),
+        ..Default::default()
+    };
+    let mut s = Services {
+        preview: Some(List {
+            name: "mix".into(),
+            tracks: vec![track("b"), track("d")],
+        }),
+        missing: vec![(0, "a".into()), (2, "c".into()), (4, "e".into())],
+        ..Default::default()
+    };
+    s.fill_missing(2, track("e"));
+    s.fill_missing(0, track("a"));
+    s.fill_missing(0, track("c"));
+    assert_eq!(
+        s.preview
+            .unwrap()
+            .tracks
+            .iter()
+            .map(|t| t.id.as_str())
+            .collect::<Vec<_>>(),
+        ["a", "b", "c", "d", "e"]
+    );
 }

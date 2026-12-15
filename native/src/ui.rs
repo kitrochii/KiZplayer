@@ -2,6 +2,7 @@ use crate::lang::tr;
 use crate::{app::*, catalog::*};
 use eframe::egui::{self, Color32 as C, *};
 pub(crate) mod export;
+pub(crate) mod replace;
 mod terminal;
 
 const BG: C = C::from_rgb(15, 16, 20);
@@ -73,6 +74,21 @@ pub fn theme(ctx: &Context) {
     v.hyperlink_color = ACCENTS[0];
     v.widgets.inactive.bg_fill = SOFT;
     v.widgets.inactive.weak_bg_fill = SOFT;
+    v.menu_corner_radius = 14.into();
+    v.window_corner_radius = 16.into();
+    v.window_stroke = Stroke::new(1_f32, C::from_rgb(50, 50, 66));
+    for widget in [
+        &mut v.widgets.inactive,
+        &mut v.widgets.hovered,
+        &mut v.widgets.active,
+        &mut v.widgets.open,
+    ] {
+        widget.corner_radius = 15.into();
+        widget.bg_stroke = Stroke::NONE;
+    }
+    v.widgets.hovered.weak_bg_fill = C::from_rgb(53, 51, 72);
+    v.widgets.active.weak_bg_fill = C::from_rgb(70, 65, 101);
+    v.widgets.open.weak_bg_fill = C::from_rgb(53, 51, 72);
     ctx.set_visuals(v);
     ctx.style_mut(|s| {
         s.spacing.item_spacing = vec2(7., 6.);
@@ -708,7 +724,15 @@ impl App {
                 self.file_dialog()
             }
         } else {
-            let mut area = child(ui, rect(x, y - 16., w - 108., 35.), "choose_list");
+            let picker_w = w - if matches!(self.page, Page::List(_)) {
+                108.
+            } else {
+                74.
+            };
+            let mut area = child(ui, rect(x, y - 17., picker_w, 35.), "choose_list");
+            area.spacing_mut().interact_size.y = 34.;
+            area.spacing_mut().item_spacing.y = 4.;
+            area.visuals_mut().selection.bg_fill = self.tint();
             let current = match self.page {
                 Page::List(i) => self.library.lists[i].name.clone(),
                 Page::Queue => tr("Очередь").into(),
@@ -716,18 +740,41 @@ impl App {
                 _ => format!("♥  {}  ·  {}", tr("Избранное"), self.library.liked.len()),
             };
             ComboBox::from_id_salt("library")
-                .width(w - 110.)
+                .width(picker_w)
+                .truncate()
+                .height(258.)
                 .selected_text(current)
                 .show_ui(&mut area, |ui| {
+                    ui.set_width(picker_w - 16.);
+                    ui.style_mut().wrap_mode = Some(TextWrapMode::Truncate);
                     for (page, name) in [
                         (Page::Liked, "Избранное"),
                         (Page::Queue, "Очередь"),
                         (Page::Files, "Мои файлы"),
                     ] {
-                        ui.selectable_value(&mut self.page, page, tr(name));
+                        ui.selectable_value(
+                            &mut self.page,
+                            page,
+                            format!(
+                                "{}  ·  {}",
+                                tr(name),
+                                match page {
+                                    Page::Liked => self.library.liked.len(),
+                                    Page::Queue => self.queue.len(),
+                                    _ => self.library.files.len(),
+                                }
+                            ),
+                        );
+                    }
+                    if !self.library.lists.is_empty() {
+                        ui.separator();
                     }
                     for (i, l) in self.library.lists.iter().enumerate() {
-                        ui.selectable_value(&mut self.page, Page::List(i), &l.name);
+                        ui.selectable_value(
+                            &mut self.page,
+                            Page::List(i),
+                            format!("{}  ·  {}", l.name, l.tracks.len()),
+                        );
                     }
                 });
             if let Page::List(i) = self.page {
@@ -763,12 +810,34 @@ impl App {
                 self.name.clear();
                 self.dialog = Some(Dialog::Create(None))
             }
-            if pill(ui, rect(x, y + 19., w, 30.), tr("Импорт по ссылке"), a) {
+            let half = (w - 8.) / 2.;
+            if pill(ui, rect(x, y + 25., half, 32.), tr("Импорт по ссылке"), a) {
                 self.dialog = Some(Dialog::Import)
+            }
+            let cache_rect = rect(x + half + 8., y + 25., half, 32.);
+            if let Some(job) = &mut self.cache {
+                let finished = job.finished;
+                let text = if finished {
+                    tr("Ошибки загрузки").to_owned()
+                } else if job.cancel {
+                    tr("Остановка…").to_owned()
+                } else {
+                    format!("{} / {}  ×", job.total - job.pending.len(), job.total)
+                };
+                if pill(ui, cache_rect, &text, a) {
+                    if finished {
+                        self.dialog = Some(Dialog::CacheReport)
+                    } else {
+                        job.cancel = true
+                    }
+                }
+            } else if pill(ui, cache_rect, tr("Кэшировать всё"), a) {
+                self.cache_tracks(self.tracks());
             }
         }
         let tracks = self.tracks();
-        let mut list = child(ui, rect(x, y + 53., w, r.bottom() - y - 53.), "results");
+        let top = y + if tab == 1 { 65. } else { 53. };
+        let mut list = child(ui, rect(x, top, w, r.bottom() - top), "results");
         list.spacing_mut().item_spacing.y = 0.;
         if tracks.is_empty() {
             let msg = if tab == 1 {
@@ -841,6 +910,12 @@ impl App {
                         }
                     }
                     button.context_menu(|ui| {
+                        if matches!(self.page, Page::List(_) | Page::Queue | Page::Liked)
+                            && ui.button(tr("Заменить трек…")).clicked()
+                        {
+                            self.dialog = Some(replace::Picker::track(self.page, i, t, &self.ctx));
+                            ui.close_menu()
+                        }
                         if ui.button(tr("В плейлист…")).clicked() {
                             self.dialog = Some(Dialog::Add(t.clone()));
                             ui.close_menu()
@@ -1174,6 +1249,66 @@ impl App {
         let a = self.accent();
         ScrollArea::vertical().show(&mut area, |ui| {
             ui.spacing_mut().item_spacing = vec2(8., 10.);
+            ui.spacing_mut().button_padding = vec2(12., 6.);
+            ui.spacing_mut().interact_size.y = 29.;
+            ui.visuals_mut().selection.bg_fill = self.tint();
+            ui.horizontal(|ui| {
+                ui.heading(tr("Эквалайзер"));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.button(tr("Сброс")).clicked() {
+                        self.library.eq = [0; 5]
+                    }
+                });
+            });
+            ui.horizontal(|ui| {
+                let w = (ui.available_width() - 32.) / 5.;
+                for (i, hz) in crate::equalizer::HZ.into_iter().enumerate() {
+                    ui.allocate_ui_with_layout(
+                        vec2(w, 130.),
+                        Layout::top_down(Align::Center),
+                        |ui| {
+                            let (r, b) =
+                                ui.allocate_exact_size(vec2(w, 130.), Sense::click_and_drag());
+                            let b = b.on_hover_cursor(CursorIcon::ResizeVertical);
+                            let c = r.center();
+                            let gain = &mut self.library.eq[i];
+                            if b.double_clicked() {
+                                *gain = 0
+                            } else if let Some(p) = b.interact_pointer_pos() {
+                                *gain = ((c.y - p.y) * 12. / 39.).round().clamp(-12., 12.) as i8;
+                            }
+                            let dy = -(*gain as f32) * 39. / 12.;
+                            fill(ui, at(c, 5., 83.), 3, C::from_rgb(57, 56, 74));
+                            fill(ui, at(c + vec2(0., dy / 2.), 5., dy.abs() + 1.), 3, a);
+                            fill(
+                                ui,
+                                at(c + vec2(0., dy), 24., 9.),
+                                5,
+                                if b.hovered() || b.dragged() { WHITE } else { a },
+                            );
+                            center(ui, c - vec2(0., 57.), &format!("{gain:+} dB"), 12., a);
+                            let freq = if hz < 1000 {
+                                format!("{hz} Hz")
+                            } else {
+                                format!("{} kHz", hz / 1000)
+                            };
+                            center(ui, c + vec2(0., 57.), &freq, 12., GRAY);
+                        },
+                    );
+                }
+            });
+            self.deck.spectrum.eq.set(self.library.eq);
+            ui.heading(tr("Качество загрузки"));
+            ui.horizontal_wrapped(|ui| {
+                for (i, name) in [tr("Лучшее"), "96 kbps", "64 kbps"].into_iter().enumerate()
+                {
+                    ui.selectable_value(&mut self.library.quality, i as u8, name);
+                }
+            });
+            ui.small(tr(
+                "Для новых загрузок YouTube Music и SoundCloud. Кэш сохраняется.",
+            ));
+            ui.separator();
             self.export_panel(ui);
             ui.checkbox(&mut self.library.captions, tr("Подписи COVER и LYRICS"));
             ui.checkbox(&mut self.library.animations, tr("Анимации интерфейса"));
@@ -1275,9 +1410,13 @@ impl App {
         let mut close = false;
         let mut next = None;
         let modal = Modal::new(Id::new("dialog")).show(ctx, |ui| {
-            ui.set_width(365.);
+            ui.set_width(if matches!(dlg,Dialog::Replace(_)|Dialog::Import|Dialog::CacheReport){440.}else{365.});
+            ui.spacing_mut().interact_size.y=30.;
             ui.spacing_mut().item_spacing = vec2(9., 11.);
             let title = match &dlg {
+                Dialog::Replace(_)=>"Заменить трек",
+                Dialog::Login(_)=>"YouTube требует входа",
+                Dialog::CacheReport=>"Ошибки загрузки",
                 Dialog::Import => "Импорт по ссылке",
                 Dialog::Lyrics => "Текст песни",
                 Dialog::Create(_) => "Создать плейлист",
@@ -1296,7 +1435,43 @@ impl App {
             ui.separator();
             match &mut dlg {
                 Dialog::Import => {
-                    close = self.import_panel(ui);
+                    close |= self.import_panel(ui);
+                    if self.dialog.is_some(){next=self.dialog.take();close=true;}
+                }
+                Dialog::Replace(picker)=>{
+                    if let Some(t)=picker.show(ui){
+                        picker.apply(self,t);
+                        close=true;
+                    }
+                }
+                Dialog::Login(t)=>{
+                    ui.label(format!("{} — {}",t.artist,t.title));
+                    ui.label(tr("Откройте трек в браузере и войдите в YouTube. Сеанс браузера не переносится в плеер. Если ошибка повторится, выберите другую запись."));
+                    if let Some(url)=t.link(){ui.hyperlink_to(tr("Открыть YouTube Music"),url);}
+                    ui.horizontal(|ui|{
+                        if ui.button(tr("Повторить")).clicked(){self.start(t.clone());close=true;}
+                        if ui.button(tr("Найти другую версию")).clicked(){
+                            next=Some(replace::Picker::alternate(t,&self.ctx));
+                            close=true;
+                        }
+                    });
+                }
+                Dialog::CacheReport=>{
+                    if let Some(job)=&self.cache{
+                        ScrollArea::vertical().min_scrolled_height(190.).max_height(240.).show(ui,|ui|{
+                            for (t,error) in &job.failed{
+                                ui.label(format!("{} — {}",t.artist,t.title));
+                                ui.small(tr(error));
+                                if let Some(url)=t.link(){ui.hyperlink_to(tr("Открыть трек"),url);}
+                            }
+                        });
+                        if ui.button(tr("Повторить")).clicked(){
+                            let tracks=job.failed.iter().map(|(t,_)|t.clone()).collect();
+                            self.cache=None;
+                            self.cache_tracks(tracks);
+                            close=true
+                        }
+                    }
                 }
                 Dialog::Lyrics => {
                     let pos = self.pos();
@@ -1386,6 +1561,16 @@ impl App {
             }
         });
         if close || modal.should_close() {
+            if let Dialog::Replace(picker) = &dlg {
+                if picker.from_import() {
+                    next = Some(Dialog::Import)
+                }
+            }
+            if matches!(dlg, Dialog::CacheReport)
+                && self.cache.as_ref().is_some_and(|job| job.finished)
+            {
+                self.cache = None;
+            }
             self.dialog = next;
             self.dirty()
         } else {

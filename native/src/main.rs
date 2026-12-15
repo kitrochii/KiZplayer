@@ -2,6 +2,7 @@
 mod app;
 mod catalog;
 mod demo;
+mod equalizer;
 mod lang;
 mod player;
 mod presence;

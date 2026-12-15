@@ -21,7 +21,25 @@ class Unavailable(Exception):
     pass
 
 
-def download(video):
+def store_audio(path, stem, quality):
+    """Keep compatible originals; convert Opus and cap new cache entries when requested."""
+    if path.suffix == ".webm" or quality in ("64","96"):
+        encoded=path.parent/"converted.m4a"
+        subprocess.run([str(ENCODER) if ENCODER.is_file() else "ffmpeg", "-nostdin","-v","error",
+                        "-i",str(path),"-vn","-c:a","aac","-b:a",
+                        (quality if quality in ("64","96") else "192")+"k",str(encoded)],
+                       capture_output=True,check=True,timeout=120,
+                       creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+        path=encoded
+    dest=CACHE/(stem+path.suffix)
+    if not dest.exists():
+        path.replace(dest)
+    return dest
+
+
+def download(video, quality=None):
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{11}", video):
+        raise Unavailable("YouTube: неверный ID")
     # The original project already includes the demo recording.
     demo = ROOT / "web" / "api" / "media" / "Barry_Dylan.m4a"
     if video == "thIdYTuAr0M" and demo.is_file():
@@ -31,6 +49,11 @@ def download(video):
         for ext in TYPES:
             path = CACHE / f"{video}.{ext}"
             if path.is_file() and path.stat().st_size:
+                if quality and ext=="webm":
+                    if path.with_suffix(".m4a").is_file():
+                        return path.with_suffix(".m4a")
+                    with tempfile.TemporaryDirectory(dir=CACHE) as tmp:
+                        return store_audio(Path(shutil.copy(path,tmp)),video,quality)
                 return path
         with SLOTS, tempfile.TemporaryDirectory(dir=CACHE) as tmp:
             env = dict(os.environ, PYTHONPATH=str(ROOT / "media_lib"), PYTHONIOENCODING="utf-8")
@@ -42,15 +65,19 @@ def download(video):
                     "-o", "track.%(ext)s", "https://music.youtube.com/watch?v=" + video]
             if ENCODER.is_file():
                 args[4:4]=["--ffmpeg-location",str(ENCODER)]
+            if quality in ("64","96"):
+                args[4:4]=["-S","abr:"+quality]
             result = subprocess.run(args, cwd=tmp, env=env, capture_output=True, timeout=85,
                                     creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
             if result.returncode:
-                if b"sign in" in result.stderr.lower():
+                if any(key in result.stderr.lower() for key in (b"sign in",b"login_required",b"login required",b"requires authentication")):
                     raise Unavailable("YouTube требует входа для этой записи.")
                 raise Unavailable("YouTube не отдал аудиодорожку.")
             for ext in TYPES:
                 audio = Path(tmp) / f"track.{ext}"
                 if audio.is_file() and audio.stat().st_size:
+                    if quality:
+                        return store_audio(audio,video,quality)
                     dest = CACHE / f"{video}.{ext}"
                     audio.replace(dest)
                     return dest

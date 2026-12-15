@@ -11,6 +11,7 @@ type Samples = Arc<Mutex<[f32; N]>>;
 
 // The audio thread only publishes complete mono windows and never waits for the UI.
 pub struct Tap<S> {
+    eq: crate::equalizer::Equalizer,
     inner: S,
     shared: Samples,
     window: Box<[f32; N]>,
@@ -22,6 +23,10 @@ impl<S: Source> Iterator for Tap<S> {
     type Item = f32;
     fn next(&mut self) -> Option<f32> {
         let sample = self.inner.next()?;
+        if self.channel == 0 && self.index % 256 == 0 {
+            self.eq.update()
+        }
+        let sample = self.eq.process(self.channel, sample);
         if self.channel == 0 {
             self.window[self.index] = 0.
         }
@@ -54,12 +59,14 @@ impl<S: Source> Source for Tap<S> {
         self.inner.total_duration()
     }
     fn try_seek(&mut self, pos: Duration) -> Result<(), SeekError> {
+        self.eq.reset();
         self.index = 0;
         self.channel = 0;
         self.inner.try_seek(pos)
     }
 }
 pub struct Spectrum {
+    pub eq: crate::equalizer::Settings,
     fft: Arc<dyn Fft<f32>>,
     samples: Samples,
     buffer: Vec<Complex32>,
@@ -73,6 +80,7 @@ impl Default for Spectrum {
         let fft = FftPlanner::new().plan_fft_forward(N);
         let scratch = vec![Complex32::default(); fft.get_inplace_scratch_len()];
         Self {
+            eq: Default::default(),
             fft,
             scratch,
             samples: Arc::new(Mutex::new([0.; N])),
@@ -94,6 +102,11 @@ impl Spectrum {
         self.reset();
         self.hz = source.sample_rate() as f32;
         Tap {
+            eq: crate::equalizer::Equalizer::new(
+                self.eq.clone(),
+                self.hz,
+                source.channels() as usize,
+            ),
             channels: source.channels() as usize,
             inner: source,
             shared: self.samples.clone(),
