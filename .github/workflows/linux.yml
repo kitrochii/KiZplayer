@@ -14,9 +14,10 @@ jobs:
       - uses: actions/checkout@v4
       - run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev libgl1-mesa-dev fonts-dejavu-core imagemagick xvfb xauth xdotool
+          sudo apt-get install -y libasound2-dev libgl1-mesa-dev fonts-dejavu-core imagemagick xvfb xauth xdotool libxkbcommon-x11-0 libgl1-mesa-dri dbus-x11 openbox
           rustup update stable --no-self-update
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
+        id: cache
         with:
           path: |
             ~/.cargo/registry
@@ -25,13 +26,25 @@ jobs:
           restore-keys: linux-x64-
       - run: cargo test --locked --release --manifest-path native/Cargo.toml
       - run: bash packaging/linux.sh
+      - uses: actions/cache/save@v4
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            native/target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
       - name: Smoke test AppImage without FUSE
         run: |
-          xvfb-run -a bash -ec '
-            export APPIMAGE_EXTRACT_AND_RUN=1 LIBGL_ALWAYS_SOFTWARE=1
-            ./dist/KiZplayer-x86_64.AppImage &
+          dbus-run-session -- xvfb-run -a bash -ec '
+            export LIBGL_ALWAYS_SOFTWARE=1 XDG_DATA_HOME="$RUNNER_TEMP/data"
+            openbox &
+            ./dist/KiZplayer-x86_64.AppImage --appimage-extract-and-run &
             app=$!
-            timeout 30 xdotool search --sync --onlyvisible --name "^KiZplayer$"
+            if ! timeout 25 xdotool search --sync --onlyvisible --name "KiZplayer"; then
+              xwininfo -root -tree
+              cat "$XDG_DATA_HOME"/KiZplayer/*.log || true
+              exit 1
+            fi
             kill "$app"
           '
       - uses: actions/upload-artifact@v4

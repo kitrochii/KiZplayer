@@ -117,7 +117,7 @@ fn icon(ui: &Ui, p: Pos2, s: &str, size: f32, c: C) {
         PLUS => "+",
         CLOSE => "×",
         SEARCH => {
-            let stroke = Stroke::new(1.5, c);
+            let stroke = Stroke::new(1.5_f32, c);
             ui.painter()
                 .circle_stroke(p - Vec2::splat(size * 0.11), size * 0.32, stroke);
             ui.painter().line_segment(
