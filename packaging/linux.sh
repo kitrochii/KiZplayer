@@ -11,7 +11,7 @@ app=$work/KiZplayer.AppDir
 mkdir -p "$app"/{native,tools,fonts}
 cp "${CARGO_TARGET_DIR:-native/target}/release/kizplayer" "$app/AppRun"
 cp live.py music_cache.py "$app/"
-cp native/{youtube,sources,services,playlists,cloud}.py "$app/native/"
+cp native/{youtube,sources,services,playlists,cloud,update}.py "$app/native/"
 node=node-v22.24.0-linux-x64
 curl -fsSL --retry 3 "https://nodejs.org/dist/v22.24.0/$node.tar.xz" -o "$work/node.tar.xz"
 echo "d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2  $work/node.tar.xz" | sha256sum -c -

@@ -1381,6 +1381,10 @@ impl App {
                 ui.small("Ctrl + / −");
             });
             ui.separator();
+            if self.updates.panel(ui, &mut self.library.auto_update) {
+                self.dirty();
+            }
+            ui.separator();
             self.services_panel(ui);
             ui.separator();
             ui.heading(tr("Обложка"));

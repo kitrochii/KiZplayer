@@ -26,6 +26,17 @@ jobs:
           restore-keys: linux-x64-
       - run: cargo test --locked --release --manifest-path native/Cargo.toml
       - run: bash packaging/linux.sh
+      - name: Verify AppImage replacement before launch
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from native.update import install_image
+          target = Path("dist/KiZplayer-x86_64.AppImage")
+          staged = target.with_suffix(".new")
+          target.rename(staged)
+          target.write_bytes(b"old")
+          install_image(target, staged)
+          PY
       - uses: actions/cache/save@v4
         if: steps.cache.outputs.cache-hit != 'true'
         with:

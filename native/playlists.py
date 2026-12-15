@@ -177,6 +177,42 @@ def resolve(row, client):
         return best
 
 
+def closest(row, item):
+    artist, title, duration, _ = row
+    name = norm(item["title"])
+    if not name or not norm(title):
+        return 0
+    combined = norm(item["artist"]+" "+item["title"])
+    target = norm(artist+" "+title)
+    title_match = SequenceMatcher(None,norm(title),name).ratio()
+    full = max(SequenceMatcher(None,target,combined).ratio(),
+               SequenceMatcher(None,target,name).ratio(),
+               SequenceMatcher(None,norm(title+" "+artist),name).ratio())
+    delta = abs(duration-item["duration"]) if duration and item.get("duration") else 0
+    # Uploaders often put the artist in the title instead of the account name.
+    # Treat a few seconds of silence as a tie and respect catalog relevance.
+    return max(score(row,item), .75*full+.25*title_match, .8*title_match) - min(max(0,delta-3)*.005,.25)
+
+
+def replace_missing(missing, progress, accept):
+    cache = {}
+    for i,(position,label,duration) in enumerate(missing):
+        artist, _, title = label.partition(" — ")
+        if not title:
+            artist,title = "",artist
+        query = f"{artist} {title}".strip()
+        if norm(query) and query not in cache:
+            try:
+                cache[query] = soundcloud("sc-search",query,15)
+            except Exception:
+                cache[query] = []
+        row = song(artist,title,duration)
+        best = max(cache.get(query,()),key=lambda t:closest(row,t),default=None)
+        if best and closest(row,best) >= .45:
+            accept(position,best)
+        progress(i+1,len(missing))
+
+
 def run(link, progress):
     client = youtube()
     name,rows = read_playlist(link,client,progress)
@@ -189,5 +225,5 @@ def run(link, progress):
         if t:
             tracks.append(t)
         else:
-            missing.append([i," — ".join(filter(None,row[:2])) or "—"])
+            missing.append([i," — ".join(filter(None,row[:2])) or "—",row[2]])
     return dict(name=name, tracks=tracks, missing=missing)

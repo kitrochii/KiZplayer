@@ -264,6 +264,7 @@ impl Repeat {
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
 pub struct Library {
+    pub auto_update: bool,
     pub proxy_port: u16,
     pub fallback: bool,
     pub eq: [i8; 5],
@@ -298,6 +299,7 @@ impl Default for Library {
     fn default() -> Self {
         Self {
             english: false,
+            auto_update: true,
             proxy_port: 0,
             fallback: true,
             eq: [0; 5],
@@ -583,10 +585,12 @@ pub fn download(t: &Track, quality: u8) -> Res<PathBuf> {
         if !file.is_file() {
             return Err("Ошибка кэша".into());
         }
-        if audio_origin(&file) != t.origin()
-            || (t.source == "sc"
-                && file.file_stem().and_then(|s| s.to_str()) != Some(&format!("sc-{}", t.id)))
-        {
+        let expected = if t.source == "yt" {
+            t.safe_id()
+        } else {
+            format!("{}-{}", t.source, t.safe_id())
+        };
+        if file.file_stem().and_then(|s| s.to_str()) != Some(expected.as_str()) {
             if let Some(name) = file.file_name().and_then(|n| n.to_str()) {
                 let _ = fs::write(t.alt_file(), name);
             }

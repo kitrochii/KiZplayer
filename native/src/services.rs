@@ -28,7 +28,7 @@ pub struct Services {
     import_status: String,
     cloud_status: String,
     preview: Option<List>,
-    missing: Vec<(usize, String)>,
+    missing: Vec<(usize, String, u64)>,
     linked: bool,
     next_sync: Option<Instant>,
     previous: Option<Value>,
@@ -109,12 +109,12 @@ impl Services {
     fn skip_preview(&mut self, index: usize, missing: bool) {
         if missing {
             self.missing.remove(index);
-            for (position, _) in &mut self.missing[index..] {
+            for (position, ..) in &mut self.missing[index..] {
                 *position -= 1;
             }
         } else if let Some(list) = &mut self.preview {
             list.tracks.remove(index);
-            for (i, (position, _)) in self.missing.iter_mut().enumerate() {
+            for (i, (position, ..)) in self.missing.iter_mut().enumerate() {
                 if *position - i > index {
                     *position -= 1;
                 }
@@ -123,7 +123,7 @@ impl Services {
     }
     pub fn fill_missing(&mut self, index: usize, t: Track) {
         if let Some(list) = &mut self.preview {
-            let (original, _) = self.missing.remove(index);
+            let (original, ..) = self.missing.remove(index);
             // Earlier unresolved rows are not in the compact preview yet.
             list.tracks.insert(original - index, t);
         }
@@ -148,18 +148,15 @@ impl Services {
         if self.task.is_some() {
             return;
         }
-        let mut cmd = if action == "import" {
-            music_command()
-        } else {
-            python()
-        };
+        let importing = matches!(action, "import" | "replace");
+        let mut cmd = if importing { music_command() } else { python() };
         cmd.args(["-B", "-X", "utf8"])
             .arg(root().join("native/services.py"))
             .arg(action)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        let status = if action == "import" {
+        let status = if importing {
             &mut self.import_status
         } else {
             &mut self.cloud_status
@@ -231,10 +228,24 @@ impl App {
                     .request_repaint_after(delay.max(Duration::from_secs(1)));
             }
         }
-        let Some(task) = &s.task else { return };
+        if s.task.is_none() {
+            return;
+        }
         self.ctx.request_repaint_after(Duration::from_millis(200));
         let value = loop {
+            let task = s.task.as_ref().unwrap();
             match task.events.try_recv() {
+                Ok(v) if task.action == "replace" && v["position"].is_u64() => {
+                    let position = v["position"].as_u64().unwrap() as usize;
+                    if let (Ok(index), Ok(t)) = (
+                        s.missing.binary_search_by_key(&position, |row| row.0),
+                        serde_json::from_value::<Track>(v["track"].clone()),
+                    ) {
+                        if t.source == "sc" {
+                            s.fill_missing(index, t);
+                        }
+                    }
+                }
                 Ok(v) if v["progress"].is_array() => {
                     s.import_status = format!(
                         "{}  {} / {}",
@@ -259,6 +270,17 @@ impl App {
         };
         let task = s.task.take().unwrap();
         let result = &value["result"];
+        if task.action == "replace" {
+            s.import_status = if result == true {
+                String::new()
+            } else {
+                "Ошибка поиска SoundCloud".into()
+            };
+            if !matches!(self.dialog, Some(crate::app::Dialog::Import)) {
+                self.notify("Подбор завершён");
+            }
+            return;
+        }
         if task.action == "import" {
             s.preview = serde_json::from_value(result.clone()).ok();
             s.missing = serde_json::from_value(result["missing"].clone()).unwrap_or_default();
@@ -347,6 +369,7 @@ impl App {
                 s.import_status.clear()
             }
             let mut skip = None;
+            let mut replace_all = false;
             if let Some(list) = &mut s.preview {
                 ui.text_edit_singleline(&mut list.name);
                 ui.label(format!(
@@ -356,6 +379,12 @@ impl App {
                     tr("Пропущено"),
                     s.missing.len()
                 ));
+                if !s.missing.is_empty() {
+                    replace_all = ui
+                        .button(tr("Заменить на ближайшие схожие"))
+                        .on_hover_text(tr("Искать в SoundCloud"))
+                        .clicked();
+                }
                 ScrollArea::vertical()
                     .min_scrolled_height(150.)
                     .max_height(160.)
@@ -365,7 +394,7 @@ impl App {
                             s.missing
                                 .iter()
                                 .enumerate()
-                                .map(|(i, (_, name))| (true, i, name.clone()))
+                                .map(|(i, (_, name, _))| (true, i, name.clone()))
                                 .chain(list.tracks.iter().enumerate().map(|(i, t)| {
                                     (false, i, format!("{} — {}", t.artist, t.title))
                                 }))
@@ -414,7 +443,14 @@ impl App {
             if let Some((i, missing)) = skip {
                 s.skip_preview(i, missing)
             }
-        } else if s.task.as_ref().is_some_and(|t| t.action == "import") {
+            if replace_all {
+                s.start("replace", json!(s.missing));
+            }
+        } else if s
+            .task
+            .as_ref()
+            .is_some_and(|t| matches!(t.action, "import" | "replace"))
+        {
             s.cancel(ui)
         } else {
             ui.label(tr("Дождитесь завершения операции"));
@@ -453,7 +489,7 @@ impl App {
             ));
         }
         if let Some(task) = &s.task {
-            if task.action != "import" {
+            if !matches!(task.action, "import" | "replace") {
                 if !s.prompt.is_empty() {
                     let hint = if s.prompt == "password" {
                         "Пароль двухэтапной проверки"
@@ -548,7 +584,7 @@ fn import_replacements_keep_original_positions() {
             name: "mix".into(),
             tracks: vec![track("b"), track("d")],
         }),
-        missing: vec![(0, "a".into()), (2, "c".into()), (4, "e".into())],
+        missing: vec![(0, "a".into(), 0), (2, "c".into(), 0), (4, "e".into(), 0)],
         ..Default::default()
     };
     let mut skipped = Services {

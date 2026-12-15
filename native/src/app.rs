@@ -51,6 +51,7 @@ enum Event {
     Cover(String, Option<image::RgbaImage>),
 }
 pub struct App {
+    pub updates: crate::updates::Updates,
     resume: f64,
     pub proxy_input: String,
     pub checking: bool,
@@ -120,6 +121,7 @@ impl App {
         crate::lang::set(library.english);
         let current = library.last.clone();
         let mut app = Self {
+            updates: Default::default(),
             resume: 0.,
             proxy_input: if library.proxy_port == 0 {
                 String::new()
@@ -557,6 +559,7 @@ impl App {
         self.notify(msg)
     }
     pub fn update(&mut self) {
+        self.updates.poll(&self.ctx, self.library.auto_update);
         while let Ok(event) = self.rx.try_recv() {
             match event {
                 Event::Probe(result) => {
@@ -691,6 +694,7 @@ impl Drop for App {
     fn drop(&mut self) {
         self.save_session();
         let _ = self.library.save();
+        self.updates.install();
     }
 }
 

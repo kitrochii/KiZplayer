@@ -191,7 +191,7 @@ async def run(action, data):
     api_id, api_hash = credentials()
     state = {} if action == "link" else vault("lookup")
     client = TelegramClient(StringSession(state.get("session")), api_id, api_hash,
-                            device_model="KiZplayer", app_version="1.5.3",
+                            device_model="KiZplayer", app_version="1.5.4",
                             receive_updates=False, flood_sleep_threshold=0, connection_retries=2)
     try:
         await client.connect()

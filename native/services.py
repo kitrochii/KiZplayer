@@ -15,10 +15,16 @@ if __name__ == "__main__":
     action = sys.argv[1]
     try:
         data = json.loads(sys.stdin.readline())
-        if action == "import":
+        if action in ("import","replace"):
             youtube.configure_proxy()
             import playlists
-            result = playlists.run(data,progress)
+            if action == "replace":
+                def accept(position,track):
+                    print(json.dumps(dict(position=position,track=track)),flush=True)
+                playlists.replace_missing(data,progress,accept)
+                result = True
+            else:
+                result = playlists.run(data,progress)
         else:
             import asyncio
             import cloud

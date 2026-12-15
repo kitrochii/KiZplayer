@@ -95,10 +95,35 @@ def lookup(source, query):
     return bandcamp(query)
 
 
+def youtube_uploads(query):
+    """Search public videos, not the Music songs index, for alternate uploads."""
+    from yt_dlp import YoutubeDL
+    with YoutubeDL(dict(quiet=True, no_warnings=True, extract_flat=True, socket_timeout=6,
+                        retries=0, extractor_retries=0)) as ydl:
+        rows = ydl.extract_info("ytsearch8:"+query, download=False)["entries"]
+        tracks = []
+        for item in rows:
+            if not item or not item.get("duration") or item.get("live_status") == "is_live":
+                continue
+            artist = (item.get("channel") or item.get("uploader") or "").removesuffix(" - Topic")
+            title = re.sub(r"\s*[\[(]official (?:music )?(?:video|audio)[\])]\s*$", "",
+                           item.get("title") or "", flags=re.I)
+            credits = [(artist, title)]
+            parts = re.split(r"\s+[-–—]\s+", title, maxsplit=1)
+            if len(parts) == 2:
+                credits.extend([parts, parts[::-1]])
+            for artist, title in credits:
+                tracks.append(dict(source="yt",id=item["id"],artist=artist,title=title,
+                                   duration=round(item["duration"])))
+        return tracks
+
+
 def collect(query, exclude=None):
     errors, items = [], []
     with ThreadPoolExecutor(3) as pool:
         jobs = [pool.submit(lookup,s,query) for s in NAMES if s!=exclude]
+        if exclude == "yt":
+            jobs.append(pool.submit(youtube_uploads,query))
         for job in jobs:
             try:
                 items.extend(job.result())
@@ -148,15 +173,22 @@ def resolve(track, quality, auto):
             options = collect(f"{row[0]} {row[1]}",None if track["source"]=="sc" else track["source"])
         except Exception:
             raise original
-        attempts = 0
-        for candidate in sorted(options,key=lambda t:score(row,t),reverse=True):
-            if (candidate["source"],candidate["id"])==(track["source"],track["id"]):
+        tried = {(track["source"],track["id"])}
+        challenge = reason(original)=="login"
+        def rank(t):
+            # An account challenge often affects all videos on this connection.
+            return (t["source"]=="yt" and not challenge, score(row,t))
+        for candidate in sorted(options,key=rank,reverse=True):
+            key = candidate["source"],candidate["id"]
+            if key in tried:
+                continue
+            if candidate["source"]=="yt" and row[2] and abs(candidate["duration"]-row[2])>5:
                 continue
             if score(row,candidate)<0.93 or norm(candidate["title"])!=norm(row[1]):
                 continue
-            if attempts >= 3:
+            if len(tried) >= 4:
                 break
-            attempts += 1
+            tried.add(key)
             try:
                 return str(fetch(candidate,quality))
             except Exception:

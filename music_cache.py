@@ -63,7 +63,7 @@ def download(video, quality=None):
                     "--socket-timeout", "10", "--retries", "1", "--extractor-retries", "1",
                     "--js-runtimes", "node:"+str(NODE) if NODE.is_file() else "node", "--max-filesize", "100M",
                     "-f", "bestaudio[ext=m4a]/bestaudio[ext=webm]",
-                    "-o", "track.%(ext)s", "https://music.youtube.com/watch?v=" + video]
+                    "-o", "track.%(ext)s", "https://www.youtube.com/watch?v=" + video]
             if ENCODER.is_file():
                 args[4:4]=["--ffmpeg-location",str(ENCODER)]
             if quality in ("64","96"):

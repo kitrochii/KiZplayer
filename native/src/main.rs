@@ -12,6 +12,7 @@ mod spectrum;
 mod startup;
 mod tray;
 mod ui;
+mod updates;
 use eframe::egui;
 
 fn logo() -> image::RgbaImage {
