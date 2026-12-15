@@ -1,24 +1,46 @@
 // Read the public web player's virtualized playlist using a temporary profile.
 // No account, stored browser profile or private Spotify endpoints are needed.
-const {chromium} = require('../tools/playwright-core');
 const fs = require('node:fs');
+const path = require('node:path');
 const emit = value => process.stdout.write(JSON.stringify(value) + '\n');
 const key = process.argv[2];
 let browser;
 
+function browserPaths() {
+  const custom = process.env.KIZ_SPOTIFY_BROWSER;
+  const candidates = custom && path.isAbsolute(custom) ? [custom] : [];
+  if (process.platform === 'win32') {
+    const roots = [process.env.LOCALAPPDATA, process.env.ProgramFiles,
+                   process.env['ProgramFiles(x86)'], process.env.ProgramW6432];
+    for (const relative of [
+      'imput/Helium/Application/chrome.exe', 'Helium/Application/chrome.exe',
+      'Microsoft/Edge/Application/msedge.exe', 'Google/Chrome/Application/chrome.exe',
+      'Chromium/Application/chrome.exe', 'BraveSoftware/Brave-Browser/Application/brave.exe',
+      'Vivaldi/Application/vivaldi.exe', 'Yandex/YandexBrowser/Application/browser.exe'
+    ]) {
+      for (const root of roots) if (root) candidates.push(path.join(root,relative));
+    }
+  } else {
+    candidates.push('/usr/bin/helium','/usr/local/bin/helium','/opt/helium/chrome',
+      '/usr/bin/chromium','/usr/bin/chromium-browser','/usr/bin/google-chrome',
+      '/usr/bin/google-chrome-stable','/usr/bin/microsoft-edge','/snap/bin/chromium',
+      '/usr/bin/brave-browser','/usr/bin/vivaldi');
+  }
+  return [...new Set(candidates)].filter(p => fs.existsSync(p));
+}
+
 async function openBrowser() {
+  let chromium;
+  try { ({chromium} = require('../tools/playwright-core')); }
+  catch { throw Error('adapter'); }
   const options = {headless: true, timeout: 15000, chromiumSandbox: true};
   const port = Number(process.env.KIZ_HTTP_PORT);
   if (port > 0 && port <= 65535) options.proxy = {server: `http://127.0.0.1:${port}`};
-  const choices = process.platform === 'win32'
-    ? [{channel: 'msedge'}, {channel: 'chrome'}]
-    : ['/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome',
-       '/usr/bin/google-chrome-stable', '/usr/bin/microsoft-edge', '/snap/bin/chromium']
-       .filter(p => fs.existsSync(p)).map(executablePath => ({executablePath}));
-  for (const choice of choices) {
-    try { return await chromium.launch({...options, ...choice}); } catch {}
+  const paths = browserPaths();
+  for (const executablePath of paths) {
+    try { return await chromium.launch({...options, executablePath}); } catch {}
   }
-  throw Error('browser');
+  throw Error(paths.length ? 'launch' : 'browser');
 }
 
 function visibleRows() {
@@ -95,5 +117,5 @@ async function read() {
 
 process.stdin.resume();
 process.stdin.on('end',async () => { await browser?.close(); process.exit(1); });
-read().catch(e => emit({error:['browser','changed','incomplete'].includes(e.message) ? e.message : 'spotify'}))
+read().catch(e => emit({error:['browser','launch','adapter','changed','incomplete'].includes(e.message) ? e.message : 'spotify'}))
   .finally(async () => { await browser?.close(); process.stdin.pause(); });

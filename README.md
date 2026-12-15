@@ -2,7 +2,7 @@
 
 **Музыкальный плеер для Windows и Linux с пиксельной обложкой и текстом в стиле терминала.** Строки печатаются в такт песне, а под ними — 48 полос спектра, рассчитанных по аудиосигналу.
 
-[**Windows x64 · ZIP**](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-1.5.6-windows-x64.zip) · [**Linux x86_64 · AppImage**](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-x86_64.AppImage) · [Релизы](https://github.com/kitrochii/KiZplayer/releases) · [Telegram](https://t.me/foreverkitrochii)
+[**Windows x64 · ZIP**](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-1.5.7-windows-x64.zip) · [**Linux x86_64 · AppImage**](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-x86_64.AppImage) · [Релизы](https://github.com/kitrochii/KiZplayer/releases) · [Telegram](https://t.me/foreverkitrochii)
 
 ![KiZplayer — greyrock, фобии](docs/player.png)
 
@@ -35,7 +35,7 @@ chmod +x KiZplayer-x86_64.AppImage
 
 **Плейлисты → Импорт по ссылке** читает доступные публично треки из Spotify, SoundCloud, Яндекс Музыки, YouTube Music и VK Музыки. Проверьте найденные песни перед созданием плейлиста. Подробнее: [импорт, Discord RPC и Telegram](docs/services.md).
 
-Для Spotify от 100 позиций нужен установленный Edge, Chrome или Chromium. Можно также открыть CSV или JSON из выгрузки Spotify. Звук подбирается при воспроизведении или кэшировании.
+Для Spotify от 100 позиций нужен Helium, Edge, Chrome или другой браузер на Chromium. Если браузер не найден, можно указать его вручную. Можно также открыть CSV или JSON из выгрузки Spotify. Звук подбирается при воспроизведении или кэшировании.
 
 В **Плейлистах** выберите список и нажмите фиолетовую кнопку ▶ с перекрещёнными стрелками **слева от названия**. Воспроизведение начнётся со случайной песни и пройдёт список без повторов.
 

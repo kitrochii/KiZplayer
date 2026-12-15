@@ -57,11 +57,13 @@ def full_spotify(key, progress):
     # Embeds expose only a preview for long playlists; offset repeats page one.
     root = Path(__file__).resolve().parents[1]
     node = root/"tools"/("node.exe" if os.name=="nt" else "node")
-    if not node.is_file():
-        raise ValueError("browser")
-    with subprocess.Popen([node,root/"native/spotify.cjs",key], stdin=subprocess.PIPE,
+    try:
+        child = subprocess.Popen([node,root/"native/spotify.cjs",key], stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                          creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0)) as proc:
+                          creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+    except OSError as exc:
+        raise ValueError("adapter") from exc
+    with child as proc:
         for line in proc.stdout:
             data = json.loads(line)
             if "progress" in data:
@@ -70,7 +72,7 @@ def full_spotify(key, progress):
                 return data["name"], [spotify_row(t) for t in data["tracks"]]
             else:
                 raise ValueError(data.get("error","spotify"))
-    raise ValueError("browser")
+    raise ValueError("adapter")
 
 
 def spotify_file(text):

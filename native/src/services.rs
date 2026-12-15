@@ -28,6 +28,8 @@ pub struct Services {
     export_text: String,
     choices: Vec<(String, usize)>,
     import_status: String,
+    choose_browser: bool,
+    browser: Option<std::path::PathBuf>,
     cloud_status: String,
     preview: Option<List>,
     missing: Vec<(usize, String, u64)>,
@@ -125,6 +127,9 @@ impl Services {
     pub fn new() -> Self {
         Self {
             linked: data().join("telegram.bin").exists(),
+            browser: fs::read(data().join("spotify-browser.json"))
+                .ok()
+                .and_then(|bytes| serde_json::from_slice(&bytes).ok()),
             ..Default::default()
         }
     }
@@ -134,6 +139,12 @@ impl Services {
         }
         let importing = matches!(action, "import" | "replace");
         let mut cmd = if importing { music_command() } else { python() };
+        if action == "import" {
+            self.choose_browser = false;
+            if let Some(path) = &self.browser {
+                cmd.env("KIZ_SPOTIFY_BROWSER", path);
+            }
+        }
         cmd.args(["-B", "-X", "utf8"])
             .arg(root().join("native/services.py"))
             .arg(action)
@@ -266,6 +277,7 @@ impl App {
             return;
         }
         if task.action == "import" {
+            s.choose_browser = matches!(value["error"].as_str(), Some("browser" | "launch"));
             s.choices = serde_json::from_value(result["choices"].clone()).unwrap_or_default();
             if s.choices.is_empty() {
                 s.export_text.clear();
@@ -278,7 +290,9 @@ impl App {
                 "VK не открыл список треков. Нужна публичная ссылка с ключом доступа.".into()
             } else {
                 match value["error"].as_str(){
-                    Some("browser")=>"Для длинного плейлиста нужен Edge, Chrome или Chromium. Можно открыть CSV / JSON.",
+                    Some("browser")=>"Браузер не найден. Выберите Helium (chrome.exe) или другой браузер на Chromium.",
+                    Some("launch")=>"Не удалось запустить браузер. Выберите другой браузер на Chromium.",
+                    Some("adapter")=>"Модуль импорта Spotify не запустился. Распакуйте сборку целиком.",
                     Some("incomplete"|"changed")=>"Spotify не отдал весь список. Повторите импорт или откройте CSV / JSON.",
                     Some("spotify")=>"Не удалось открыть список Spotify. Для закрытого плейлиста используйте CSV / JSON.",
                     Some("file")=>"Не удалось прочитать CSV / JSON Spotify",
@@ -366,6 +380,7 @@ impl App {
                 .changed()
             {
                 s.preview = None;
+                s.choose_browser = false;
                 s.choices.clear();
                 s.export_text.clear();
                 s.import_status.clear()
@@ -440,6 +455,20 @@ impl App {
                     s.export_text.clear();
                 }
             } else {
+                if s.choose_browser && ui.button(tr("Выбрать браузер и повторить")).clicked()
+                {
+                    let dialog =
+                        rfd::FileDialog::new().set_title(tr("Выберите браузер на Chromium"));
+                    #[cfg(windows)]
+                    let dialog = dialog.add_filter("Helium / Chromium", &["exe"]);
+                    if let Some(path) = dialog.pick_file() {
+                        if let Ok(bytes) = serde_json::to_vec(&path) {
+                            let _ = fs::write(data().join("spotify-browser.json"), bytes);
+                        }
+                        s.browser = Some(path);
+                        s.start("import", json!(s.link));
+                    }
+                }
                 ui.horizontal_wrapped(|ui| {
                     if ui
                         .add_enabled(!s.link.trim().is_empty(), Button::new(tr("Импортировать")))
