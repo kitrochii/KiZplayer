@@ -2,13 +2,15 @@
 
 **Музыкальный плеер для Windows и Linux с пиксельной обложкой и текстом в стиле терминала.** Строки печатаются в такт песне, а под ними — 48 полос спектра, рассчитанных по аудиосигналу.
 
-[**Windows x64 · ZIP**](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-1.5.0-windows-x64.zip) · [**Linux x86_64 · AppImage**](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-x86_64.AppImage) · [Релизы](https://github.com/kitrochii/KiZplayer/releases) · [Telegram](https://t.me/foreverkitrochii)
+[**Windows x64 · ZIP**](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-1.5.1-windows-x64.zip) · [**Linux x86_64 · AppImage**](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-x86_64.AppImage) · [Релизы](https://github.com/kitrochii/KiZplayer/releases) · [Telegram](https://t.me/foreverkitrochii)
 
 ![KiZplayer — greyrock, фобии](docs/player.png)
 
 ## Запуск
 
-**Windows:** распакуйте ZIP целиком и откройте `KiZplayer.exe`.
+**Windows 10/11 x64:** распакуйте ZIP целиком в новую папку и откройте `KiZplayer.exe`. Устанавливать Visual C++ Redistributable или Python отдельно не нужно.
+
+Если окно не появилось, запустите `KiZplayer-DX12.cmd` из той же папки. Этот режим использует DirectX 12 вместо OpenGL. При сбое сохраните код выхода из консоли и содержимое `%LOCALAPPDATA%\KiZplayer\startup.log`, если он создан. Если Windows не смогла загрузить сам EXE, журнала может не быть.
 
 **Linux x86_64:** скачайте AppImage, откройте терминал в папке загрузки и выполните:
 

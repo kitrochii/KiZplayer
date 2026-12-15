@@ -27,7 +27,11 @@ pub fn root() -> PathBuf {
 }
 pub fn data() -> PathBuf {
     #[cfg(windows)]
-    let p = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap()).join("KiZplayer");
+    let p = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(std::env::temp_dir)
+        .join("KiZplayer");
     #[cfg(not(windows))]
     let p = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)

@@ -8,6 +8,8 @@ mod player;
 mod presence;
 mod services;
 mod spectrum;
+#[cfg(windows)]
+mod startup;
 mod tray;
 mod ui;
 use eframe::egui;
@@ -20,12 +22,16 @@ fn logo() -> image::RgbaImage {
         .into_rgba8()
 }
 fn main() {
+    #[cfg(windows)]
+    let dx12 = startup::init();
+    #[cfg(not(windows))]
     std::panic::set_hook(Box::new(|info| {
         let _ = std::fs::write(catalog::data().join("native-error.log"), info.to_string());
     }));
     let image = logo();
     let (width, height) = image.dimensions();
     let options = eframe::NativeOptions {
+        renderer: eframe::Renderer::Glow,
         viewport: egui::ViewportBuilder::default()
             .with_title("KiZplayer")
             .with_inner_size([1110., 815.])
@@ -38,14 +44,23 @@ fn main() {
         centered: true,
         ..Default::default()
     };
+    #[cfg(windows)]
+    let options = startup::renderer(options, dx12);
     if let Err(err) = eframe::run_native(
         "KiZplayer",
         options,
         Box::new(|cc| {
             ui::theme(&cc.egui_ctx);
-            Ok(Box::new(app::App::new(cc.egui_ctx.clone())))
+            let app = app::App::new(cc.egui_ctx.clone());
+            #[cfg(windows)]
+            startup::ready();
+            Ok(Box::new(app))
         }),
     ) {
+        #[cfg(windows)]
+        startup::failed(dx12, &err.to_string());
+        #[cfg(not(windows))]
         let _ = std::fs::write(catalog::data().join("startup.log"), err.to_string());
+        std::process::exit(1);
     }
 }

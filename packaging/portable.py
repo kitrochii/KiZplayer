@@ -13,7 +13,7 @@ root = Path(__file__).resolve().parents[1]
 dist = root / "dist"
 base = dist / "KiZplayer"
 cache = dist / "downloads"
-archive = dist / "KiZplayer-1.5.0-windows-x64.zip"
+archive = dist / "KiZplayer-1.5.1-windows-x64.zip"
 
 
 def digest(path):
@@ -63,6 +63,14 @@ def prepare():
 
 
 def package():
+    exe = (root / "KiZplayer.exe").read_bytes().lower()
+    if any(dll in exe for dll in (b"vcruntime140.dll\0",b"vcruntime140_1.dll\0",b"msvcp140.dll\0")):
+        raise SystemExit("Build KiZplayer.exe with native/build.ps1 (static MSVC runtime)")
+    for dll in ("vcruntime140.dll","vcruntime140_1.dll","python312.dll"):
+        if not (base/"runtime"/dll).is_file():
+            raise SystemExit("Incomplete Python runtime: "+dll)
+    (base/"KiZplayer-DX12.cmd").write_text(
+        (root/"packaging/KiZplayer-DX12.cmd").read_text("ascii"), encoding="ascii", newline="\r\n")
     shutil.rmtree(base / "media_lib/bin", ignore_errors=True)
     for old in ("drive.py","google-desktop.json"):
         (base/"native"/old).unlink(missing_ok=True)
