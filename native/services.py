@@ -23,4 +23,7 @@ if __name__ == "__main__":
             result = drive.run(action,data)
         print(json.dumps(dict(result=result)))
     except Exception as exc:
-        print(json.dumps(dict(error="vk" if str(exc)=="vk" else action)))
+        code=str(exc)
+        if action=="sync" and getattr(getattr(exc,"response",None),"status_code",None) in (400,401):
+            code="relogin"
+        print(json.dumps(dict(error=code if code in ("vk","client","relogin") else action)))

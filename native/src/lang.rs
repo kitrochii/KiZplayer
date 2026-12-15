@@ -24,14 +24,11 @@ pub fn tr(text: &str) -> &str {
         "Поменять панели местами" => "Swap panels",
         "Поиск" => "Search",
         "Плейлисты" => "Playlists",
-        "Подключить" => "Connect",
+        "Анимации интерфейса" => "Interface animations",
+        "Повтор выключен" => "Repeat off",
+        "Повтор плейлиста" => "Repeat playlist",
+        "Повтор трека" => "Repeat track",
         "Отключить" => "Disconnect",
-        "Медиасессия Windows" => "Windows media session",
-        "Управление подключено" => "Connected",
-        "Включите трек в браузере или другом плеере"
-        | "Запустите музыку в браузере или другом плеере" => {
-            "Play a song in a browser or another player"
-        }
         "Открыть файлы…" => "Open files…",
         "Трек или ссылка…" => "Track or link…",
         "Ищем музыку…" => "Searching…",
@@ -65,7 +62,6 @@ pub fn tr(text: &str) -> &str {
         "Перемешать" => "Shuffle",
         "Повтор" => "Repeat",
         "Звук" => "Volume",
-        "Системный звук" => "System audio",
         "Полный экран · Esc" => "Fullscreen · Esc",
         "Обложка выглядит не так?" => "Cover looks off?",
         "Сменить стиль" => "Change style",
@@ -107,9 +103,6 @@ pub fn tr(text: &str) -> &str {
         "Видео MP4" => "MP4 video",
         "Готово · MP4 сохранён" => "Done · MP4 saved",
         "Выберите другой файл" => "Choose another file",
-        "Для записи нужен аудиофайл, не медиасессия" => {
-            "Export requires an audio file, not a media session"
-        }
         "Превью нельзя экспортировать" => "Previews cannot be exported",
         "Сначала запустите трек для загрузки аудио" => {
             "Play the track first to load audio"
@@ -141,7 +134,14 @@ pub fn tr(text: &str) -> &str {
         "Подключение…" => "Connecting…",
         "Создать приложение" => "Create app",
         "Показывать трек в Discord" => "Show current song in Discord",
-        "Подключить · OAuth JSON" => "Connect · OAuth JSON",
+        "Войти через Google" => "Sign in with Google",
+        "Автосинхронизация · Мой диск / KiZplayer" => {
+            "Auto-sync · My Drive / KiZplayer"
+        }
+        "В этой сборке не настроен вход Google. См. «Настройка»." => {
+            "Google sign-in is not configured in this build. See Setup."
+        }
+        "Войдите в Google повторно" => "Sign in to Google again",
         "Настройка" => "Setup",
         "Синхронизировать" => "Sync now",
         "Завершите вход в браузере" => "Finish signing in in your browser",

@@ -81,9 +81,7 @@ impl App {
         });
         let track = self.current.clone();
         let ready = track.cached().filter(|p| p.is_file());
-        let disabled = if self.remote.is_some() {
-            "Для записи нужен аудиофайл, не медиасессия"
-        } else if matches!(track.source.as_str(), "it" | "dz") {
+        let disabled = if matches!(track.source.as_str(), "it" | "dz") {
             "Превью нельзя экспортировать"
         } else if ready.is_none() {
             "Сначала запустите трек для загрузки аудио"

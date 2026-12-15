@@ -12,6 +12,9 @@ mkdir -p "$app"/{native,tools,fonts}
 cp "${CARGO_TARGET_DIR:-native/target}/release/kizplayer" "$app/AppRun"
 cp live.py music_cache.py "$app/"
 cp native/{youtube,services,playlists,drive}.py "$app/native/"
+if [[ -f native/google-desktop.json ]]; then
+  cp native/google-desktop.json "$app/native/"
+fi
 cp /usr/share/fonts/truetype/dejavu/DejaVuSans{,Mono}{,-Bold}.ttf "$app/fonts/"
 cp /usr/share/doc/fonts-dejavu-core/copyright "$app/fonts/"
 cp /usr/share/common-licenses/GPL-3 "$app/tools/"

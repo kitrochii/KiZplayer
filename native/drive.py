@@ -1,4 +1,4 @@
-"""Desktop OAuth (PKCE) and three-way sync in Drive's private appDataFolder."""
+"""Browser sign-in (PKCE) and three-way sync in My Drive/KiZplayer."""
 import base64
 import ctypes
 import hashlib
@@ -18,10 +18,11 @@ import requests
 DATA = Path(os.environ["KIZ_DATA"])
 TOKEN = DATA / "drive.bin"
 BASE = DATA / "drive-base.json"
-SCOPE = "https://www.googleapis.com/auth/drive.appdata"
+SCOPE = "https://www.googleapis.com/auth/drive.file"
 API = "https://www.googleapis.com/drive/v3/files"
 UPLOAD = "https://www.googleapis.com/upload/drive/v3/files"
-NAME = "kizplayer-v1.json"
+NAME = "playlists.json"
+FOLDER = "application/vnd.google-apps.folder"
 
 
 def protect(raw, encrypt):
@@ -69,9 +70,21 @@ def token(client, **args):
     return response.json()
 
 
-def connect(path):
-    raw = json.loads(Path(path).read_text("utf-8-sig"))["installed"]
-    client = {key:raw[key] for key in ("client_id","client_secret")}
+def desktop_client():
+    # Installed client metadata belongs to the application, not the user's library.
+    for path in (DATA/"google-desktop.json", Path(__file__).with_name("google-desktop.json")):
+        if path.is_file():
+            raw = json.loads(path.read_text("utf-8-sig"))["installed"]
+            return {key:raw[key] for key in ("client_id","client_secret")}
+    if os.getenv("KIZ_GOOGLE_CLIENT_ID") and os.getenv("KIZ_GOOGLE_CLIENT_SECRET"):
+        return dict(client_id=os.environ["KIZ_GOOGLE_CLIENT_ID"],client_secret=os.environ["KIZ_GOOGLE_CLIENT_SECRET"])
+    if TOKEN.exists():
+        return vault("lookup")["client"]
+    raise ValueError("client")
+
+
+def connect():
+    client = desktop_client()
     if not client["client_id"].endswith(".apps.googleusercontent.com"):
         raise ValueError("client")
     state, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(64)
@@ -97,7 +110,7 @@ def connect(path):
         redirect = f"http://127.0.0.1:{server.server_port}/"
         query = urlencode(dict(client_id=client["client_id"],response_type="code",
                                redirect_uri=redirect, scope=SCOPE, access_type="offline",
-                               prompt="consent",state=state,code_challenge=challenge,code_challenge_method="S256"))
+                               prompt="select_account consent",state=state,code_challenge=challenge,code_challenge_method="S256"))
         if not webbrowser.open("https://accounts.google.com/o/oauth2/v2/auth?"+query):
             raise RuntimeError("browser")
         deadline = time.monotonic()+180
@@ -107,7 +120,7 @@ def connect(path):
             raise ValueError("cancelled")
     result = token(client,code=server.code,code_verifier=verifier,redirect_uri=redirect,
                    grant_type="authorization_code")
-    vault("store",dict(client=client,refresh=result["refresh_token"]))
+    vault("store",dict(client=client,refresh=result["refresh_token"],scope=SCOPE))
     BASE.unlink(missing_ok=True)
 
 
@@ -158,20 +171,37 @@ def validate(doc):
     return doc
 
 
+def folder_id(session):
+    query=f"name='KiZplayer' and mimeType='{FOLDER}' and trashed=false"
+    response=session.get(API,params=dict(spaces="drive",q=query,fields="files(id)",pageSize=2),timeout=15)
+    response.raise_for_status()
+    folders=response.json()["files"]
+    if len(folders)>1:
+        raise ValueError("duplicate")
+    if folders:
+        return folders[0]["id"]
+    response=session.post(API,json={"name":"KiZplayer","mimeType":FOLDER},params={"fields":"id"},timeout=20)
+    response.raise_for_status()
+    return response.json()["id"]
+
+
 def sync(local):
     validate(local)
     credentials = vault("lookup")
+    if credentials.get("scope")!=SCOPE:
+        raise ValueError("relogin")
     result = token(credentials["client"],refresh_token=credentials["refresh"],grant_type="refresh_token")
     session = requests.Session()
     session.headers["Authorization"] = "Bearer "+result["access_token"]
-    response = session.get(API,params=dict(spaces="appDataFolder",q=f"name='{NAME}' and trashed=false",
+    folder=folder_id(session)
+    response = session.get(API,params=dict(spaces="drive",q=f"'{folder}' in parents and name='{NAME}' and trashed=false",
                                            fields="files(id)",pageSize=2),timeout=15)
     response.raise_for_status()
     files = response.json()["files"]
     if len(files)>1:
         raise ValueError("duplicate")
     if not files:
-        meta = dict(name=NAME, parents=["appDataFolder"])
+        meta = dict(name=NAME, parents=[folder])
         body = json.dumps(local).encode()
         boundary = secrets.token_hex(20)
         payload = b"".join(f"--{boundary}\r\nContent-Type: application/json\r\n\r\n".encode()+part+b"\r\n"
@@ -196,7 +226,7 @@ def sync(local):
 
 def run(action, data):
     if action == "link":
-        connect(data)
+        connect()
     elif action == "unlink":
         vault("clear")
     elif action == "sync":

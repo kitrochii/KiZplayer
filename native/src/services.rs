@@ -6,7 +6,7 @@ use std::{
     io::{BufRead, BufReader, Write},
     process::{Child, Stdio},
     sync::mpsc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 struct Task {
@@ -30,6 +30,9 @@ pub struct Services {
     preview: Option<List>,
     missing: Vec<String>,
     linked: bool,
+    next_sync: Option<Instant>,
+    previous: Option<Value>,
+    reauth: bool,
 }
 fn snapshot(l: &Library) -> Value {
     let online = |ts: &Vec<Track>| {
@@ -91,6 +94,16 @@ fn apply(l: &mut Library, value: &Value) -> Res<()> {
         .map_err(|_| "Ошибка синхронизации".into())
 }
 impl Services {
+    pub fn library_saved(&mut self, l: &Library) {
+        if !self.linked || self.reauth {
+            return;
+        }
+        let now = snapshot(l);
+        if self.previous.as_ref() != Some(&now) {
+            self.previous = Some(now);
+            self.next_sync = Some(Instant::now() + Duration::from_secs(4))
+        }
+    }
     pub fn new() -> Self {
         Self {
             linked: data().join("drive.bin").exists(),
@@ -159,6 +172,21 @@ impl Services {
 impl App {
     pub fn service_events(&mut self) {
         let s = &mut self.services;
+        if s.linked && !s.reauth && s.task.is_none() {
+            let delay = s
+                .next_sync
+                .unwrap_or_else(Instant::now)
+                .saturating_duration_since(Instant::now());
+            if delay.is_zero() && self.dialog.is_none() {
+                let current = snapshot(&self.library);
+                s.previous = Some(current.clone());
+                s.next_sync = Some(Instant::now() + Duration::from_secs(180));
+                s.start("sync", current);
+            } else {
+                self.ctx
+                    .request_repaint_after(delay.max(Duration::from_secs(1)));
+            }
+        }
         let Some(task) = &s.task else { return };
         self.ctx.request_repaint_after(Duration::from_millis(200));
         let value = loop {
@@ -198,19 +226,34 @@ impl App {
             return;
         }
         s.linked = data().join("drive.bin").exists();
+        if task.action == "link" && value.get("result").is_some() {
+            s.reauth = false;
+            s.next_sync = None;
+        } else if task.action == "sync" {
+            s.next_sync = Some(Instant::now() + Duration::from_secs(180));
+        }
+        self.ctx.request_repaint();
         s.cloud_status = if value.get("result").is_none() {
-            if task.action == "link" {
+            if value["error"] == "client" {
+                "В этой сборке не настроен вход Google. См. «Настройка».".into()
+            } else if value["error"] == "relogin" {
+                s.reauth = true;
+                "Войдите в Google повторно".into()
+            } else if task.action == "link" {
                 "Не удалось подключить Google Drive".into()
             } else {
                 "Ошибка синхронизации".into()
             }
         } else if task.action == "sync" {
             if snapshot(&self.library) != task.snapshot || self.dialog.is_some() {
+                s.next_sync = Some(Instant::now() + Duration::from_secs(4));
                 "Библиотека изменилась. Повторите синхронизацию.".into()
             } else {
+                let changed = result != &task.snapshot;
                 match apply(&mut self.library, result) {
                     Ok(()) => {
-                        if matches!(self.page, crate::app::Page::List(_)) {
+                        s.previous = Some(result.clone());
+                        if changed && matches!(self.page, crate::app::Page::List(_)) {
                             self.page = crate::app::Page::Liked
                         }
                         "Синхронизировано".into()
@@ -317,7 +360,8 @@ impl App {
             } else {
                 ui.label(tr("Дождитесь завершения операции"));
             }
-        } else if s.linked {
+        } else if s.linked && !s.reauth {
+            ui.small(tr("Автосинхронизация · Мой диск / KiZplayer"));
             ui.horizontal_wrapped(|ui| {
                 if ui.button(tr("Синхронизировать")).clicked() {
                     s.start("sync", snapshot(&self.library))
@@ -328,13 +372,11 @@ impl App {
             });
         } else {
             ui.horizontal_wrapped(|ui| {
-                if ui.button(tr("Подключить · OAuth JSON")).clicked() {
-                    if let Some(path) = rfd::FileDialog::new()
-                        .add_filter("Desktop OAuth", &["json"])
-                        .pick_file()
-                    {
-                        s.start("link", json!(path))
-                    }
+                if ui.button(tr("Войти через Google")).clicked() {
+                    s.start("link", Value::Null)
+                }
+                if s.linked && ui.button(tr("Отключить")).clicked() {
+                    s.start("unlink", Value::Null)
                 }
                 ui.hyperlink_to(
                     tr("Настройка"),

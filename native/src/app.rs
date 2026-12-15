@@ -16,7 +16,6 @@ pub enum Page {
     Files,
     List(usize),
     Queue,
-    Connect,
 }
 pub enum Dialog {
     Create(Option<Track>),
@@ -31,7 +30,6 @@ enum Event {
     Audio(u64, Res<PathBuf>),
     Words(u64, Res<Lyrics>),
     Cover(String, Option<image::RgbaImage>),
-    Remote(u64, Option<Remote>),
 }
 pub struct App {
     pub solo: bool,
@@ -51,7 +49,8 @@ pub struct App {
     pub current: Track,
     pub deck: Deck,
     pub busy: bool,
-    pub remote: Option<Remote>,
+    pub cursor: Option<usize>,
+    pub shuffled: HashSet<usize>,
     pub lyrics: Lyrics,
     pub toast: Option<(String, Instant)>,
     pub error: String,
@@ -69,10 +68,7 @@ pub struct App {
     audio_id: u64,
     pub search_id: u64,
     words_id: u64,
-    remote_id: u64,
-    last_poll: Instant,
     pending_save: Option<Instant>,
-    remote_pending: bool,
 }
 impl App {
     pub fn new(ctx: Context) -> Self {
@@ -116,7 +112,8 @@ impl App {
             current: current.clone(),
             deck: Default::default(),
             busy: false,
-            remote: None,
+            cursor: None,
+            shuffled: HashSet::new(),
             lyrics: Default::default(),
             toast: None,
             error: String::new(),
@@ -134,10 +131,7 @@ impl App {
             audio_id: 0,
             search_id: 0,
             words_id: 0,
-            remote_id: 0,
-            last_poll: Instant::now(),
             pending_save: None,
-            remote_pending: false,
         };
         app.queue = app.tracks();
         app.deck.duration = current.duration as f64;
@@ -182,7 +176,6 @@ impl App {
             Page::Liked => self.library.liked.clone(),
             Page::Files => self.library.files.clone(),
             Page::Queue => self.queue.clone(),
-            Page::Connect => vec![],
             Page::List(i) => self
                 .library
                 .lists
@@ -311,12 +304,21 @@ impl App {
             self.files(paths)
         }
     }
+    pub fn select_queue(&mut self, queue: Vec<Track>, index: usize) {
+        self.queue = queue;
+        self.cursor = Some(index);
+        self.shuffled.clear();
+    }
     pub fn play(&mut self, t: Track, queue: Vec<Track>) {
-        self.disconnect();
+        self.cursor = queue.iter().position(|item| item.same(&t));
+        self.queue = queue;
+        self.shuffled.clear();
+        self.start(t)
+    }
+    pub fn start(&mut self, t: Track) {
         self.deck.stop();
         self.audio_id += 1;
         let id = self.audio_id;
-        self.queue = queue;
         self.current = t.clone();
         self.deck.duration = t.duration as f64;
         self.busy = true;
@@ -326,23 +328,12 @@ impl App {
         self.job(move || Event::Audio(id, catalog::audio(&t)))
     }
     pub fn playing(&self) -> bool {
-        self.remote.as_ref().map(|r| r.playing).unwrap_or_else(|| {
-            self.deck
-                .sink
-                .as_ref()
-                .is_some_and(|s| !s.is_paused() && !s.empty())
-        })
+        self.deck
+            .sink
+            .as_ref()
+            .is_some_and(|s| !s.is_paused() && !s.empty())
     }
     pub fn pos(&self) -> f64 {
-        if let Some(r) = &self.remote {
-            return (r.pos
-                + if r.playing {
-                    self.last_poll.elapsed().as_secs_f64()
-                } else {
-                    0.
-                })
-            .min(self.deck.duration);
-        }
         self.deck
             .sink
             .as_ref()
@@ -350,9 +341,6 @@ impl App {
             .unwrap_or(0.)
     }
     pub fn toggle(&mut self) {
-        if self.remote.is_some() {
-            return self.session(Action::Toggle);
-        }
         if self.busy {
             self.audio_id += 1;
             self.busy = false;
@@ -365,44 +353,39 @@ impl App {
                 s.pause()
             }
         } else {
-            self.play(self.current.clone(), self.queue.clone())
+            self.start(self.current.clone())
         }
     }
     pub fn seek(&mut self, pos: f64) {
         let time = pos.clamp(0., self.deck.duration);
-        if self.remote.is_some() {
-            self.session(Action::Seek(time))
-        } else if !self.deck.seek(time) {
+        if !self.deck.seek(time) {
             self.notify("Сначала запустите трек")
         }
     }
     pub fn step(&mut self, by: isize) {
-        if self.remote.is_some() {
-            return self.session(if by > 0 { Action::Next } else { Action::Prev });
-        }
-        let n = self.queue.len() as isize;
-        if n == 0 {
+        self.advance(by, false)
+    }
+    fn advance(&mut self, by: isize, automatic: bool) {
+        if automatic && self.library.repeat == Repeat::One {
+            self.start(self.current.clone());
             return;
         }
-        let i = self
-            .queue
-            .iter()
-            .position(|t| t.same(&self.current))
-            .map(|i| i as isize)
-            .unwrap_or(-1);
-        let step = if self.library.shuffle && n > 1 {
-            1 + std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .subsec_nanos() as isize
-                % (n - 1)
+        let cursor = self
+            .cursor
+            .or_else(|| self.queue.iter().position(|t| t.same(&self.current)));
+        let shuffle = self.library.shuffle.then_some(&mut self.shuffled);
+        if let Some(index) = next_index(
+            self.queue.len(),
+            cursor,
+            by,
+            !automatic || self.library.repeat == Repeat::All,
+            shuffle,
+        ) {
+            self.cursor = Some(index);
+            self.start(self.queue[index].clone())
         } else {
-            by
-        };
-        self.play(
-            self.queue[(i + step).rem_euclid(n) as usize].clone(),
-            self.queue.clone(),
-        )
+            self.shuffled.clear()
+        }
     }
     pub fn volume(&mut self, v: f32) {
         self.library.volume = v.clamp(0., 1.);
@@ -410,21 +393,6 @@ impl App {
             s.set_volume(self.library.volume)
         }
         self.dirty()
-    }
-    pub fn session(&mut self, a: Action) {
-        self.remote_id += 1;
-        let id = self.remote_id;
-        self.remote_pending = true;
-        self.job(move || Event::Remote(id, session(a).ok()))
-    }
-    pub fn disconnect(&mut self) {
-        self.remote_id += 1;
-        self.remote_pending = false;
-        if self.remote.take().is_some() {
-            self.current = self.library.last.clone();
-            self.deck.duration = self.current.duration as f64;
-            self.load_lyrics()
-        }
     }
     pub fn update(&mut self) {
         while let Ok(event) = self.rx.try_recv() {
@@ -481,40 +449,12 @@ impl App {
                     self.art_data.insert(key.clone(), img);
                     self.covers.insert(key, tex);
                 }
-                Event::Remote(id, remote) if id == self.remote_id => {
-                    self.remote_pending = false;
-                    if let Some(r) = remote.filter(|r| !r.track.title.is_empty()) {
-                        if !self.current.same(&r.track) {
-                            self.audio_id += 1;
-                            self.busy = false;
-                            self.deck.stop();
-                            self.current = r.track.clone();
-                            self.deck.duration = r.track.duration as f64;
-                            self.load_lyrics()
-                        }
-                        self.last_poll = Instant::now();
-                        self.remote = Some(r)
-                    } else {
-                        self.disconnect();
-                        self.notify("Запустите музыку в браузере или другом плеере")
-                    }
-                }
                 _ => {}
             }
         }
-        if self.remote.is_some()
-            && !self.remote_pending
-            && self.last_poll.elapsed() > Duration::from_millis(950)
-        {
-            self.session(Action::Read)
-        }
         if self.deck.sink.as_ref().is_some_and(|s| s.empty()) {
             self.deck.stop();
-            if self.library.repeat {
-                self.toggle()
-            } else {
-                self.step(1)
-            }
+            self.advance(1, true)
         }
         if self
             .pending_save
@@ -523,6 +463,8 @@ impl App {
             self.pending_save = None;
             if self.library.save().is_err() {
                 self.notify("Не удалось сохранить медиатеку")
+            } else {
+                self.services.library_saved(&self.library);
             }
         }
         if self
@@ -541,8 +483,6 @@ impl App {
                 } else {
                     100
                 }))
-        } else if self.remote.is_some() {
-            self.ctx.request_repaint_after(Duration::from_secs(1))
         }
     }
 }
@@ -550,4 +490,59 @@ impl Drop for App {
     fn drop(&mut self) {
         let _ = self.library.save();
     }
+}
+
+fn next_index(
+    n: usize,
+    current: Option<usize>,
+    by: isize,
+    wrap: bool,
+    shuffled: Option<&mut HashSet<usize>>,
+) -> Option<usize> {
+    if n == 0 {
+        return None;
+    }
+    if let Some(seen) = shuffled {
+        if let Some(i) = current {
+            seen.insert(i);
+        }
+        if seen.len() >= n {
+            if !wrap {
+                return None;
+            }
+            seen.clear();
+            if n > 1 {
+                if let Some(i) = current {
+                    seen.insert(i);
+                }
+            }
+        }
+        let seed = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .subsec_nanos() as usize;
+        return (0..n)
+            .filter(|i| !seen.contains(i))
+            .nth(seed % (n - seen.len()));
+    }
+    let target = current.map(|i| i as isize).unwrap_or(-1) + by;
+    if !wrap && target >= n as isize {
+        return None;
+    }
+    Some(target.rem_euclid(n as isize) as usize)
+}
+#[test]
+fn playlist_boundaries() {
+    assert_eq!(next_index(2, Some(1), 1, false, None), None);
+    assert_eq!(next_index(2, Some(1), 1, true, None), Some(0));
+    let mut seen = HashSet::new();
+    let mut i = Some(0);
+    for _ in 1..5 {
+        i = next_index(5, i, 1, false, Some(&mut seen));
+        assert!(!seen.contains(&i.unwrap()));
+    }
+    assert_eq!(next_index(5, i, 1, false, Some(&mut seen)), None);
+    assert_ne!(next_index(5, i, 1, true, Some(&mut seen)), i);
+    let old: Library = serde_json::from_str(r#"{"repeat":true}"#).unwrap();
+    assert_eq!(old.repeat, Repeat::One);
 }

@@ -13,3 +13,5 @@
 **/target/
 *.pyc
 *.part
+google-desktop.json
+client_secret*.json

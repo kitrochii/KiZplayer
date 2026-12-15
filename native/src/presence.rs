@@ -200,7 +200,7 @@ impl App {
             self.presence.worker = Some(Worker::new(id.to_string()));
             self.presence.sent = None;
         }
-        let active = self.deck.sink.is_some() || self.remote.is_some();
+        let active = self.deck.sink.is_some();
         let key = if active {
             self.current.key()
         } else {

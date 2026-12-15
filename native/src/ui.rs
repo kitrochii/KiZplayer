@@ -1,5 +1,5 @@
 use crate::lang::tr;
-use crate::{app::*, catalog::*, player::Action};
+use crate::{app::*, catalog::*};
 use eframe::egui::{self, Color32 as C, *};
 pub(crate) mod export;
 mod terminal;
@@ -139,7 +139,6 @@ fn icon(ui: &Ui, p: Pos2, s: &str, size: f32, c: C) {
         "\u{e892}" => "Ι◀",
         "\u{e893}" => "▶Ι",
         "\u{e8b1}" => "⇆",
-        "\u{e8ed}" => "↻",
         "\u{e74f}" => "⊗",
         "\u{e767}" => "◀))",
         "\u{e73f}" => "↙",
@@ -194,6 +193,21 @@ fn tabs(ui: &mut Ui, r: Rect, names: &[&str], selected: usize, tint: C) -> Optio
     fill(ui, r, 20, SOFT);
     let mut clicked = None;
     let w = (r.width() - 6.) / names.len() as f32;
+    if selected < names.len() {
+        let time = ui.style().animation_time;
+        let pos = if time > 0. {
+            ui.ctx()
+                .animate_value_with_time(ui.id().with("active-tab"), selected as f32, time)
+        } else {
+            selected as f32
+        };
+        fill(
+            ui,
+            rect(r.left() + 3. + pos * w, r.top() + 3., w, r.height() - 6.),
+            17,
+            tint,
+        );
+    }
     for (i, name) in names.iter().enumerate() {
         let area = rect(
             r.left() + 3. + i as f32 * w,
@@ -202,17 +216,8 @@ fn tabs(ui: &mut Ui, r: Rect, names: &[&str], selected: usize, tint: C) -> Optio
             r.height() - 6.,
         );
         let b = hit(ui, area);
-        if selected == i || b.hovered() {
-            fill(
-                ui,
-                area,
-                17,
-                if selected == i {
-                    tint
-                } else {
-                    C::from_white_alpha(12)
-                },
-            )
+        if selected != i && b.hovered() {
+            fill(ui, area, 17, C::from_white_alpha(12))
         }
         center(
             ui,
@@ -311,6 +316,10 @@ fn responsive_bounds() {
 impl eframe::App for App {
     fn update(&mut self, ctx: &Context, frame: &mut eframe::Frame) {
         App::update(self);
+        let motion = if self.library.animations { 0.18 } else { 0. };
+        if ctx.style().animation_time != motion {
+            ctx.style_mut(|s| s.animation_time = motion)
+        }
         self.service_events();
         self.update_presence();
         let screen = ctx.screen_rect().size() * ctx.zoom_factor();
@@ -420,27 +429,29 @@ impl eframe::App for App {
                 let total = 2. * w + gap;
                 let x = (win.center().x - total / 2.).round();
                 let top = y + 51.;
-                let cards = rect(x, top, total, h);
                 self.header(ui, rect(x, y, total, 35.));
                 let lhs = rect(x, top, w, h);
                 let rhs = rect(x + w + gap, top, w, h);
-                if self.solo {
-                    let space = win.height() - top - 24.;
-                    self.terminal(
-                        ui,
-                        at(
-                            pos2(win.center().x, top + space / 2.),
-                            (space * 0.8).min(total),
-                            space,
-                        ),
-                    );
+                let (display, browser) = if self.library.flip {
+                    (rhs, lhs)
                 } else {
-                    let (display, browser) = if self.library.flip {
-                        (rhs, lhs)
-                    } else {
-                        (lhs, rhs)
-                    };
-                    self.terminal(ui, display);
+                    (lhs, rhs)
+                };
+                let focus = if self.library.animations {
+                    ctx.animate_bool(Id::new("solo"), self.solo)
+                } else {
+                    self.solo as u8 as f32
+                };
+                let focus_h = (win.height() - top - 14. - 108. - 42.).max(h);
+                let target = rect(win.center().x - w / 2., top, w, focus_h);
+                let display = Rect::from_min_max(
+                    display.min.lerp(target.min, focus),
+                    display.max.lerp(target.max, focus),
+                );
+                if !self.solo {
+                    let mut pane = child(ui, browser, "pane");
+                    pane.multiply_opacity(1. - focus);
+                    let ui = &mut pane;
                     fill(ui, browser, 16, PANEL);
                     let mut sub = child(ui, browser, "browser");
                     if self.studio {
@@ -449,10 +460,13 @@ impl eframe::App for App {
                         self.browser(&mut sub, browser.shrink(15.))
                     }
                 }
-                let controls = rect(x, cards.bottom() + 14., total, 108.);
+                self.terminal(ui, display);
+                let controls = rect(x, display.bottom() + 14., total, 108.);
+                self.transport(ui, controls);
                 if !self.solo {
-                    self.transport(ui, controls);
-                    self.credits(ui, controls.center().x, controls.bottom() + 18.);
+                    if focus < 0.05 {
+                        self.credits(ui, controls.center().x, controls.bottom() + 18.);
+                    }
                     {
                         let p = pos2(58., win.bottom() - 30.);
                         let b = hit(ui, at(p, 103., 39.)).on_hover_text("Telegram");
@@ -501,6 +515,12 @@ impl App {
         } else {
             GRAY
         };
+        let scale = if self.library.animations {
+            let amount = ui.ctx().animate_bool(b.id.with("liked"), liked);
+            0.48 + 0.12 * (std::f32::consts::PI * amount).sin()
+        } else {
+            0.48
+        };
         let outline = (0..=32)
             .map(|i| {
                 let a = i as f32 * std::f32::consts::TAU / 32.;
@@ -508,7 +528,7 @@ impl App {
                     16. * a.sin().powi(3),
                     -13. * a.cos() + 5. * (2. * a).cos() + 2. * (3. * a).cos() + (4. * a).cos()
                         - 2.,
-                ) * 0.48
+                ) * scale
             })
             .collect::<Vec<_>>();
         if liked {
@@ -597,13 +617,12 @@ impl App {
         let a = self.accent();
         let tab = match self.page {
             Page::Home | Page::Search => 0,
-            Page::Connect => 2,
             _ => 1,
         };
         if let Some(i) = tabs(
             ui,
             rect(x, r.top(), w, 36.),
-            &["Поиск", "Плейлисты", "Подключить"],
+            &["Поиск", "Плейлисты"],
             tab,
             self.tint(),
         ) {
@@ -615,62 +634,10 @@ impl App {
                         Page::Search
                     }
                 }
-                1 => Page::Liked,
-                _ => Page::Connect,
+                _ => Page::Liked,
             })
         }
         let y = r.top() + 65.;
-        if tab == 2 {
-            let p = r.center() - vec2(0., 12.);
-            icon(ui, p - vec2(0., 82.), MUSIC, 30., a);
-            center(
-                ui,
-                p - vec2(0., 36.),
-                if cfg!(windows) {
-                    "Медиасессия Windows"
-                } else {
-                    "MPRIS · playerctl"
-                },
-                18.,
-                WHITE,
-            );
-            center(
-                ui,
-                p,
-                if self.remote.is_some() {
-                    "Управление подключено"
-                } else {
-                    "Включите трек в браузере или другом плеере"
-                },
-                13.,
-                GRAY,
-            );
-            if pill(
-                ui,
-                at(p + vec2(0., 52.), 180., 37.),
-                if self.remote.is_some() {
-                    "Отключить"
-                } else {
-                    "Подключить"
-                },
-                a,
-            ) {
-                if self.remote.is_some() {
-                    self.disconnect()
-                } else {
-                    self.session(Action::Read)
-                }
-            }
-            if pill(
-                ui,
-                at(p + vec2(0., 100.), 180., 37.),
-                "Открыть файлы…",
-                WHITE,
-            ) {
-                self.file_dialog()
-            }
-            return;
-        }
         if tab == 0 {
             let source = self.library.source.min(SOURCES.len() - 1);
             let mut picker = child(ui, rect(x, y - 17., 116., 36.), "sources");
@@ -866,11 +833,11 @@ impl App {
                         )
                     }
                     if button.clicked() {
+                        self.select_queue(tracks.clone(), i);
                         if on && self.deck.sink.is_some() {
-                            self.queue = tracks.clone();
                             self.toggle()
                         } else {
-                            self.play(t.clone(), tracks.clone())
+                            self.start(t.clone())
                         }
                     }
                     button.context_menu(|ui| {
@@ -908,6 +875,10 @@ impl App {
                 }
                 Page::Queue => {
                     self.queue.remove(i);
+                    self.shuffled.clear();
+                    self.cursor =
+                        self.cursor
+                            .and_then(|j| if j >= i { j.checked_sub(1) } else { Some(j) });
                 }
                 Page::Files => {
                     self.library.files.remove(i);
@@ -937,9 +908,7 @@ impl App {
                 ui.ctx().open_url(OpenUrl::new_tab(link))
             }
         }
-        if t.source != "win" {
-            self.heart(ui, pos2(cx - 177., y), &t)
-        }
+        self.heart(ui, pos2(cx - 177., y), &t);
         label(
             ui,
             pos2(x + 59., y - 10.),
@@ -962,8 +931,7 @@ impl App {
             false,
             GRAY,
         );
-        if t.source != "win" && tool(ui, pos2(cx - 145., y), PLUS, "Добавить в плейлист", GRAY)
-        {
+        if tool(ui, pos2(cx - 145., y), PLUS, "Добавить в плейлист", GRAY) {
             self.dialog = Some(Dialog::Add(t))
         }
         if tool(ui, pos2(cx - 101., y), "\u{e892}", "Предыдущий", GRAY) {
@@ -1028,19 +996,53 @@ impl App {
             if self.library.shuffle { a } else { GRAY },
         ) {
             self.library.shuffle = !self.library.shuffle;
+            self.shuffled.clear();
             self.dirty()
         }
-        if tool(
-            ui,
-            pos2(end - 170., y),
-            "\u{e8ed}",
-            "Повтор",
-            if self.library.repeat { a } else { GRAY },
-        ) {
-            self.library.repeat = !self.library.repeat;
+        let p = pos2(end - 170., y);
+        let tip = match self.library.repeat {
+            Repeat::Off => "Повтор выключен",
+            Repeat::All => "Повтор плейлиста",
+            Repeat::One => "Повтор трека",
+        };
+        let repeat = hit(ui, at(p, 30., 30.)).on_hover_text(tr(tip));
+        if repeat.hovered() {
+            fill(ui, repeat.rect, 15, SOFT)
+        }
+        let color = if self.library.repeat != Repeat::Off {
+            a
+        } else if repeat.hovered() {
+            WHITE
+        } else {
+            GRAY
+        };
+        let stroke = Stroke::new(1.45_f32, color);
+        for sign in [-1., 1.] {
+            let v = |x, y| p + vec2(x, y) * sign;
+            ui.painter().add(Shape::line(
+                vec![
+                    v(-8., 1.),
+                    v(-8., -3.),
+                    v(-7., -5.),
+                    v(-5., -6.),
+                    v(6., -6.),
+                ],
+                stroke,
+            ));
+            ui.painter().add(Shape::line(
+                vec![v(3., -9.), v(6., -6.), v(3., -3.)],
+                stroke,
+            ));
+        }
+        if self.library.repeat == Repeat::One {
+            ui.painter()
+                .text(p, Align2::CENTER_CENTER, "1", face(10., true), color);
+        }
+        if repeat.clicked() {
+            self.library.repeat = self.library.repeat.next();
             self.dirty()
         }
-        if self.remote.is_none() {
+        {
             if tool(
                 ui,
                 pos2(end - 134., y),
@@ -1068,8 +1070,6 @@ impl App {
             ) {
                 self.volume(v)
             }
-        } else {
-            center(ui, pos2(end - 97., y), "Системный звук", 12., GRAY)
         }
         if tool(
             ui,
@@ -1159,6 +1159,7 @@ impl App {
             ui.spacing_mut().item_spacing = vec2(8., 10.);
             self.export_panel(ui);
             ui.checkbox(&mut self.library.captions, tr("Подписи COVER и LYRICS"));
+            ui.checkbox(&mut self.library.animations, tr("Анимации интерфейса"));
             ui.horizontal(|ui| {
                 ui.label(tr("Масштаб"));
                 let screen = ui.ctx().screen_rect().size() * ui.ctx().zoom_factor();

@@ -94,13 +94,6 @@ impl Track {
             "dz" => "Deezer · превью",
             "it" => "iTunes · превью",
             "demo" => "KiZplayer",
-            "win" => {
-                if cfg!(windows) {
-                    "Windows"
-                } else {
-                    "MPRIS"
-                }
-            }
             _ => "На устройстве",
         }
     }
@@ -183,9 +176,32 @@ pub struct List {
     pub name: String,
     pub tracks: Vec<Track>,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Repeat {
+    Off,
+    All,
+    One,
+}
+impl Repeat {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Off => Self::All,
+            Self::All => Self::One,
+            Self::One => Self::Off,
+        }
+    }
+    fn read<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        match Value::deserialize(d)? {
+            Value::Bool(true) => Ok(Self::One),
+            Value::Bool(false) => Ok(Self::Off),
+            v => serde_json::from_value(v).map_err(serde::de::Error::custom),
+        }
+    }
+}
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
 pub struct Library {
+    pub animations: bool,
     pub english: bool,
     pub zoom: f32,
     pub captions: bool,
@@ -204,7 +220,8 @@ pub struct Library {
     pub art: usize,
     pub source: usize,
     pub shuffle: bool,
-    pub repeat: bool,
+    #[serde(deserialize_with = "Repeat::read")]
+    pub repeat: Repeat,
     pub tint: usize,
     pub scale: f32,
     pub custom_text: std::collections::HashMap<String, PathBuf>,
@@ -216,6 +233,7 @@ impl Default for Library {
             english: false,
             zoom: 1.,
             captions: true,
+            animations: true,
             discord: false,
             discord_id: String::new(),
             lists: vec![],
@@ -231,7 +249,7 @@ impl Default for Library {
             art: 0,
             source: 0,
             shuffle: false,
-            repeat: false,
+            repeat: Repeat::Off,
             tint: 0,
             scale: 1.0,
             custom_text: Default::default(),

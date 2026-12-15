@@ -13,7 +13,7 @@ root = Path(__file__).resolve().parents[1]
 dist = root / "dist"
 base = dist / "KiZplayer"
 cache = dist / "downloads"
-archive = dist / "KiZplayer-1.3.0-windows-x64.zip"
+archive = dist / "KiZplayer-1.4.0-windows-x64.zip"
 
 
 def digest(path):
@@ -63,6 +63,12 @@ def prepare():
 
 
 def package():
+    desktop = root / "native/google-desktop.json"
+    target = base / "native/google-desktop.json"
+    if desktop.is_file():
+        shutil.copyfile(desktop,target)
+    else:
+        target.unlink(missing_ok=True)
     for filename in ["KiZplayer.exe","native/youtube.py","native/services.py","native/playlists.py","native/drive.py","live.py","music_cache.py","RELEASE.md","packaging/NOTICE.txt"]:
         dest = base / ("NOTICE.txt" if filename.startswith("packaging/") else filename)
         shutil.copyfile(root / filename,dest)

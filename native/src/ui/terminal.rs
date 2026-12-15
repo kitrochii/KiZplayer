@@ -215,17 +215,8 @@ impl App {
         let levels = self.deck.spectrum.bands(self.playing());
         let d = bars.width() / levels.len() as f32;
         let pos = self.pos();
-        let progress = (pos / self.deck.duration.max(1.)) as f32;
         for (i, amp) in levels.iter().enumerate() {
-            let height = if self.remote.is_some() {
-                if (i as f32) < progress * levels.len() as f32 {
-                    0.6
-                } else {
-                    0.08
-                }
-            } else {
-                *amp
-            };
+            let height = *amp;
             let px = (height * bars.height()).round().max(1.);
             fill(
                 ui,
