@@ -60,7 +60,7 @@ pub fn tr(text: &str) -> &str {
         "Заменить трек…"=>"Replace track…",
         "Заменить трек"=>"Replace track",
         "Заменить"=>"Replace",
-        "Заменить на ближайшие схожие"=>"Replace with closest matches",
+        "Заменить все ненайденные"=>"Replace all missing tracks",
         "Подбор завершён"=>"Matching complete",
         "Пропустить"=>"Skip",
         "Искать в SoundCloud"=>"Search SoundCloud",
@@ -214,7 +214,8 @@ pub fn tr(text: &str) -> &str {
         "Сопоставление" => "Matching",
         "Импортировать" => "Import",
         "Пропущено" => "Skipped",
-        "Найдено" => "Found",
+        "Будет добавлено" => "Tracks to add",
+        "Не найдено" => "Missing tracks",
         "Дождитесь завершения операции" => {
             "Wait for the current operation to finish"
         }

@@ -99,28 +99,10 @@ fn apply(l: &mut Library, value: &Value) -> Res<()> {
         .map_err(|_| "Ошибка синхронизации".into())
 }
 impl Services {
-    pub fn replace_preview(&mut self, index: usize, t: Track) {
-        if let Some(slot) = self
-            .preview
-            .as_mut()
-            .and_then(|list| list.tracks.get_mut(index))
-        {
-            *slot = t
-        }
-    }
-    fn skip_preview(&mut self, index: usize, missing: bool) {
-        if missing {
-            self.missing.remove(index);
-            for (position, ..) in &mut self.missing[index..] {
-                *position -= 1;
-            }
-        } else if let Some(list) = &mut self.preview {
-            list.tracks.remove(index);
-            for (i, (position, ..)) in self.missing.iter_mut().enumerate() {
-                if *position - i > index {
-                    *position -= 1;
-                }
-            }
+    fn skip_missing(&mut self, index: usize) {
+        self.missing.remove(index);
+        for (position, ..) in &mut self.missing[index..] {
+            *position -= 1;
         }
     }
     pub fn fill_missing(&mut self, index: usize, t: Track) {
@@ -389,60 +371,44 @@ impl App {
                 s.import_status.clear()
             }
             let mut skip = None;
-            let mut replace_all = false;
+            let mut replace_missing = false;
             if let Some(list) = &mut s.preview {
                 ui.text_edit_singleline(&mut list.name);
-                ui.label(format!(
-                    "{}: {} · {}: {}",
-                    tr("Найдено"),
-                    list.tracks.len(),
-                    tr("Пропущено"),
-                    s.missing.len()
-                ));
+                ui.label(format!("{}: {}", tr("Будет добавлено"), list.tracks.len()));
                 if !s.missing.is_empty() {
-                    replace_all = ui
-                        .button(tr("Заменить на ближайшие схожие"))
+                    ui.label(format!("{}: {}", tr("Не найдено"), s.missing.len()));
+                    replace_missing = ui
+                        .button(tr("Заменить все ненайденные"))
                         .on_hover_text(tr("Искать в SoundCloud"))
                         .clicked();
+                    ui.spacing_mut().item_spacing.y = 5.;
+                    ScrollArea::vertical().max_height(160.).show_rows(
+                        ui,
+                        30.,
+                        s.missing.len(),
+                        |ui, range| {
+                            for i in range {
+                                let name = &s.missing[i].1;
+                                ui.horizontal(|ui| {
+                                    if ui
+                                        .button(tr("Заменить"))
+                                        .on_hover_text(tr("Искать в SoundCloud"))
+                                        .clicked()
+                                    {
+                                        self.dialog = Some(crate::ui::replace::Picker::missing(
+                                            i, name, &self.ctx,
+                                        ));
+                                    }
+                                    if ui.button(tr("Пропустить")).clicked() {
+                                        skip = Some(i)
+                                    }
+                                    ui.add(Label::new(name.as_str()).truncate())
+                                        .on_hover_text(name.as_str());
+                                });
+                            }
+                        },
+                    );
                 }
-                let count = s.missing.len() + list.tracks.len();
-                ui.spacing_mut().item_spacing.y = 5.;
-                ScrollArea::vertical()
-                    .min_scrolled_height(150.)
-                    .max_height(160.)
-                    .show_rows(ui, 30., count, |ui, range| {
-                        for row in range {
-                            let (missing, i, name) = if let Some((_, name, _)) = s.missing.get(row)
-                            {
-                                (true, row, name.clone())
-                            } else {
-                                let i = row - s.missing.len();
-                                let t = &list.tracks[i];
-                                (false, i, format!("{} — {}", t.artist, t.title))
-                            };
-                            ui.horizontal(|ui| {
-                                if ui
-                                    .button(tr("Заменить"))
-                                    .on_hover_text(tr("Искать в SoundCloud"))
-                                    .clicked()
-                                {
-                                    self.dialog = Some(crate::ui::replace::Picker::preview(
-                                        i, &name, missing, &self.ctx,
-                                    ));
-                                }
-                                if ui.button(tr("Пропустить")).clicked() {
-                                    skip = Some((i, missing))
-                                }
-                                let title = if missing {
-                                    format!("× {name}")
-                                } else {
-                                    format!("{name} · {}", list.tracks[i].origin())
-                                };
-                                ui.add(Label::new(title.clone()).truncate())
-                                    .on_hover_text(title);
-                            });
-                        }
-                    });
                 if ui
                     .add_enabled(
                         !list.tracks.is_empty() && !list.name.trim().is_empty(),
@@ -502,10 +468,10 @@ impl App {
                     }
                 });
             }
-            if let Some((i, missing)) = skip {
-                s.skip_preview(i, missing)
+            if let Some(i) = skip {
+                s.skip_missing(i)
             }
-            if replace_all {
+            if replace_missing && !s.missing.is_empty() {
                 s.start("replace", json!(s.missing));
             }
         } else if s
@@ -654,11 +620,10 @@ fn import_replacements_keep_original_positions() {
         missing: s.missing.clone(),
         ..Default::default()
     };
-    skipped.skip_preview(0, true);
-    skipped.skip_preview(0, false);
+    skipped.skip_missing(0);
     skipped.fill_missing(1, track("e"));
-    skipped.replace_preview(0, track("D"));
     skipped.fill_missing(0, track("c"));
+    assert!(skipped.missing.is_empty());
     assert_eq!(
         skipped
             .preview
@@ -667,7 +632,7 @@ fn import_replacements_keep_original_positions() {
             .into_iter()
             .map(|t| t.id)
             .collect::<Vec<_>>(),
-        ["c", "D", "e"]
+        ["b", "c", "d", "e"]
     );
     s.fill_missing(2, track("e"));
     s.fill_missing(0, track("a"));

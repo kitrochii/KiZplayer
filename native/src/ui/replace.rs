@@ -3,7 +3,6 @@ use std::sync::mpsc::{self, Receiver};
 
 enum Target {
     Missing(usize),
-    Preview(usize),
     Row(Page, usize),
     Playback,
 }
@@ -29,17 +28,8 @@ impl Picker {
         picker.search(ctx);
         Dialog::Replace(Box::new(picker))
     }
-    pub fn preview(index: usize, name: &str, missing: bool, ctx: &Context) -> Dialog {
-        Self::new(
-            if missing {
-                Target::Missing(index)
-            } else {
-                Target::Preview(index)
-            },
-            name.replace(" — ", " "),
-            2,
-            ctx,
-        )
+    pub fn missing(index: usize, name: &str, ctx: &Context) -> Dialog {
+        Self::new(Target::Missing(index), name.replace(" — ", " "), 2, ctx)
     }
     pub fn track(page: Page, index: usize, t: &Track, ctx: &Context) -> Dialog {
         Self::new(
@@ -58,7 +48,7 @@ impl Picker {
         )
     }
     pub fn from_import(&self) -> bool {
-        matches!(self.target, Target::Missing(_) | Target::Preview(_))
+        matches!(self.target, Target::Missing(_))
     }
     fn search(&mut self, ctx: &Context) {
         let query = self.query.trim().to_owned();
@@ -172,7 +162,6 @@ impl Picker {
     pub fn apply(&self, app: &mut App, t: Track) {
         match self.target {
             Target::Missing(i) => app.services.fill_missing(i, t),
-            Target::Preview(i) => app.services.replace_preview(i, t),
             Target::Playback => {
                 if let Some(slot) = app.cursor.and_then(|i| app.queue.get_mut(i)) {
                     *slot = t.clone()
