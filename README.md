@@ -2,7 +2,7 @@
 
 **Музыкальный плеер для Windows и Linux с пиксельной обложкой и текстом в стиле терминала.** Строки печатаются в такт песне, а под ними — 48 полос спектра, рассчитанных по аудиосигналу.
 
-[**Windows x64 · ZIP**](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-1.5.2-windows-x64.zip) · [**Linux x86_64 · AppImage**](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-x86_64.AppImage) · [Релизы](https://github.com/kitrochii/KiZplayer/releases) · [Telegram](https://t.me/foreverkitrochii)
+[**Windows x64 · ZIP**](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-1.5.2a-windows-x64.zip) · [**Linux x86_64 · AppImage**](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-x86_64.AppImage) · [Релизы](https://github.com/kitrochii/KiZplayer/releases) · [Telegram](https://t.me/foreverkitrochii)
 
 ![KiZplayer — greyrock, фобии](docs/player.png)
 

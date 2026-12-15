@@ -339,7 +339,6 @@ impl eframe::App for App {
             ctx.style_mut(|s| s.animation_time = motion)
         }
         self.service_events();
-        self.update_presence();
         let screen = ctx.screen_rect().size() * ctx.zoom_factor();
         let fit = (screen.x / 780.).min(screen.y / 610.);
         let auto = zoom_for(screen);
@@ -401,6 +400,7 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(ViewportCommand::Visible(false));
         }
         if self.tray.hidden {
+            self.update_presence();
             return;
         }
         let files = ctx.input(|i| {
@@ -518,7 +518,8 @@ impl eframe::App for App {
                     center(ui, bar.center(), tr(msg), 13., BG);
                 }
             });
-        self.dialog_ui(ctx)
+        self.dialog_ui(ctx);
+        self.update_presence();
     }
 }
 impl App {

@@ -580,6 +580,7 @@ impl App {
                         .and_then(|path| self.deck.open(&path, self.library.volume, self.resume))
                     {
                         Ok(()) => {
+                            self.presence.invalidate();
                             self.resume = 0.;
                             if matches!(self.current.source.as_str(), "yt" | "sc" | "bc") {
                                 if let Some(other) = origin.filter(|s| *s != self.current.origin())

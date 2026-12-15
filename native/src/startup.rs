@@ -34,7 +34,7 @@ pub fn init() -> bool {
     }
     log(&format!(
         "KiZplayer {} / Windows x64 / {}",
-        env!("CARGO_PKG_VERSION"),
+        env!("CARGO_PKG_VERSION").replace('+', ""),
         if dx12 { "DirectX 12" } else { "OpenGL" }
     ));
     dx12
