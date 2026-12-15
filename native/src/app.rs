@@ -24,6 +24,7 @@ pub enum Dialog {
     Delete(usize),
     Add(Track),
     Lyrics,
+    Import,
 }
 enum Event {
     Results(u64, Res<Vec<Track>>),
@@ -33,6 +34,9 @@ enum Event {
     Remote(u64, Option<Remote>),
 }
 pub struct App {
+    pub solo: bool,
+    pub services: crate::services::Services,
+    pub presence: crate::presence::Presence,
     pub tray: crate::tray::Tray,
     pub export: crate::ui::export::Export,
     pub library: Library,
@@ -92,8 +96,12 @@ impl App {
             });
         }
         let library = Library::read();
+        crate::lang::set(library.english);
         let current = library.last.clone();
         let mut app = Self {
+            solo: false,
+            services: crate::services::Services::new(),
+            presence: Default::default(),
             tray: crate::tray::Tray::new(ctx.clone()),
             export: Default::default(),
             library,
@@ -154,6 +162,7 @@ impl App {
         self.ctx.request_repaint_after(Duration::from_secs(4))
     }
     pub fn go(&mut self, page: Page) {
+        self.solo = false;
         self.page = page;
         self.studio = false;
         self.focus_search = page == Page::Search
@@ -219,7 +228,7 @@ impl App {
         if reset {
             self.library.custom_art.remove(&key);
         } else if let Some(file) = rfd::FileDialog::new()
-            .add_filter("Обложка", &["png", "jpg", "jpeg", "webp"])
+            .add_filter(crate::lang::tr("Обложка"), &["png", "jpg", "jpeg", "webp"])
             .pick_file()
         {
             self.library.custom_art.insert(key.clone(), file);
@@ -254,7 +263,7 @@ impl App {
     }
     pub fn import_lyrics(&mut self) {
         if let Some(p) = rfd::FileDialog::new()
-            .add_filter("Тексты", &["lrc", "txt"])
+            .add_filter(crate::lang::tr("Тексты"), &["lrc", "txt"])
             .pick_file()
         {
             self.words_id += 1;
@@ -293,7 +302,10 @@ impl App {
     }
     pub fn file_dialog(&mut self) {
         if let Some(paths) = rfd::FileDialog::new()
-            .add_filter("Музыка", &["mp3", "flac", "wav", "ogg", "m4a", "aac"])
+            .add_filter(
+                crate::lang::tr("Музыка"),
+                &["mp3", "flac", "wav", "ogg", "m4a", "aac"],
+            )
             .pick_files()
         {
             self.files(paths)

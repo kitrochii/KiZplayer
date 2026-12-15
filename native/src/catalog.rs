@@ -64,8 +64,22 @@ pub struct Track {
     pub image: String,
     pub source: String,
     pub duration: u64,
+    pub url: String,
 }
 impl Track {
+    pub fn link(&self) -> Option<String> {
+        let id = self.safe_id();
+        Some(match self.source.as_str(){
+            "yt"=>format!("https://music.youtube.com/watch?v={id}"),
+            "it"=>format!("https://music.apple.com/song/{id}"),
+            "dz"=>format!("https://www.deezer.com/track/{id}"),
+            "sc" if self.url.starts_with("https://soundcloud.com/")=>self.url.clone(),
+            "sc"=>format!("https://w.soundcloud.com/player/?url=https%3A%2F%2Fapi.soundcloud.com%2Ftracks%2F{id}"),
+            "au" if self.url.starts_with("https://audius.co/")=>self.url.clone(),
+            "au"=>format!("https://audius.co/tracks/{id}"),
+            _=>return None
+        })
+    }
     pub fn key(&self) -> String {
         format!("{}:{}", self.source, self.id)
     }
@@ -125,6 +139,7 @@ impl Track {
             source: "file".into(),
             image: image.to_string_lossy().into(),
             duration: 0,
+            url: String::new(),
         }
     }
     pub fn safe_id(&self) -> String {
@@ -171,6 +186,11 @@ pub struct List {
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
 pub struct Library {
+    pub english: bool,
+    pub zoom: f32,
+    pub captions: bool,
+    pub discord: bool,
+    pub discord_id: String,
     pub lists: Vec<List>,
     pub liked: Vec<Track>,
     pub files: Vec<Track>,
@@ -193,6 +213,11 @@ pub struct Library {
 impl Default for Library {
     fn default() -> Self {
         Self {
+            english: false,
+            zoom: 1.,
+            captions: true,
+            discord: false,
+            discord_id: String::new(),
             lists: vec![],
             liked: vec![],
             files: vec![],
@@ -260,17 +285,20 @@ pub fn suggestions() -> Vec<Track> {
             artist: artist.into(),
             duration,
             image: format!("https://v.monophonic.digital/content/{img}/480x480.jpg"),
+            url: String::new(),
         })
     }
     tracks
 }
-fn yt(args: &[&str]) -> Res<Value> {
-    let mut python = if cfg!(windows) {
+pub fn python() -> Command {
+    if cfg!(windows) {
         tool_command("runtime/python.exe", "python.exe")
     } else {
         tool_command("runtime/bin/python3", "python3")
-    };
-    let out = python
+    }
+}
+fn yt(args: &[&str]) -> Res<Value> {
+    let out = python()
         .args(["-B", "-X", "utf8"])
         .arg(root().join("native/youtube.py"))
         .args(args)
@@ -355,6 +383,7 @@ pub fn search(q: &str, source: usize) -> Res<Vec<Track>> {
                     title,
                     image,
                     duration: 30,
+                    url: String::new(),
                 })
             })
             .collect());
@@ -382,6 +411,7 @@ pub fn search(q: &str, source: usize) -> Res<Vec<Track>> {
             source: "au".into(),
             duration: s["duration"].as_u64().unwrap_or(0),
             image: val(&s["artwork"]["480x480"]),
+            url: format!("https://audius.co{}", val(&s["permalink"])),
         })
         .collect())
 }

@@ -13,7 +13,7 @@ root = Path(__file__).resolve().parents[1]
 dist = root / "dist"
 base = dist / "KiZplayer"
 cache = dist / "downloads"
-archive = dist / "KiZplayer-1.2.0-windows-x64.zip"
+archive = dist / "KiZplayer-1.3.0-windows-x64.zip"
 
 
 def digest(path):
@@ -63,7 +63,7 @@ def prepare():
 
 
 def package():
-    for filename in ["KiZplayer.exe","native/youtube.py","live.py","music_cache.py","RELEASE.md","packaging/NOTICE.txt"]:
+    for filename in ["KiZplayer.exe","native/youtube.py","native/services.py","native/playlists.py","native/drive.py","live.py","music_cache.py","RELEASE.md","packaging/NOTICE.txt"]:
         dest = base / ("NOTICE.txt" if filename.startswith("packaging/") else filename)
         shutil.copyfile(root / filename,dest)
     with zipfile.ZipFile(archive,"w",compression=zipfile.ZIP_DEFLATED,compresslevel=6) as z:

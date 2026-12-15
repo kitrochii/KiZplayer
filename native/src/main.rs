@@ -2,7 +2,10 @@
 mod app;
 mod catalog;
 mod demo;
+mod lang;
 mod player;
+mod presence;
+mod services;
 mod spectrum;
 mod tray;
 mod ui;

@@ -11,7 +11,7 @@ app=$work/KiZplayer.AppDir
 mkdir -p "$app"/{native,tools,fonts}
 cp "${CARGO_TARGET_DIR:-native/target}/release/kizplayer" "$app/AppRun"
 cp live.py music_cache.py "$app/"
-cp native/youtube.py "$app/native/"
+cp native/{youtube,services,playlists,drive}.py "$app/native/"
 cp /usr/share/fonts/truetype/dejavu/DejaVuSans{,Mono}{,-Bold}.ttf "$app/fonts/"
 cp /usr/share/doc/fonts-dejavu-core/copyright "$app/fonts/"
 cp /usr/share/common-licenses/GPL-3 "$app/tools/"
@@ -37,6 +37,7 @@ cp "$work"/encoder/imageio_ffmpeg/binaries/ffmpeg-linux* "$app/tools/ffmpeg"
 chmod +x "$app/tools/ffmpeg"
 "$app/tools/ffmpeg" -version
 PYTHONPATH="$app/media_lib" "$app/runtime/bin/python3" -B -c 'import yt_dlp, ytmusicapi, requests'
+PYTHONPATH="$app/media_lib" "$app/runtime/bin/python3" -B native/test_services.py
 curl -fsSL --retry 3 https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage -o "$work/tool"
 echo "e8c1169c4af66c3184d7ee110713d4be04befe671fa358e2c1591ee840553b03  $work/tool" | sha256sum -c -
 chmod +x "$work/tool"

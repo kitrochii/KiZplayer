@@ -1,3 +1,4 @@
+use crate::lang::tr;
 use eframe::egui::Context;
 use std::sync::mpsc;
 
@@ -28,6 +29,16 @@ pub struct Tray {
     pub quitting: bool,
 }
 impl Tray {
+    pub fn translate(&self) {
+        if let Some(icon) = &self.icon {
+            #[cfg(windows)]
+            for (item, (label, _)) in icon.1.iter().zip(ITEMS) {
+                item.set_text(tr(label))
+            }
+            #[cfg(not(windows))]
+            let _ = icon.update(|_| ());
+        }
+    }
     // Hidden Win32 windows receive no automatic WM_PAINT. Keep the queue,
     // export and menu responsive without drawing the terminal at full speed.
     #[cfg(windows)]
@@ -84,7 +95,7 @@ impl Tray {
 }
 
 #[cfg(windows)]
-type Icon = tray_icon::TrayIcon;
+type Icon = (tray_icon::TrayIcon, Vec<tray_icon::menu::MenuItem>);
 #[cfg(windows)]
 fn create(sender: Sender) -> Option<Icon> {
     use tray_icon::{
@@ -93,10 +104,12 @@ fn create(sender: Sender) -> Option<Icon> {
     };
     let menu = Menu::new();
     let mut ids = vec![];
+    let mut items = vec![];
     for (label, action) in ITEMS {
-        let item = MenuItem::new(label, true, None);
+        let item = MenuItem::new(tr(label), true, None);
         menu.append(&item).ok()?;
         ids.push((item.id().clone(), action));
+        items.push(item);
     }
     let img = crate::logo();
     let (w, h) = img.dimensions();
@@ -125,7 +138,7 @@ fn create(sender: Sender) -> Option<Icon> {
             sender.send(*a)
         }
     }));
-    Some(icon)
+    Some((icon, items))
 }
 
 #[cfg(not(windows))]
@@ -168,7 +181,7 @@ impl ksni::Tray for Sender {
             .into_iter()
             .map(|(label, a)| {
                 ksni::menu::StandardItem {
-                    label: label.into(),
+                    label: tr(label).into(),
                     activate: Box::new(move |s: &mut Self| s.send(a)),
                     ..Default::default()
                 }

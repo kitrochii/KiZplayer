@@ -65,18 +65,18 @@ impl Drop for Export {
 }
 impl App {
     pub(super) fn export_panel(&mut self, ui: &mut Ui) {
-        ui.heading("Экспорт видео");
+        ui.heading(tr("Экспорт видео"));
         if self.export.running.is_some() {
             let p = self.export.progress.load(Ordering::Relaxed);
             ui.add(ProgressBar::new(p as f32 / 1000.).show_percentage());
-            if ui.button("Отменить").clicked() {
+            if ui.button(tr("Отменить")).clicked() {
                 self.export.cancel.store(true, Ordering::Relaxed)
             }
             return;
         }
         ui.horizontal_wrapped(|ui| {
             for (i, (name, _)) in FORMATS.iter().enumerate() {
-                ui.selectable_value(&mut self.export.format, i, *name);
+                ui.selectable_value(&mut self.export.format, i, tr(name));
             }
         });
         let track = self.current.clone();
@@ -99,7 +99,7 @@ impl App {
             if ui
                 .add_enabled(
                     disabled.is_empty(),
-                    Button::new(RichText::new("Сохранить MP4").color(BG))
+                    Button::new(RichText::new(tr("Сохранить MP4")).color(BG))
                         .fill(self.accent())
                         .corner_radius(15),
                 )
@@ -109,7 +109,7 @@ impl App {
                 let mut file = title.replace(['\\', '/', ':', '*', '?', '"', '<', '>', '|'], "_");
                 file.push_str(".mp4");
                 if let Some(path) = rfd::FileDialog::new()
-                    .add_filter("Видео MP4", &["mp4"])
+                    .add_filter(tr("Видео MP4"), &["mp4"])
                     .set_file_name(&file)
                     .save_file()
                 {
@@ -135,6 +135,7 @@ impl App {
                         scale: self.library.scale,
                         align: self.library.align,
                         mode: self.library.reveal,
+                        captions: self.library.captions,
                         progress: self.export.progress.clone(),
                         cancel: self.export.cancel.clone(),
                     };
@@ -146,11 +147,11 @@ impl App {
             ui.small(format!("720 × {h}  ·  {FPS} fps"));
         });
         if !disabled.is_empty() {
-            ui.small(disabled);
+            ui.small(tr(disabled));
         } else if !self.export.status.is_empty() {
-            ui.label(&self.export.status);
+            ui.label(tr(&self.export.status));
         } else if self.lyrics.lines.is_empty() {
-            ui.small("Без текста · добавьте LRC для синхронизации");
+            ui.small(tr("Без текста · добавьте LRC для синхронизации"));
         }
     }
 }
@@ -175,6 +176,7 @@ mod tests {
             scale: 1.,
             align: 1,
             mode: 0,
+            captions: true,
             progress: Default::default(),
             cancel: Default::default(),
         };
@@ -195,6 +197,7 @@ struct Job {
     scale: f32,
     align: usize,
     mode: usize,
+    captions: bool,
     progress: Arc<AtomicU32>,
     cancel: Arc<AtomicBool>,
 }
@@ -279,7 +282,7 @@ impl Job {
         let sz = side as f32 * 0.036;
         for (top, height, label) in [(y, side, "COVER"), (ly, lh, "LYRICS"), (info, ih, "")] {
             border(&mut canvas, left, top, side, height);
-            if !label.is_empty() {
+            if self.captions && !label.is_empty() {
                 block(&mut canvas, 302, top - 2, 116, 6, DARK);
                 text(&mut canvas, &font, label, 360., top as f32, sz, SKY)
             }
@@ -312,7 +315,7 @@ impl Job {
         text(
             &mut canvas,
             &font,
-            "KiZplayer · ZergonPlayer",
+            "KiZplayer",
             360.,
             (info + ih) as f32 - sz * 0.8,
             sz * 0.87,

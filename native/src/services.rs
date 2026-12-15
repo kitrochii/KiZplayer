@@ -1,0 +1,349 @@
+use crate::{app::App, catalog::*, lang::tr};
+use eframe::egui::*;
+use serde_json::{json, Value};
+use std::{
+    fs,
+    io::{BufRead, BufReader, Write},
+    process::{Child, Stdio},
+    sync::mpsc,
+    time::Duration,
+};
+
+struct Task {
+    action: &'static str,
+    child: Child,
+    events: mpsc::Receiver<Value>,
+    snapshot: Value,
+}
+impl Drop for Task {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+#[derive(Default)]
+pub struct Services {
+    task: Option<Task>,
+    link: String,
+    import_status: String,
+    cloud_status: String,
+    preview: Option<List>,
+    missing: Vec<String>,
+    linked: bool,
+}
+fn snapshot(l: &Library) -> Value {
+    let online = |ts: &Vec<Track>| {
+        ts.iter()
+            .filter(|t| !matches!(t.source.as_str(), "file" | "win"))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let lists = l
+        .lists
+        .iter()
+        .map(|item| List {
+            name: item.name.clone(),
+            tracks: online(&item.tracks),
+        })
+        .collect::<Vec<_>>();
+    json!({"liked":online(&l.liked),"lists":lists})
+}
+fn restore_files(from: &[Track], to: &mut Vec<Track>) {
+    for (i, t) in from.iter().enumerate().filter(|(_, t)| t.source == "file") {
+        to.insert(i.min(to.len()), t.clone());
+    }
+}
+fn apply(l: &mut Library, value: &Value) -> Res<()> {
+    let mut lists: Vec<List> =
+        serde_json::from_value(value["lists"].clone()).map_err(|_| "Ошибка синхронизации")?;
+    let mut liked: Vec<Track> =
+        serde_json::from_value(value["liked"].clone()).map_err(|_| "Ошибка синхронизации")?;
+    restore_files(&l.liked, &mut liked);
+    let mut used = std::collections::HashSet::new();
+    for item in &l.lists {
+        if let Some((i, dest)) = lists
+            .iter_mut()
+            .enumerate()
+            .find(|(i, x)| x.name == item.name && !used.contains(i))
+        {
+            used.insert(i);
+            restore_files(&item.tracks, &mut dest.tracks);
+        } else {
+            let mut tracks = vec![];
+            restore_files(&item.tracks, &mut tracks);
+            if !tracks.is_empty() {
+                used.insert(lists.len());
+                lists.push(List {
+                    name: item.name.clone(),
+                    tracks,
+                })
+            }
+        }
+    }
+    let old_lists = std::mem::replace(&mut l.lists, lists);
+    let old_liked = std::mem::replace(&mut l.liked, liked);
+    if l.save().is_err() {
+        l.lists = old_lists;
+        l.liked = old_liked;
+        return Err("Не удалось сохранить медиатеку".into());
+    }
+    fs::write(data().join("drive-base.json"), value.to_string())
+        .map_err(|_| "Ошибка синхронизации".into())
+}
+impl Services {
+    pub fn new() -> Self {
+        Self {
+            linked: data().join("drive.bin").exists(),
+            ..Default::default()
+        }
+    }
+    fn start(&mut self, action: &'static str, input: Value) {
+        if self.task.is_some() {
+            return;
+        }
+        let mut cmd = python();
+        cmd.args(["-B", "-X", "utf8"])
+            .arg(root().join("native/services.py"))
+            .arg(action)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let status = if action == "import" {
+            &mut self.import_status
+        } else {
+            &mut self.cloud_status
+        };
+        let Ok(mut child) = cmd.spawn() else {
+            *status = "Адаптер музыки не ответил. Проверьте папку runtime.".into();
+            return;
+        };
+        let mut stdin = child.stdin.take().unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let (tx, events) = mpsc::channel();
+        let bytes = input.to_string();
+        std::thread::spawn(move || {
+            if stdin.write_all(bytes.as_bytes()).is_err() {
+                return;
+            }
+            drop(stdin);
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if let Ok(v) = serde_json::from_str::<Value>(&line) {
+                    if tx.send(v).is_err() {
+                        break;
+                    }
+                }
+            }
+        });
+        *status = if action == "link" {
+            "Завершите вход в браузере"
+        } else {
+            "Загрузка…"
+        }
+        .into();
+        self.task = Some(Task {
+            action,
+            events,
+            child,
+            snapshot: input,
+        });
+    }
+    fn cancel(&mut self, ui: &mut Ui) {
+        if ui.button(tr("Отменить")).clicked() {
+            self.task = None;
+            self.import_status.clear();
+            self.cloud_status.clear();
+            self.linked = data().join("drive.bin").exists();
+        }
+    }
+}
+impl App {
+    pub fn service_events(&mut self) {
+        let s = &mut self.services;
+        let Some(task) = &s.task else { return };
+        self.ctx.request_repaint_after(Duration::from_millis(200));
+        let value = loop {
+            match task.events.try_recv() {
+                Ok(v) if v["progress"].is_array() => {
+                    s.import_status = format!(
+                        "{}  {} / {}",
+                        tr(if v["phase"] == "read" {
+                            "Загрузка…"
+                        } else {
+                            "Сопоставление"
+                        }),
+                        v["progress"][0],
+                        v["progress"][1]
+                    )
+                }
+                Ok(v) => break v,
+                Err(mpsc::TryRecvError::Empty) => return,
+                Err(_) => break Value::Null,
+            }
+        };
+        let task = s.task.take().unwrap();
+        let result = &value["result"];
+        if task.action == "import" {
+            s.preview = serde_json::from_value(result.clone()).ok();
+            s.missing = serde_json::from_value(result["missing"].clone()).unwrap_or_default();
+            s.import_status = if s.preview.is_some() {
+                String::new()
+            } else if value["error"] == "vk" {
+                "VK не открыл список треков. Нужна публичная ссылка с ключом доступа.".into()
+            } else {
+                "Не удалось прочитать плейлист. Проверьте ссылку и открытый доступ.".into()
+            };
+            if !matches!(self.dialog, Some(crate::app::Dialog::Import)) {
+                self.notify("Импорт завершён")
+            }
+            return;
+        }
+        s.linked = data().join("drive.bin").exists();
+        s.cloud_status = if value.get("result").is_none() {
+            if task.action == "link" {
+                "Не удалось подключить Google Drive".into()
+            } else {
+                "Ошибка синхронизации".into()
+            }
+        } else if task.action == "sync" {
+            if snapshot(&self.library) != task.snapshot || self.dialog.is_some() {
+                "Библиотека изменилась. Повторите синхронизацию.".into()
+            } else {
+                match apply(&mut self.library, result) {
+                    Ok(()) => {
+                        if matches!(self.page, crate::app::Page::List(_)) {
+                            self.page = crate::app::Page::Liked
+                        }
+                        "Синхронизировано".into()
+                    }
+                    Err(e) => e,
+                }
+            }
+        } else if s.linked {
+            "Диск подключён".into()
+        } else {
+            "Диск отключён".into()
+        };
+    }
+    pub fn import_panel(&mut self, ui: &mut Ui) -> bool {
+        let s = &mut self.services;
+        ui.label(tr(
+            "Публичный плейлист · Spotify, SoundCloud, Яндекс Музыка, YouTube Music, VK Музыка",
+        ));
+        ui.small(tr(
+            "Сначала YouTube Music, затем SoundCloud. Доступны только открытые треки.",
+        ));
+        if s.task.is_none() {
+            if ui
+                .add(
+                    TextEdit::singleline(&mut s.link)
+                        .hint_text("https://…")
+                        .desired_width(f32::INFINITY),
+                )
+                .changed()
+            {
+                s.preview = None;
+                s.import_status.clear()
+            }
+            if let Some(list) = &mut s.preview {
+                ui.text_edit_singleline(&mut list.name);
+                ui.label(format!(
+                    "{}: {} · {}: {}",
+                    tr("Найдено"),
+                    list.tracks.len(),
+                    tr("Пропущено"),
+                    s.missing.len()
+                ));
+                ScrollArea::vertical().max_height(160.).show(ui, |ui| {
+                    for t in &list.tracks {
+                        ui.small(format!("{} — {} · {}", t.artist, t.title, tr(t.origin())));
+                    }
+                    for t in &s.missing {
+                        ui.small(format!("× {t}"));
+                    }
+                });
+                if ui
+                    .add_enabled(
+                        !list.tracks.is_empty() && !list.name.trim().is_empty(),
+                        Button::new(tr("Создать плейлист")),
+                    )
+                    .clicked()
+                {
+                    self.library.lists.push(s.preview.take().unwrap());
+                    s.link.clear();
+                    self.go(crate::app::Page::List(self.library.lists.len() - 1));
+                    return true;
+                }
+            } else if ui
+                .add_enabled(!s.link.trim().is_empty(), Button::new(tr("Импортировать")))
+                .clicked()
+            {
+                s.start("import", json!(s.link))
+            }
+        } else if s.task.as_ref().is_some_and(|t| t.action == "import") {
+            s.cancel(ui)
+        } else {
+            ui.label(tr("Дождитесь завершения операции"));
+        }
+        ui.label(tr(&s.import_status));
+        false
+    }
+    pub fn services_panel(&mut self, ui: &mut Ui) {
+        ui.heading("Discord RPC");
+        ui.horizontal_wrapped(|ui| {
+            ui.add(
+                TextEdit::singleline(&mut self.library.discord_id)
+                    .hint_text("Application ID")
+                    .desired_width(165.)
+                    .char_limit(20),
+            );
+            ui.hyperlink_to(
+                tr("Создать приложение"),
+                "https://discord.com/developers/applications",
+            );
+        });
+        ui.checkbox(&mut self.library.discord, tr("Показывать трек в Discord"));
+        if self.library.discord {
+            ui.small(tr(self.presence.status()));
+        }
+        ui.separator();
+        ui.heading("Google Drive");
+        ui.small(tr(
+            "Только плейлисты и лайки. Локальные файлы остаются на устройстве.",
+        ));
+        let s = &mut self.services;
+        if let Some(task) = &s.task {
+            if task.action != "import" {
+                s.cancel(ui)
+            } else {
+                ui.label(tr("Дождитесь завершения операции"));
+            }
+        } else if s.linked {
+            ui.horizontal_wrapped(|ui| {
+                if ui.button(tr("Синхронизировать")).clicked() {
+                    s.start("sync", snapshot(&self.library))
+                }
+                if ui.button(tr("Отключить")).clicked() {
+                    s.start("unlink", Value::Null)
+                }
+            });
+        } else {
+            ui.horizontal_wrapped(|ui| {
+                if ui.button(tr("Подключить · OAuth JSON")).clicked() {
+                    if let Some(path) = rfd::FileDialog::new()
+                        .add_filter("Desktop OAuth", &["json"])
+                        .pick_file()
+                    {
+                        s.start("link", json!(path))
+                    }
+                }
+                ui.hyperlink_to(
+                    tr("Настройка"),
+                    "https://github.com/kitrochii/KiZplayer/blob/main/docs/services.md",
+                );
+            });
+        }
+        if !s.cloud_status.is_empty() {
+            ui.label(tr(&s.cloud_status));
+        }
+    }
+}

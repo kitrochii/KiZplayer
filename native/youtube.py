@@ -9,15 +9,15 @@ root = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(root))
 sys.path.insert(0, str(root / "media_lib"))
 
-def soundcloud(action, key):
+def soundcloud(action, key, limit=22):
     from music_cache import CACHE, ENCODER
     from yt_dlp import YoutubeDL
     opts = {"quiet":True, "noprogress":True, "no_warnings":True, "socket_timeout":12, "retries":1, "noplaylist":True,
             "ffmpeg_location":str(ENCODER) if ENCODER.exists() else None}
     if action == "sc-search":
-        opts.update(extract_flat=True, playlistend=22)
+        opts.update(extract_flat=True, playlistend=limit)
         with YoutubeDL(opts) as ydl:
-            entries = ydl.extract_info("scsearch22:"+key, download=False)["entries"]
+            entries = ydl.extract_info(f"scsearch{limit}:"+key, download=False)["entries"]
             tracks = []
             for item in entries:
                 if not item or not str(item.get("id","")).isdigit():
@@ -29,7 +29,7 @@ def soundcloud(action, key):
                 images = item.get("thumbnails") or []
                 image = next((i["url"] for i in images if "t500x500" in i["url"]), images[-1]["url"] if images else "")
                 tracks.append(dict(source="sc", id=str(item["id"]),title=title,artist=artist,
-                                   image=image,duration=round(item.get("duration") or 0)))
+                                   image=image,url=item.get("webpage_url") or "",duration=round(item.get("duration") or 0)))
             return tracks
     if not re.fullmatch("[0-9]{1,20}",key):
         raise ValueError("Invalid track ID")
@@ -64,7 +64,8 @@ def run():
     raise ValueError("Unknown request")
 
 
-try:
-    print(json.dumps(run()))
-except Exception as error:
-    print(json.dumps({"error": str(error)}))
+if __name__ == "__main__":
+    try:
+        print(json.dumps(run()))
+    except Exception as error:
+        print(json.dumps({"error": str(error)}))

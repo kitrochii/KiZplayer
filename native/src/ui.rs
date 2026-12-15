@@ -1,3 +1,4 @@
+use crate::lang::tr;
 use crate::{app::*, catalog::*, player::Action};
 use eframe::egui::{self, Color32 as C, *};
 pub(crate) mod export;
@@ -45,6 +46,7 @@ fn font_bytes(file: &str) -> std::io::Result<Vec<u8>> {
     })
 }
 pub fn theme(ctx: &Context) {
+    ctx.options_mut(|o| o.zoom_with_keyboard = false);
     let mut f = FontDefinitions::default();
     for (name, file, family) in [
         ("ui", "segoeui.ttf", FontFamily::Proportional),
@@ -109,7 +111,7 @@ fn label(ui: &Ui, p: Pos2, w: f32, text: &str, s: f32, bold: bool, c: C) {
 }
 fn center(ui: &Ui, p: Pos2, text: &str, size: f32, c: C) {
     ui.painter()
-        .text(p, Align2::CENTER_CENTER, text, face(size, false), c);
+        .text(p, Align2::CENTER_CENTER, tr(text), face(size, false), c);
 }
 fn icon(ui: &Ui, p: Pos2, s: &str, size: f32, c: C) {
     #[cfg(not(windows))]
@@ -175,7 +177,7 @@ fn hit(ui: &mut Ui, r: Rect) -> Response {
         .on_hover_cursor(CursorIcon::PointingHand)
 }
 fn tool(ui: &mut Ui, p: Pos2, s: &str, tip: &str, c: C) -> bool {
-    let b = hit(ui, at(p, 30., 30.)).on_hover_text(tip);
+    let b = hit(ui, at(p, 30., 30.)).on_hover_text(tr(tip));
     if b.hovered() {
         fill(ui, b.rect, 15, SOFT)
     }
@@ -185,7 +187,7 @@ fn tool(ui: &mut Ui, p: Pos2, s: &str, tip: &str, c: C) -> bool {
 fn pill(ui: &mut Ui, r: Rect, text: &str, c: C) -> bool {
     let b = hit(ui, r);
     fill(ui, r, 18, if b.hovered() { C::from_gray(53) } else { SOFT });
-    center(ui, r.center(), text, 13., c);
+    center(ui, r.center(), tr(text), 13., c);
     b.clicked()
 }
 fn tabs(ui: &mut Ui, r: Rect, names: &[&str], selected: usize, tint: C) -> Option<usize> {
@@ -215,7 +217,7 @@ fn tabs(ui: &mut Ui, r: Rect, names: &[&str], selected: usize, tint: C) -> Optio
         center(
             ui,
             area.center(),
-            name,
+            tr(name),
             12.7,
             if selected == i || b.hovered() {
                 WHITE
@@ -309,7 +311,39 @@ fn responsive_bounds() {
 impl eframe::App for App {
     fn update(&mut self, ctx: &Context, frame: &mut eframe::Frame) {
         App::update(self);
-        let zoom = zoom_for(ctx.screen_rect().size() * ctx.zoom_factor());
+        self.service_events();
+        self.update_presence();
+        let screen = ctx.screen_rect().size() * ctx.zoom_factor();
+        let fit = (screen.x / 780.).min(screen.y / 610.);
+        let auto = zoom_for(screen);
+        let delta = ctx.input(|i| {
+            if i.modifiers.ctrl {
+                if i.key_pressed(Key::Num0) {
+                    Some(1.)
+                } else if i.key_pressed(Key::Plus)
+                    || i.key_pressed(Key::Equals)
+                    || i.raw_scroll_delta.y > 0.
+                {
+                    Some(self.library.zoom + 0.1)
+                } else if i.key_pressed(Key::Minus) || i.raw_scroll_delta.y < 0. {
+                    Some(self.library.zoom - 0.1)
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        });
+        if let Some(next) = delta {
+            self.library.zoom = next.clamp(0.65, (fit / auto).clamp(1., 2.));
+            self.dirty();
+            self.notify(format!(
+                "{}  {:.0}%",
+                tr("Масштаб"),
+                self.library.zoom * 100.
+            ))
+        }
+        let zoom = (auto * self.library.zoom.clamp(0.65, 2.)).min(fit);
         if (zoom - ctx.zoom_factor()).abs() > 0.003 {
             ctx.set_zoom_factor(zoom)
         }
@@ -363,6 +397,7 @@ impl eframe::App for App {
             }
             if ctx.input(|i| i.key_pressed(Key::Escape)) {
                 self.focus = false;
+                self.solo = false;
                 self.studio = false;
                 ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false))
             }
@@ -377,7 +412,10 @@ impl eframe::App for App {
             .frame(Frame::NONE.fill(BG))
             .show(ctx, |ui| {
                 let win = ui.max_rect();
-                let (w, h, y) = layout(win.size());
+                let (base_w, base_h, _) = layout(screen / auto);
+                let (_, available, y) = layout(win.size());
+                let w = base_w.min((win.width() - 54.) / 2.);
+                let h = base_h.min(available);
                 let gap = 18.;
                 let total = 2. * w + gap;
                 let x = (win.center().x - total / 2.).round();
@@ -386,7 +424,17 @@ impl eframe::App for App {
                 self.header(ui, rect(x, y, total, 35.));
                 let lhs = rect(x, top, w, h);
                 let rhs = rect(x + w + gap, top, w, h);
-                {
+                if self.solo {
+                    let space = win.height() - top - 24.;
+                    self.terminal(
+                        ui,
+                        at(
+                            pos2(win.center().x, top + space / 2.),
+                            (space * 0.8).min(total),
+                            space,
+                        ),
+                    );
+                } else {
                     let (display, browser) = if self.library.flip {
                         (rhs, lhs)
                     } else {
@@ -402,27 +450,30 @@ impl eframe::App for App {
                     }
                 }
                 let controls = rect(x, cards.bottom() + 14., total, 108.);
-                self.transport(ui, controls);
-                self.credits(ui, controls.center().x, controls.bottom() + 18.);
-                for (j, (name, addr)) in [
-                    ("@foreverkitrochii", "foreverkitrochii"),
-                    ("@NaixZergon", "NaixZergon"),
-                ]
-                .iter()
-                .enumerate()
-                {
-                    let p = if x < 114. {
-                        pos2(58. + j as f32 * 105., win.bottom() - 30.)
-                    } else {
-                        pos2(58., win.bottom() - 32. - j as f32 * 48.)
-                    };
-                    let b = hit(ui, at(p, 103., 39.)).on_hover_text("Telegram");
-                    let c = if b.hovered() { WHITE } else { self.accent() };
-                    icon(ui, p - vec2(0., 7.), "\u{e724}", 14., c);
-                    center(ui, p + vec2(0., 10.), name, 10.5, c);
-                    if b.clicked() {
-                        ctx.open_url(OpenUrl::new_tab(format!("https://t.me/{addr}")))
+                if !self.solo {
+                    self.transport(ui, controls);
+                    self.credits(ui, controls.center().x, controls.bottom() + 18.);
+                    {
+                        let p = pos2(58., win.bottom() - 30.);
+                        let b = hit(ui, at(p, 103., 39.)).on_hover_text("Telegram");
+                        let c = if b.hovered() { WHITE } else { self.accent() };
+                        icon(ui, p - vec2(0., 7.), "\u{e724}", 14., c);
+                        center(ui, p + vec2(0., 10.), "@foreverkitrochii", 10.5, c);
+                        if b.clicked() {
+                            ctx.open_url(OpenUrl::new_tab("https://t.me/foreverkitrochii"))
+                        }
                     }
+                }
+                if pill(
+                    ui,
+                    at(win.right_bottom() - vec2(43., 29.), 56., 30.),
+                    if self.library.english { "RU" } else { "EN" },
+                    self.accent(),
+                ) {
+                    self.library.english = !self.library.english;
+                    crate::lang::set(self.library.english);
+                    self.tray.translate();
+                    self.dirty();
                 }
                 if let Some((msg, _)) = &self.toast {
                     let bar = at(
@@ -431,13 +482,52 @@ impl eframe::App for App {
                         38.,
                     );
                     fill(ui, bar, 14, self.accent());
-                    center(ui, bar.center(), msg, 13., BG);
+                    center(ui, bar.center(), tr(msg), 13., BG);
                 }
             });
         self.dialog_ui(ctx)
     }
 }
 impl App {
+    fn heart(&mut self, ui: &mut Ui, p: Pos2, t: &Track) {
+        let liked = self.liked(t);
+        let b = hit(ui, at(p, 29., 31.)).on_hover_text(tr(if liked {
+            "Убрать из избранного"
+        } else {
+            "В избранное"
+        }));
+        let c = if liked || b.hovered() {
+            self.accent()
+        } else {
+            GRAY
+        };
+        let outline = (0..=32)
+            .map(|i| {
+                let a = i as f32 * std::f32::consts::TAU / 32.;
+                p + vec2(
+                    16. * a.sin().powi(3),
+                    -13. * a.cos() + 5. * (2. * a).cos() + 2. * (3. * a).cos() + (4. * a).cos()
+                        - 2.,
+                ) * 0.48
+            })
+            .collect::<Vec<_>>();
+        if liked {
+            let mut mesh = Mesh::default();
+            mesh.colored_vertex(p, c);
+            for &v in &outline {
+                mesh.colored_vertex(v, c)
+            }
+            for i in 1..33 {
+                mesh.add_triangle(0, i, i + 1)
+            }
+            ui.painter().add(Shape::mesh(mesh));
+        }
+        ui.painter()
+            .add(Shape::line(outline, Stroke::new(1.5_f32, c)));
+        if b.clicked() {
+            self.like(t.clone())
+        }
+    }
     fn accent(&self) -> C {
         ACCENTS[self.library.tint % ACCENTS.len()]
     }
@@ -478,18 +568,25 @@ impl App {
             ui,
             at(end - vec2(111., 0.), 144., 35.),
             &["Плеер", "Студия"],
-            self.studio as usize,
+            if self.solo {
+                usize::MAX
+            } else {
+                self.studio as usize
+            },
             self.tint(),
         ) {
+            self.solo = !self.solo && i == self.studio as usize;
             self.studio = i == 1;
         }
-        if tool(
-            ui,
-            end - vec2(15., 0.),
-            "\u{e8a1}",
-            "Поменять панели местами",
-            GRAY,
-        ) {
+        if !self.solo
+            && tool(
+                ui,
+                end - vec2(15., 0.),
+                "\u{e8a1}",
+                "Поменять панели местами",
+                GRAY,
+            )
+        {
             self.library.flip = !self.library.flip;
             self.dirty()
         }
@@ -602,7 +699,7 @@ impl App {
                 query.shrink2(vec2(11., 5.)),
                 TextEdit::singleline(&mut self.query)
                     .font(face(13., false))
-                    .hint_text("Трек или ссылка…")
+                    .hint_text(tr("Трек или ссылка…"))
                     .margin(vec2(0., 3.))
                     .frame(false),
             );
@@ -626,9 +723,9 @@ impl App {
                 pos2(x + 3., y + 36.),
                 w - 40.,
                 if self.searching {
-                    "Ищем музыку…"
+                    tr("Ищем музыку…")
                 } else {
-                    "+  Добавить в «Избранное»"
+                    tr("Лайк → Плейлисты → Избранное")
                 },
                 11.7,
                 false,
@@ -647,9 +744,9 @@ impl App {
             let mut area = child(ui, rect(x, y - 16., w - 108., 35.), "choose_list");
             let current = match self.page {
                 Page::List(i) => self.library.lists[i].name.clone(),
-                Page::Queue => "Очередь".into(),
-                Page::Files => "Мои файлы".into(),
-                _ => "Избранное".into(),
+                Page::Queue => tr("Очередь").into(),
+                Page::Files => tr("Мои файлы").into(),
+                _ => format!("♥  {}  ·  {}", tr("Избранное"), self.library.liked.len()),
             };
             ComboBox::from_id_salt("library")
                 .width(w - 110.)
@@ -660,7 +757,7 @@ impl App {
                         (Page::Queue, "Очередь"),
                         (Page::Files, "Мои файлы"),
                     ] {
-                        ui.selectable_value(&mut self.page, page, name);
+                        ui.selectable_value(&mut self.page, page, tr(name));
                     }
                     for (i, l) in self.library.lists.iter().enumerate() {
                         ui.selectable_value(&mut self.page, Page::List(i), &l.name);
@@ -699,15 +796,9 @@ impl App {
                 self.name.clear();
                 self.dialog = Some(Dialog::Create(None))
             }
-            label(
-                ui,
-                pos2(x + 3., y + 35.),
-                w,
-                "Нажмите на трек, чтобы запустить очередь",
-                11.7,
-                false,
-                GRAY,
-            );
+            if pill(ui, rect(x, y + 19., w, 30.), tr("Импорт по ссылке"), a) {
+                self.dialog = Some(Dialog::Import)
+            }
         }
         let tracks = self.tracks();
         let mut list = child(ui, rect(x, y + 53., w, r.bottom() - y - 53.), "results");
@@ -733,7 +824,13 @@ impl App {
                     let (row, _) = ui.allocate_exact_size(vec2(w - 5., 51.), Sense::hover());
                     let cy = row.center().y;
                     let edge = row.right();
-                    let main = rect(row.left(), cy - 23., row.width() - 34., 46.);
+                    let removable = tab == 1 && self.page != Page::Liked;
+                    let main = rect(
+                        row.left(),
+                        cy - 23.,
+                        row.width() - if removable { 65. } else { 34. },
+                        46.,
+                    );
                     let button = ui
                         .interact(main, ui.id().with(("play", i)), Sense::click())
                         .on_hover_cursor(CursorIcon::PointingHand);
@@ -754,7 +851,7 @@ impl App {
                         ui,
                         pos2(x + 50., cy + 9.),
                         main.width() - 104.,
-                        &format!("{} · {}", t.artist, t.origin()),
+                        &format!("{} · {}", t.artist, tr(t.origin())),
                         11.7,
                         false,
                         GRAY,
@@ -777,20 +874,20 @@ impl App {
                         }
                     }
                     button.context_menu(|ui| {
-                        if ui.button("В плейлист…").clicked() {
+                        if ui.button(tr("В плейлист…")).clicked() {
                             self.dialog = Some(Dialog::Add(t.clone()));
                             ui.close_menu()
                         }
-                        if ui.button("В очередь").clicked() {
+                        if ui.button(tr("В очередь")).clicked() {
                             self.queue.push(t.clone());
                             ui.close_menu()
                         }
                         if ui
-                            .button(if self.liked(t) {
+                            .button(tr(if self.liked(t) {
                                 "Убрать из избранного"
                             } else {
                                 "В избранное"
-                            })
+                            }))
                             .clicked()
                         {
                             self.like(t.clone());
@@ -798,38 +895,9 @@ impl App {
                         }
                     });
                     let p = pos2(edge - 14., cy);
-                    let liked = self.liked(t);
-                    let action = hit(ui, at(p, 29., 31.)).on_hover_text(if tab == 1 {
-                        "Убрать из списка"
-                    } else if liked {
-                        "Убрать из избранного"
-                    } else {
-                        "В избранное · ПКМ по треку — в плейлист"
-                    });
-                    ui.painter().circle_filled(
-                        p,
-                        13.,
-                        if action.hovered() { self.tint() } else { SOFT },
-                    );
-                    icon(
-                        ui,
-                        p,
-                        if tab == 1 {
-                            CLOSE
-                        } else if liked {
-                            "\u{e73e}"
-                        } else {
-                            PLUS
-                        },
-                        12.,
-                        a,
-                    );
-                    if action.clicked() {
-                        if tab == 1 {
-                            remove = Some(i)
-                        } else {
-                            self.like(t.clone())
-                        }
+                    self.heart(ui, if removable { p - vec2(31., 0.) } else { p }, t);
+                    if removable && tool(ui, p, CLOSE, "Убрать из списка", GRAY) {
+                        remove = Some(i)
                     }
                 }
             });
@@ -861,10 +929,21 @@ impl App {
         let x = r.left() + 18.;
         let end = r.right() - 18.;
         self.thumb(ui, &t, rect(x, y - 23., 46., 46.));
+        if let Some(link) = t.link() {
+            if hit(ui, rect(x, y - 23., 46., 46.))
+                .on_hover_text(tr("Открыть трек"))
+                .clicked()
+            {
+                ui.ctx().open_url(OpenUrl::new_tab(link))
+            }
+        }
+        if t.source != "win" {
+            self.heart(ui, pos2(cx - 177., y), &t)
+        }
         label(
             ui,
             pos2(x + 59., y - 10.),
-            cx - x - 221.,
+            cx - x - 256.,
             &t.title,
             15.5,
             true,
@@ -873,9 +952,9 @@ impl App {
         label(
             ui,
             pos2(x + 59., y + 11.),
-            cx - x - 221.,
+            cx - x - 256.,
             if self.busy {
-                "Загрузка…"
+                tr("Загрузка…")
             } else {
                 &t.artist
             },
@@ -892,22 +971,22 @@ impl App {
         }
         for sign in [-1., 1.] {
             let p = pos2(cx + sign * 54., y);
-            let b = hit(ui, at(p, 34., 34.)).on_hover_text(if sign < 0. {
+            let b = hit(ui, at(p, 34., 34.)).on_hover_text(tr(if sign < 0. {
                 "Назад на 5 секунд"
             } else {
                 "Вперёд на 5 секунд"
-            });
+            }));
             skip_icon(ui, p, sign, if b.hovered() { WHITE } else { GRAY });
             if b.clicked() {
                 self.seek(self.pos() + sign as f64 * 5.)
             }
         }
         let play = at(pos2(cx, y), 51., 41.);
-        let b = hit(ui, play).on_hover_text(if self.busy {
+        let b = hit(ui, play).on_hover_text(tr(if self.busy {
             "Отменить"
         } else {
             "Пуск / пауза · Пробел"
-        });
+        }));
         fill(
             ui,
             play,
@@ -1030,19 +1109,19 @@ impl App {
         let part = ui.painter().text(
             pos2(x + 25., y),
             Align2::RIGHT_CENTER,
-            "Обложка выглядит не так?",
+            tr("Обложка выглядит не так?"),
             face(11.8, false),
             GRAY,
         );
         let link = ui.painter().text(
             part.right_center() + vec2(6., 0.),
             Align2::LEFT_CENTER,
-            "Сменить стиль",
+            tr("Сменить стиль"),
             face(11.8, true),
             a,
         );
         if hit(ui, link.expand(3.))
-            .on_hover_text(ART[self.library.art % ART.len()])
+            .on_hover_text(tr(ART[self.library.art % ART.len()]))
             .clicked()
         {
             self.cycle()
@@ -1052,7 +1131,7 @@ impl App {
             center(
                 ui,
                 pos2(x, y + 18.),
-                &format!("Текст предоставлен · {source}"),
+                &format!("{} · {}", tr("Текст предоставлен"), tr(source)),
                 11.4,
                 GRAY,
             )
@@ -1060,7 +1139,7 @@ impl App {
         let original = ui.painter().text(
             pos2(x, y + 36.),
             Align2::CENTER_CENTER,
-            "Оригинал · ZergonPlayer ↗",
+            "ZergonPlayer",
             face(11.5, false),
             a,
         );
@@ -1079,53 +1158,76 @@ impl App {
         ScrollArea::vertical().show(&mut area, |ui| {
             ui.spacing_mut().item_spacing = vec2(8., 10.);
             self.export_panel(ui);
+            ui.checkbox(&mut self.library.captions, tr("Подписи COVER и LYRICS"));
+            ui.horizontal(|ui| {
+                ui.label(tr("Масштаб"));
+                let screen = ui.ctx().screen_rect().size() * ui.ctx().zoom_factor();
+                let max = ((screen.x / 780.).min(screen.y / 610.) / zoom_for(screen)).clamp(1., 2.);
+                let current = self.library.zoom.min(max);
+                if ui.button("−").clicked() {
+                    self.library.zoom = (current - 0.1).max(0.65)
+                }
+                if ui
+                    .button(format!("{:.0}%", current * 100.))
+                    .on_hover_text("Ctrl + 0")
+                    .clicked()
+                {
+                    self.library.zoom = 1.
+                }
+                if ui.button("+").clicked() {
+                    self.library.zoom = (current + 0.1).min(max)
+                }
+                ui.small("Ctrl + / −");
+            });
             ui.separator();
-            ui.heading("Обложка");
+            self.services_panel(ui);
+            ui.separator();
+            ui.heading(tr("Обложка"));
             ui.horizontal_wrapped(|ui| {
                 for (i, name) in ART.iter().enumerate() {
-                    ui.selectable_value(&mut self.library.art, i, *name);
+                    ui.selectable_value(&mut self.library.art, i, tr(name));
                 }
             });
-            ui.add(Slider::new(&mut self.library.density, 22..=94).text("Ширина сетки"));
+            ui.add(Slider::new(&mut self.library.density, 22..=94).text(tr("Ширина сетки")));
             ui.horizontal_wrapped(|ui| {
-                if ui.button("Выбрать изображение").clicked() {
+                if ui.button(tr("Выбрать изображение")).clicked() {
                     self.choose_cover(false)
                 }
                 if self.library.custom_art.contains_key(&self.current.key())
-                    && ui.button("Вернуть обложку").clicked()
+                    && ui.button(tr("Вернуть обложку")).clicked()
                 {
                     self.choose_cover(true)
                 }
             });
             ui.separator();
-            ui.heading("Текст");
+            ui.heading(tr("Текст"));
             ui.horizontal_wrapped(|ui| {
                 for (i, s) in ["По буквам", "По словам", "Целиком"].iter().enumerate()
                 {
-                    ui.selectable_value(&mut self.library.reveal, i, *s);
+                    ui.selectable_value(&mut self.library.reveal, i, tr(s));
                 }
             });
             ui.horizontal(|ui| {
                 for (i, s) in ["Слева", "По центру", "Справа"].iter().enumerate()
                 {
-                    ui.selectable_value(&mut self.library.align, i, *s);
+                    ui.selectable_value(&mut self.library.align, i, tr(s));
                 }
             });
-            ui.add(Slider::new(&mut self.library.scale, 0.8..=1.45).text("Размер текста"));
+            ui.add(Slider::new(&mut self.library.scale, 0.8..=1.45).text(tr("Размер текста")));
             ui.horizontal_wrapped(|ui| {
-                if ui.button("Открыть LRC / TXT").clicked() {
+                if ui.button(tr("Открыть LRC / TXT")).clicked() {
                     self.import_lyrics()
                 }
-                if ui.button("Весь текст").clicked() {
+                if ui.button(tr("Весь текст")).clicked() {
                     self.dialog = Some(Dialog::Lyrics)
                 }
-                if ui.button("Автопоиск").clicked() {
+                if ui.button(tr("Автопоиск")).clicked() {
                     self.library.custom_text.remove(&self.current.key());
                     self.load_lyrics()
                 }
             });
             ui.separator();
-            ui.heading("Цвет интерфейса");
+            ui.heading(tr("Цвет интерфейса"));
             ui.horizontal_wrapped(|ui| {
                 for (i, color) in ACCENTS.iter().enumerate() {
                     if ui
@@ -1158,6 +1260,7 @@ impl App {
             ui.set_width(365.);
             ui.spacing_mut().item_spacing = vec2(9., 11.);
             let title = match &dlg {
+                Dialog::Import => "Импорт по ссылке",
                 Dialog::Lyrics => "Текст песни",
                 Dialog::Create(_) => "Создать плейлист",
                 Dialog::Rename(_) => "Переименовать",
@@ -1165,7 +1268,7 @@ impl App {
                 Dialog::Add(_) => "Добавить в плейлист",
             };
             ui.horizontal(|ui| {
-                ui.heading(title);
+                ui.heading(tr(title));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui.button("×").clicked() {
                         close = true
@@ -1174,6 +1277,9 @@ impl App {
             });
             ui.separator();
             match &mut dlg {
+                Dialog::Import => {
+                    close = self.import_panel(ui);
+                }
                 Dialog::Lyrics => {
                     let pos = self.pos();
                     let mut jump = None;
@@ -1203,20 +1309,20 @@ impl App {
                         self.seek(time);
                         close = true
                     }
-                    if ui.button("Открыть LRC / TXT").clicked() {
+                    if ui.button(tr("Открыть LRC / TXT")).clicked() {
                         self.import_lyrics()
                     }
                 }
                 Dialog::Create(_) | Dialog::Rename(_) => {
                     let input = ui.add(
                         TextEdit::singleline(&mut self.name)
-                            .hint_text("Название")
+                            .hint_text(tr("Название"))
                             .char_limit(55)
                             .desired_width(345.),
                     );
                     input.request_focus();
                     let name = self.name.trim().to_owned();
-                    if (ui.button("Сохранить").clicked()
+                    if (ui.button(tr("Сохранить")).clicked()
                         || ctx.input(|i| i.key_pressed(Key::Enter)))
                         && !name.is_empty()
                     {
@@ -1245,7 +1351,7 @@ impl App {
                             }
                         }
                     });
-                    if ui.button("+ Новый плейлист").clicked() {
+                    if ui.button(tr("+ Новый плейлист")).clicked() {
                         self.name.clear();
                         next = Some(Dialog::Create(Some(t.clone())));
                         close = true
@@ -1253,7 +1359,7 @@ impl App {
                 }
                 Dialog::Delete(i) => {
                     ui.label(&self.library.lists[*i].name);
-                    if ui.button("Удалить").clicked() {
+                    if ui.button(tr("Удалить")).clicked() {
                         self.library.lists.remove(*i);
                         self.go(Page::Home);
                         close = true

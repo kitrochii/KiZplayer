@@ -152,14 +152,16 @@ impl App {
             }
         }
         if hit(ui, r)
-            .on_hover_text(format!("{} · Сменить стиль", ART[style]))
+            .on_hover_text(format!("{} · {}", tr(ART[style]), tr("Сменить стиль")))
             .clicked()
         {
             self.cycle()
         }
     }
     pub(super) fn terminal(&mut self, ui: &mut Ui, panel: Rect) {
-        fill(ui, panel, 16, PANEL);
+        if !self.solo {
+            fill(ui, panel, 16, PANEL);
+        }
         let h = panel.height();
         let compact = h < 450.;
         let lyrics_h = (h * 0.16).max(69.);
@@ -177,10 +179,20 @@ impl App {
             width,
             lyric.top() - outer.top() - 13.,
         );
-        frame(ui, cover, "COVER", text_size);
+        frame(
+            ui,
+            cover,
+            if self.library.captions { "COVER" } else { "" },
+            text_size,
+        );
         let size = (cover.height() - 13.).min(width - 13.);
         self.artwork(ui, at(cover.center(), size, size));
-        frame(ui, lyric, "LYRICS", text_size);
+        frame(
+            ui,
+            lyric,
+            if self.library.captions { "LYRICS" } else { "" },
+            text_size,
+        );
         self.terminal_lines(ui, lyric.shrink2(vec2(8., 6.)), text_size);
         frame(ui, info, "", text_size);
         let title = format!("{} — {}", self.current.artist, self.current.title);
@@ -235,12 +247,12 @@ impl App {
         ui.painter().text(
             info.center_bottom() - vec2(0., ts * 0.8),
             Align2::CENTER_CENTER,
-            "KiZplayer · ZergonPlayer",
+            "KiZplayer",
             mono(ts, true),
             ICE,
         );
         if hit(ui, info)
-            .on_hover_text("Открыть управление текстом")
+            .on_hover_text(tr("Открыть управление текстом"))
             .clicked()
         {
             self.dialog = Some(Dialog::Lyrics)
@@ -261,7 +273,7 @@ impl App {
             ui.painter().text(
                 r.center(),
                 Align2::CENTER_CENTER,
-                msg,
+                tr(msg),
                 mono(size, false),
                 PAST,
             );
