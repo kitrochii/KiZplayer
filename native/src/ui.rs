@@ -116,7 +116,16 @@ fn icon(ui: &Ui, p: Pos2, s: &str, size: f32, c: C) {
     let s = match s {
         PLUS => "+",
         CLOSE => "×",
-        SEARCH => "⚲",
+        SEARCH => {
+            let stroke = Stroke::new(1.5, c);
+            ui.painter()
+                .circle_stroke(p - Vec2::splat(size * 0.11), size * 0.32, stroke);
+            ui.painter().line_segment(
+                [p + Vec2::splat(size * 0.12), p + Vec2::splat(size * 0.43)],
+                stroke,
+            );
+            return;
+        }
         MUSIC => "♫",
         "\u{e724}" => "➤",
         "\u{e8a1}" => "⇄",
@@ -127,7 +136,7 @@ fn icon(ui: &Ui, p: Pos2, s: &str, size: f32, c: C) {
         "\u{e73e}" => "✓",
         "\u{e892}" => "Ι◀",
         "\u{e893}" => "▶Ι",
-        "\u{e8b1}" => "⤨",
+        "\u{e8b1}" => "⇆",
         "\u{e8ed}" => "↻",
         "\u{e74f}" => "⊗",
         "\u{e767}" => "◀))",

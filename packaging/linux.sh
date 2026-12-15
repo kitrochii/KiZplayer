@@ -38,5 +38,6 @@ chmod +x "$app/tools/ffmpeg"
 "$app/tools/ffmpeg" -version
 PYTHONPATH="$app/media_lib" "$app/runtime/bin/python3" -B -c 'import yt_dlp, ytmusicapi, requests'
 curl -fsSL --retry 3 https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage -o "$work/tool"
+echo "e8c1169c4af66c3184d7ee110713d4be04befe671fa358e2c1591ee840553b03  $work/tool" | sha256sum -c -
 chmod +x "$work/tool"
 "$work/tool" --appimage-extract-and-run "$app" dist/KiZplayer-x86_64.AppImage
