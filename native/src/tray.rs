@@ -15,7 +15,24 @@ const ITEMS: [(&str, Action); 3] = [
 ];
 
 #[derive(Clone)]
-struct Sender(Context, mpsc::Sender<Action>);
+struct Sender(Context, mpsc::Sender<Action>, #[cfg(not(windows))] bool);
+fn symbol(playing: bool) -> image::RgbaImage {
+    image::RgbaImage::from_fn(32, 32, |x, y| {
+        let d = (y as i32 - 16).unsigned_abs();
+        let on = if playing {
+            (6..26).contains(&x) && (6..26).contains(&y)
+        } else {
+            x >= 7 && x + 2 * (d * 4 / 5) <= 27
+        };
+        image::Rgba(if on {
+            [198, 185, 255, 255]
+        } else if (x as i32 - 16).pow(2) + d.pow(2) as i32 <= 255 {
+            [22, 18, 34, 255]
+        } else {
+            [0; 4]
+        })
+    })
+}
 impl Sender {
     fn send(&self, a: Action) {
         let _ = self.1.send(a);
@@ -27,8 +44,23 @@ pub struct Tray {
     pub events: mpsc::Receiver<Action>,
     pub hidden: bool,
     pub quitting: bool,
+    playing: bool,
 }
 impl Tray {
+    pub fn playback(&mut self, playing: bool) {
+        if self.playing == playing {
+            return;
+        }
+        self.playing = playing;
+        if let Some(icon) = &self.icon {
+            #[cfg(windows)]
+            if let Ok(img) = tray_icon::Icon::from_rgba(symbol(playing).into_raw(), 32, 32) {
+                let _ = icon.0.set_icon(Some(img));
+            }
+            #[cfg(not(windows))]
+            let _ = icon.update(move |s| s.2 = playing);
+        }
+    }
     pub fn translate(&self) {
         if let Some(icon) = &self.icon {
             #[cfg(windows)]
@@ -80,7 +112,13 @@ impl Tray {
     pub fn new(ctx: Context) -> Self {
         let (tx, events) = mpsc::channel();
         Self {
-            icon: create(Sender(ctx, tx)),
+            icon: create(Sender(
+                ctx,
+                tx,
+                #[cfg(not(windows))]
+                false,
+            )),
+            playing: false,
             events,
             hidden: false,
             quitting: false,
@@ -111,7 +149,7 @@ fn create(sender: Sender) -> Option<Icon> {
         ids.push((item.id().clone(), action));
         items.push(item);
     }
-    let img = crate::logo();
+    let img = symbol(false);
     let (w, h) = img.dimensions();
     let icon = TrayIconBuilder::new()
         .with_tooltip("KiZplayer")
@@ -130,7 +168,7 @@ fn create(sender: Sender) -> Option<Icon> {
                 ..
             }
         ) {
-            open.send(Action::Open)
+            open.send(Action::Toggle)
         }
     }));
     MenuEvent::set_event_handler(Some(move |e: MenuEvent| {
@@ -157,14 +195,14 @@ impl ksni::Tray for Sender {
         self.id()
     }
     fn activate(&mut self, _: i32, _: i32) {
-        self.send(Action::Open)
+        self.send(Action::Toggle)
     }
     fn watcher_offline(&self, _: ksni::OfflineReason) -> bool {
         self.send(Action::Open);
         false
     }
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {
-        let img = crate::logo();
+        let img = symbol(self.2);
         let (w, h) = img.dimensions();
         let mut data = img.into_raw();
         for pixel in data.chunks_exact_mut(4) {

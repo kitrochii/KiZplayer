@@ -4,7 +4,7 @@ import json
 import re
 import subprocess
 import tempfile
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -231,10 +231,16 @@ def imported_audio(track, quality, auto):
                     raise
                 errors.append(exc)
                 limit -= 1
-                if limit == 0:
+                if limit == 0 or (t["source"]=="yt" and reason(exc)=="login"):
                     break
     with ThreadPoolExecutor(2) as pool:
         jobs = [pool.submit(lookup,source,query) for source in (("sc","yt") if auto else ("yt",))]
+        # Prefer SoundCloud when both catalogs respond promptly; a stalled
+        # SoundCloud lookup must not block an already available YouTube match.
+        if auto:
+            wait(jobs,return_when=FIRST_COMPLETED)
+            if not jobs[0].done() and not wait(jobs[:1],timeout=1.5).done:
+                jobs.reverse()
         for job in jobs:
             try:
                 items = job.result()

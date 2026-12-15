@@ -10,6 +10,11 @@ const PANEL: C = C::from_rgb(23, 24, 30);
 const SOFT: C = C::from_rgb(34, 35, 43);
 const WHITE: C = C::from_rgb(240, 240, 251);
 const GRAY: C = C::from_rgb(171, 172, 195);
+fn shade(a: C, base: u8, strength: f32) -> C {
+    let low = a.r().min(a.g()).min(a.b());
+    let channel = |v: u8| base.saturating_add(((v - low) as f32 * strength).round() as u8);
+    C::from_rgb(channel(a.r()), channel(a.g()), channel(a.b()))
+}
 const ACCENTS: [C; 6] = [
     C::from_rgb(189, 183, 255),
     C::from_rgb(250, 142, 156),
@@ -390,6 +395,7 @@ impl eframe::App for App {
                 }
             }
         }
+        self.tray.playback(self.playing());
         if ctx.input(|i| i.viewport().close_requested())
             && self.tray.available()
             && !self.tray.quitting
@@ -437,7 +443,7 @@ impl eframe::App for App {
             }
         }
         CentralPanel::default()
-            .frame(Frame::NONE.fill(BG))
+            .frame(Frame::NONE.fill(shade(self.accent(), 14, 0.10)))
             .show(ctx, |ui| {
                 let win = ui.max_rect();
                 let (base_w, base_h, _) = layout(screen / auto);
@@ -471,7 +477,7 @@ impl eframe::App for App {
                     let mut pane = child(ui, browser, "pane");
                     pane.multiply_opacity(1. - focus);
                     let ui = &mut pane;
-                    fill(ui, browser, 16, PANEL);
+                    fill(ui, browser, 16, shade(self.accent(), 23, 0.115));
                     let mut sub = child(ui, browser, "browser");
                     if self.studio {
                         self.studio_panel(&mut sub, browser.shrink(18.))
@@ -516,6 +522,24 @@ impl eframe::App for App {
                     );
                     fill(ui, bar, 14, self.accent());
                     center(ui, bar.center(), tr(msg), 13., BG);
+                } else if self.updates.ready() && !self.studio {
+                    let bar = at(
+                        pos2(win.center().x, controls.top() - 32.),
+                        390_f32.min(total),
+                        38.,
+                    );
+                    fill(ui, bar, 14, self.accent());
+                    center(
+                        ui,
+                        bar.center(),
+                        tr("Обновление готово · Нужен перезапуск"),
+                        13.,
+                        BG,
+                    );
+                    if hit(ui, bar).clicked() {
+                        self.solo = false;
+                        self.studio = true;
+                    }
                 }
             });
         self.dialog_ui(ctx);
@@ -1012,7 +1036,7 @@ impl App {
         }
     }
     fn transport(&mut self, ui: &mut Ui, r: Rect) {
-        fill(ui, r, 16, PANEL);
+        fill(ui, r, 16, shade(self.accent(), 23, 0.115));
         let a = self.accent();
         let t = self.current.clone();
         let y = r.top() + 36.;
@@ -1381,8 +1405,12 @@ impl App {
                 ui.small("Ctrl + / −");
             });
             ui.separator();
-            if self.updates.panel(ui, &mut self.library.auto_update) {
+            if self.updates.panel(ui, &mut self.library.auto_update, a) {
                 self.dirty();
+            }
+            if self.updates.restart {
+                self.tray.quitting = true;
+                ui.ctx().send_viewport_cmd(ViewportCommand::Close);
             }
             ui.separator();
             self.services_panel(ui);
@@ -1567,6 +1595,26 @@ impl App {
                     }
                 }
                 Dialog::Lyrics => {
+                    let title=ui.add(TextEdit::singleline(&mut self.finder.title).hint_text(tr("Название песни")).desired_width(345.).char_limit(180));
+                    ui.horizontal(|ui|{
+                        let artist=ui.add(TextEdit::singleline(&mut self.finder.artist).hint_text(tr("Исполнитель (необязательно)")).desired_width(231.).char_limit(150));
+                        if ui.add_enabled(!self.finder.pending && !self.finder.title.trim().is_empty(),Button::new(tr("Найти"))).clicked()
+                            || ((title.lost_focus() || artist.lost_focus()) && ui.input(|i|i.key_pressed(Key::Enter))) {
+                            self.find_words();
+                        }
+                    });
+                    if !self.finder.status.is_empty(){ui.label(tr(&self.finder.status));}
+                    if !self.finder.results.is_empty(){
+                        let mut pick=None;
+                        ScrollArea::vertical().id_salt("lyric_choices").max_height(280.).show(ui,|ui|{
+                            for (i,c) in self.finder.results.iter().enumerate(){
+                                let kind=if c.timed{"LRC"}else{"TXT"};
+                                if ui.button(format!("{kind} · {} · {} — {}",clock(c.duration as f64),c.artist,c.title)).clicked(){pick=Some(i);}
+                            }
+                        });
+                        if let Some(i)=pick{self.select_words(i);}
+                        return;
+                    }
                     let pos = self.pos();
                     let mut jump = None;
                     let active = self
@@ -1574,7 +1622,7 @@ impl App {
                         .lines
                         .partition_point(|s| s.0 <= pos)
                         .saturating_sub(1);
-                    ScrollArea::vertical().max_height(345.).show(ui, |ui| {
+                    ScrollArea::vertical().max_height(285.).show(ui, |ui| {
                         for (i, (time, line)) in self.lyrics.lines.iter().enumerate() {
                             if self.lyrics.timed {
                                 if ui

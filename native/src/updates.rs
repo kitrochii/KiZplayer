@@ -17,6 +17,7 @@ pub struct Updates {
     status: &'static str,
     tag: String,
     ready: Option<(PathBuf, String)>,
+    pub restart: bool,
 }
 
 impl Updates {
@@ -41,8 +42,7 @@ impl Updates {
     }
 
     pub fn poll(&mut self, ctx: &egui::Context, auto: bool) {
-        if self.ready.is_some() || self.status == "Обновлено. Перезапустите плеер"
-        {
+        if self.ready.is_some() || self.restart {
             return;
         }
         if let Some(rx) = &self.pending {
@@ -57,13 +57,12 @@ impl Updates {
             self.status = match v["status"].as_str() {
                 Some("current") => "Установлена последняя версия",
                 Some("manual") => "Автообновление доступно в ZIP и AppImage",
-                Some("installed") => "Обновлено. Перезапустите плеер",
                 Some("ready") => {
                     self.ready = Some((
                         PathBuf::from(v["work"].as_str().unwrap_or_default()),
                         v["digest"].as_str().unwrap_or_default().into(),
                     ));
-                    "Установится при выходе через трей"
+                    "Обновление готово · Нужен перезапуск"
                 }
                 _ => "Не удалось обновить плеер",
             };
@@ -80,15 +79,36 @@ impl Updates {
         }
     }
 
-    pub fn panel(&mut self, ui: &mut Ui, auto: &mut bool) -> bool {
+    pub fn ready(&self) -> bool {
+        self.ready.is_some()
+    }
+    pub fn panel(&mut self, ui: &mut Ui, auto: &mut bool, accent: egui::Color32) -> bool {
         ui.heading(concat!("KiZplayer ", env!("CARGO_PKG_VERSION")));
         let changed = ui.checkbox(auto, tr("Автообновление с GitHub")).changed();
-        if self.pending.is_none()
-            && self.ready.is_none()
-            && self.status != "Обновлено. Перезапустите плеер"
-            && ui.button(tr("Проверить и обновить")).clicked()
+        let button = |label| {
+            egui::Button::new(
+                egui::RichText::new(tr(label)).color(egui::Color32::from_rgb(15, 16, 20)),
+            )
+            .fill(accent)
+            .corner_radius(15)
+        };
+        if ui
+            .add_enabled(
+                self.pending.is_none() && !self.ready() && !self.restart,
+                button("Проверить обновления"),
+            )
+            .clicked()
         {
             self.check(ui.ctx());
+        }
+        if ui
+            .add_enabled(self.ready(), button("Установить обновления"))
+            .clicked()
+        {
+            self.restart = self.install();
+            if !self.restart {
+                self.status = "Не удалось обновить плеер";
+            }
         }
         if !self.status.is_empty() {
             ui.label(format!("{} {}", tr(self.status), self.tag));
@@ -96,9 +116,21 @@ impl Updates {
         changed
     }
 
-    pub fn install(&mut self) {
+    fn install(&mut self) -> bool {
+        let Some((work, digest)) = self.ready.take() else {
+            return false;
+        };
+        #[cfg(not(windows))]
+        return python()
+            .args(["-I", "-B", "-X", "utf8"])
+            .arg(root().join("native/update.py"))
+            .arg("image")
+            .arg(work)
+            .arg(digest)
+            .status()
+            .is_ok_and(|s| s.success());
         #[cfg(windows)]
-        if let Some((work, digest)) = self.ready.take() {
+        {
             use std::os::windows::process::CommandExt;
             if work.parent().and_then(|p| p.canonicalize().ok()) != root().canonicalize().ok()
                 || !work
@@ -107,15 +139,16 @@ impl Updates {
                     .to_string_lossy()
                     .starts_with(".kiz-update-")
             {
-                return;
+                return false;
             }
-            let _ = std::process::Command::new(work.join("runtime/python.exe"))
+            std::process::Command::new(work.join("runtime/python.exe"))
                 .args(["-I", "-B", "-X", "utf8"])
                 .arg(work.join("update.py"))
                 .args(["apply", &digest, &std::process::id().to_string()])
                 .current_dir(&work)
                 .creation_flags(0x08000000)
-                .spawn();
+                .spawn()
+                .is_ok()
         }
     }
 }

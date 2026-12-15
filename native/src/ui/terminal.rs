@@ -1,8 +1,10 @@
 use super::*;
 
 const ICE: C = C::from_rgb(197, 219, 255);
-const EDGE: C = C::from_rgb(49, 70, 95);
-const PAST: C = C::from_rgb(135, 155, 182);
+fn ink(a: C, k: f32) -> C {
+    let f = |v: u8| (v as f32 * k + 255. * (1. - k)) as u8;
+    C::from_rgb(f(a.r()), f(a.g()), f(a.b()))
+}
 fn mono(size: f32, strong: bool) -> FontId {
     if strong {
         FontId::new(size, FontFamily::Name("strong".into()))
@@ -10,19 +12,28 @@ fn mono(size: f32, strong: bool) -> FontId {
         FontId::monospace(size)
     }
 }
-fn frame(ui: &Ui, r: Rect, name: &str, size: f32) {
-    ui.painter()
-        .rect_stroke(r, 5, Stroke::new(1_f32, EDGE), StrokeKind::Inside);
+fn frame(ui: &Ui, r: Rect, name: &str, size: f32, a: C) {
+    ui.painter().rect_stroke(
+        r,
+        5,
+        Stroke::new(1_f32, a.gamma_multiply(0.39)),
+        StrokeKind::Inside,
+    );
     if !name.is_empty() {
         let p = r.center_top();
         fill(
             ui,
             at(p, name.len() as f32 * size * 0.56 + 14., size + 1.),
             0,
-            C::BLACK,
+            shade(a, 3, 0.064),
         );
-        ui.painter()
-            .text(p, Align2::CENTER_CENTER, name, mono(size, true), ICE);
+        ui.painter().text(
+            p,
+            Align2::CENTER_CENTER,
+            name,
+            mono(size, true),
+            ink(a, 0.72),
+        );
     }
 }
 
@@ -30,7 +41,10 @@ fn frame(ui: &Ui, r: Rect, name: &str, size: f32) {
 pub(super) fn raster(src: &image::RgbaImage, style: usize, n: u32) -> ColorImage {
     use image::imageops::{resize, FilterType};
     if style == 6 {
-        return ColorImage::from_rgba_unmultiplied([400, 400], src.as_raw());
+        return ColorImage::from_rgba_unmultiplied(
+            [src.width() as usize, src.height() as usize],
+            src.as_raw(),
+        );
     }
     let side = if style == 1 { n / 2 } else { n };
     let grid = resize(src, side, side, FilterType::Triangle);
@@ -120,14 +134,22 @@ impl App {
         let key = track.key();
         let style = self.library.art % ART.len();
         let n = self.library.density.clamp(22, 94);
-        let tag = style * 1000 + n as usize;
+        let tag = (self.library.tint % ACCENTS.len()) * 10000 + style * 1000 + n as usize;
         if let Some(img) = self.art_data.get(&key) {
             if !self
                 .big_art
                 .as_ref()
                 .is_some_and(|(k, t, _)| k == &key && *t == tag)
             {
-                let pixels = raster(img, style, n);
+                let mut pixels = raster(img, style, n);
+                if style == 4 {
+                    let color = ink(self.accent(), 0.72);
+                    for pixel in &mut pixels.pixels {
+                        if *pixel == ICE {
+                            *pixel = color;
+                        }
+                    }
+                }
                 let options = if style < 2 {
                     TextureOptions::NEAREST
                 } else {
@@ -147,7 +169,12 @@ impl App {
                 let height = (j as f32 * 0.61).sin() * 0.38 + 0.55;
                 for k in 0..(height * 12.) as i32 {
                     let offset = vec2((j - 12) as f32 * d, (k as f32 - height * 6.) * d);
-                    fill(ui, at(r.center() + offset, d - 2., d - 2.), 0, ICE);
+                    fill(
+                        ui,
+                        at(r.center() + offset, d - 2., d - 2.),
+                        0,
+                        self.accent(),
+                    );
                 }
             }
         }
@@ -159,8 +186,9 @@ impl App {
         }
     }
     pub(super) fn terminal(&mut self, ui: &mut Ui, panel: Rect) {
+        let a = self.accent();
         if !self.solo {
-            fill(ui, panel, 16, PANEL);
+            fill(ui, panel, 16, shade(a, 23, 0.115));
         }
         let h = panel.height();
         let compact = h < 450.;
@@ -168,7 +196,7 @@ impl App {
         let info_h = (h * 0.155).max(61.);
         let width = (h - lyrics_h - info_h - 49.).min(panel.width() - 24.);
         let screen = at(panel.center(), width + 7., h - 24.);
-        fill(ui, screen, 0, C::BLACK);
+        fill(ui, screen, 0, shade(a, 3, 0.064));
         let outer = screen.shrink2(vec2(3.5, 7.));
         let text_size = (width * 0.036).clamp(10., 14.);
         let info = rect(outer.left(), outer.bottom() - info_h, width, info_h);
@@ -184,6 +212,7 @@ impl App {
             cover,
             if self.library.captions { "COVER" } else { "" },
             text_size,
+            a,
         );
         let size = (cover.height() - 13.).min(width - 13.);
         self.artwork(ui, at(cover.center(), size, size));
@@ -192,9 +221,10 @@ impl App {
             lyric,
             if self.library.captions { "LYRICS" } else { "" },
             text_size,
+            a,
         );
         self.terminal_lines(ui, lyric.shrink2(vec2(8., 6.)), text_size);
-        frame(ui, info, "", text_size);
+        frame(ui, info, "", text_size, a);
         let title = format!("{} — {}", self.current.artist, self.current.title);
         let title_size = text_size
             .min((width - 12.) / (title.chars().count().max(1) as f32 * 0.56))
@@ -204,7 +234,7 @@ impl App {
             Align2::CENTER_CENTER,
             title,
             mono(title_size, true),
-            WHITE,
+            ink(a, 0.28),
         );
         let bars = rect(
             info.left() + width * 0.09,
@@ -222,7 +252,7 @@ impl App {
                 ui,
                 rect(bars.left() + i as f32 * d, bars.bottom() - px, d + 0.1, px),
                 0,
-                ICE,
+                a,
             );
         }
         let ts = if compact { 10. } else { text_size };
@@ -233,14 +263,14 @@ impl App {
             Align2::CENTER_CENTER,
             times,
             mono(ts, true),
-            ICE,
+            ink(a, 0.65),
         );
         ui.painter().text(
             info.center_bottom() - vec2(0., ts * 0.8),
             Align2::CENTER_CENTER,
             "KiZplayer",
             mono(ts, true),
-            ICE,
+            a,
         );
         if hit(ui, info)
             .on_hover_text(tr("Открыть управление текстом"))
@@ -250,6 +280,8 @@ impl App {
         }
     }
     fn terminal_lines(&mut self, ui: &mut Ui, r: Rect, size: f32) {
+        let a = self.accent();
+        let past = ink(a, 0.66).gamma_multiply(0.72);
         let pos = self.pos();
         let size = (size * self.library.scale).clamp(9., 18.);
         let pitch = size * 1.14;
@@ -257,7 +289,7 @@ impl App {
         let rows = &self.lyrics.lines;
         if rows.is_empty() {
             let msg = if self.lyrics.source.is_empty() {
-                "Текст не найден · Открыть LRC"
+                "Текст не найден · Найти"
             } else {
                 &self.lyrics.source
             };
@@ -266,10 +298,10 @@ impl App {
                 Align2::CENTER_CENTER,
                 tr(msg),
                 mono(size, false),
-                PAST,
+                past,
             );
             if hit(ui, r).clicked() {
-                self.import_lyrics()
+                self.dialog = Some(Dialog::Lyrics)
             }
             return;
         }
@@ -280,7 +312,11 @@ impl App {
                 .show(&mut area, |ui| {
                     ui.vertical_centered(|ui| {
                         for (_, line) in rows {
-                            ui.label(RichText::new(line).font(mono(size, false)).color(ICE));
+                            ui.label(
+                                RichText::new(line)
+                                    .font(mono(size, false))
+                                    .color(ink(a, 0.55)),
+                            );
                         }
                     });
                 });
@@ -331,7 +367,11 @@ impl App {
                     Align2::LEFT_CENTER,
                     part,
                     mono(size, selected),
-                    if selected || b.hovered() { WHITE } else { PAST },
+                    if selected || b.hovered() {
+                        ink(a, 0.34)
+                    } else {
+                        past
+                    },
                 );
                 if cursor {
                     if !self.playing() || pos.fract() < 0.74 {
@@ -342,7 +382,7 @@ impl App {
                                 size * 0.96,
                             ),
                             0,
-                            ICE,
+                            a,
                         );
                     }
                     cursor = false;

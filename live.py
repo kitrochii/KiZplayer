@@ -2,6 +2,7 @@ import json
 import re
 import sys
 import webbrowser
+import unicodedata
 import music_cache
 from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -61,7 +62,17 @@ def search(source, query):
 
 
 def norm(s):
-    return re.sub(r"[\W_]", "", s.casefold().replace("ё", "е"))
+    return re.sub(r"[\W_]", "", unicodedata.normalize("NFKC",s).casefold().replace("ё", "е"))
+
+
+def lyric_title(s):
+    return re.sub(r"\s*(?:\(|\[|[-–—]\s+|\s+(?=feat\.?|ft\.?))"
+                  r"(?:feat(?:uring)?\.?\s+.+|ft\.?\s+.+|prod\.?\s+.+|(?:\d{4} )?remaster(?:ed)?(?: \d{4})?|official (?:music )?(?:video|audio)|lyrics?|текст)[)\]]?\s*$",
+                  "",s.strip(),flags=re.I).strip()
+
+
+def credits(s):
+    return [v.strip() for v in re.split(r"[,;]|\s+(?:&|x|feat(?:uring)?\.?|ft\.?|и)\s+",s,flags=re.I) if norm(v)]
 
 
 def lyric_queries(title, artist):
@@ -73,26 +84,53 @@ def lyric_queries(title, artist):
         return
     if norm(artist):
         yield title, artist
-    parts = re.split(r"\s+[-–—]\s+|[–—]", title, maxsplit=1)
+    clean=lyric_title(title) or title
+    artists=credits(artist)
+    if artists and (clean!=title or artist!=artists[0]):
+        yield clean,artists[0]
+    parts = re.split(r"\s+[-–—]\s*|[-–—]\s+|[–—]", clean, maxsplit=1)
     if len(parts) == 2 and all(norm(part) for part in parts):
         left, right = parts
         yield left, right
         yield right, left
-    if len(norm(title)) >= 4:
-        yield title, None
+    if len(norm(clean)) >= 4:
+        yield clean, None
 
 
-def lrclib(title, artist, duration):
+def lyric_rows(title, artist):
     params = {"track_name": title}
     if artist:
         params["artist_name"] = artist
     response = requests.get("https://lrclib.net/api/search", params=params,
-                            headers={"User-Agent":"KiZplayer/1.5.8 (local player)"}, timeout=(4, 7))
+                            headers={"User-Agent":"KiZplayer/1.6.0 (local player)"}, timeout=(4, 7))
     response.raise_for_status()
-    rows = response.json()
-    matches = [t for t in rows if norm(t.get("trackName") or "") == norm(title)]
+    return response.json()
+
+
+def lyric_search(title,artist,duration):
+    # Manual selection may include different versions; show the user the credits.
+    rows=lyric_rows(title.strip(),artist.strip())
+    def rank(t):
+        return (norm(t.get("trackName") or "")!=norm(title),not t.get("syncedLyrics"),
+                abs((t.get("duration") or 0)-duration) if duration else 0)
+    return [dict(title=t["trackName"],artist=t.get("artistName") or "",duration=round(t.get("duration") or 0),
+                 timed=bool(t.get("syncedLyrics")),text=t.get("syncedLyrics") or t["plainLyrics"])
+            for t in sorted(rows,key=rank) if t.get("trackName") and (t.get("syncedLyrics") or t.get("plainLyrics"))][:20]
+
+
+def lrclib(title, artist, duration):
+    rows = lyric_rows(title,artist)
+    matches = [t for t in rows if norm(lyric_title(t.get("trackName") or "")) == norm(lyric_title(title))]
     if artist:
-        matches = [t for t in matches if norm(t.get("artistName") or "") == norm(artist)]
+        def relevant(t):
+            name=t.get("artistName") or ""
+            if norm(name)==norm(artist):
+                return True
+            # A shared primary credit alone isn't enough for a different version.
+            a,b=credits(artist),credits(name)
+            return bool(a and b and norm(a[0])==norm(b[0]) and duration
+                        and abs((t.get("duration") or 0)-duration)<=3)
+        matches = [t for t in matches if relevant(t)]
     else:
         # Count artists before filtering on duration or lyrics availability:
         # a namesake with no lyrics still makes a title ambiguous.
@@ -127,16 +165,19 @@ def lyrics(video, title, artist, duration):
                 plain = dict(source="YouTube Music", text=data["lyrics"])
         except Exception as exc:
             print("YouTube lyrics:", exc)
-    try:
-        for name, credit in lyric_queries(title, artist):
-            if not credit and plain:
-                break
+    for name, credit in dict.fromkeys(lyric_queries(title, artist)):
+        if not credit and plain:
+            break
+        try:
             found = lrclib(name, credit, duration)
-            if found:
-                return found if "lrc" in found else plain or found
-    except requests.RequestException:
-        if not plain:
-            raise
+        except requests.RequestException:
+            if not plain:
+                raise
+            break
+        if "lrc" in found:
+            return found
+        if found and not plain:
+            plain=found
     return plain or {}
 
 

@@ -42,7 +42,16 @@ pub enum Dialog {
     Lyrics,
     Import,
 }
+#[derive(Default)]
+pub struct LyricFinder {
+    pub title: String,
+    pub artist: String,
+    pub results: Vec<LyricChoice>,
+    pub status: String,
+    pub pending: bool,
+}
 enum Event {
+    Choices(u64, Res<Vec<LyricChoice>>),
     Probe(Res<Vec<(String, String)>>),
     Cached(Track, Res<PathBuf>),
     Results(u64, Res<Vec<Track>>),
@@ -80,6 +89,8 @@ pub struct App {
     pub cursor: Option<usize>,
     pub shuffled: HashSet<usize>,
     pub lyrics: Lyrics,
+    pub finder: LyricFinder,
+    finder_id: u64,
     pub toast: Option<(String, Instant)>,
     pub error: String,
     pub covers: HashMap<String, TextureHandle>,
@@ -157,6 +168,8 @@ impl App {
             cursor: None,
             shuffled: HashSet::new(),
             lyrics: Default::default(),
+            finder: Default::default(),
+            finder_id: 0,
             toast: None,
             error: String::new(),
             covers: HashMap::new(),
@@ -342,7 +355,45 @@ impl App {
         self.dirty();
     }
     pub fn load_lyrics(&mut self) {
+        self.finder_id += 1;
+        self.finder = LyricFinder {
+            title: self.current.title.clone(),
+            ..Default::default()
+        };
         self.refresh_lyrics(false)
+    }
+    pub fn find_words(&mut self) {
+        let title = self.finder.title.trim().to_owned();
+        if title.is_empty() || self.finder.pending {
+            return;
+        }
+        let artist = self.finder.artist.trim().to_owned();
+        let duration = self.current.duration;
+        self.finder.pending = true;
+        self.finder.status = "Ищем текст…".into();
+        self.finder.results.clear();
+        self.finder_id += 1;
+        let id = self.finder_id;
+        self.job(move || Event::Choices(id, catalog::lyric_search(&title, &artist, duration)));
+    }
+    pub fn select_words(&mut self, index: usize) {
+        let choice = &self.finder.results[index];
+        let path = data().join(format!("selected-{:016x}.lrc", {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            self.current.key().hash(&mut h);
+            h.finish()
+        }));
+        if std::fs::write(&path, &choice.text).is_err() {
+            self.finder.status = "Ошибка кэша".into();
+            return;
+        }
+        self.words_id += 1;
+        self.lyrics = Lyrics::parse(&choice.text, "LRCLIB");
+        self.library.custom_text.insert(self.current.key(), path);
+        self.finder.results.clear();
+        self.finder.status.clear();
+        self.dirty();
     }
     pub fn refresh_lyrics(&mut self, refresh: bool) {
         self.words_id += 1;
@@ -465,12 +516,12 @@ impl App {
     }
     fn prepare_next(&mut self) {
         if self.upcoming.is_some()
-            || self.current.source != "sp"
+            || !matches!(self.current.source.as_str(), "sp" | "yt" | "sc" | "bc")
             || self.queue.len() < 2
             || self.library.repeat == Repeat::One
             || self.cache.is_some()
             || !self.playing()
-            || self.pos() < 5.
+            || self.pos() < 2.
         {
             return;
         }
@@ -486,7 +537,7 @@ impl App {
             return;
         };
         let track = self.queue[index].clone();
-        if track.source != "sp" {
+        if !matches!(track.source.as_str(), "sp" | "yt" | "sc" | "bc") {
             return;
         }
         let quality = self.library.quality;
@@ -665,7 +716,12 @@ impl App {
                                     ))
                                 }
                             }
+                            let need_duration =
+                                self.current.source == "sp" && self.current.duration == 0;
                             self.current.duration = self.deck.duration.round() as u64;
+                            if need_duration && self.current.duration > 0 {
+                                self.refresh_lyrics(true);
+                            }
                             if self.current.source == "file" {
                                 for t in &mut self.library.files {
                                     if t.same(&self.current) {
@@ -714,6 +770,20 @@ impl App {
                         }
                     }
                 }
+                Event::Choices(id, result) if id == self.finder_id => {
+                    self.finder.pending = false;
+                    match result {
+                        Ok(rows) => {
+                            self.finder.status = if rows.is_empty() {
+                                "Нет результатов".into()
+                            } else {
+                                String::new()
+                            };
+                            self.finder.results = rows;
+                        }
+                        Err(msg) => self.finder.status = msg,
+                    }
+                }
                 Event::Words(id, result) if id == self.words_id => {
                     self.lyrics = result.unwrap_or_else(|msg| Lyrics {
                         source: msg,
@@ -727,9 +797,10 @@ impl App {
                         self.covers.retain(|k, _| k == &keep);
                         self.requested = self.covers.keys().cloned().collect()
                     }
+                    let thumb = image::imageops::thumbnail(&img, 80, 80);
                     let tex = self.ctx.load_texture(
                         &key,
-                        egui::ColorImage::from_rgba_unmultiplied([400, 400], img.as_raw()),
+                        egui::ColorImage::from_rgba_unmultiplied([80, 80], thumb.as_raw()),
                         egui::TextureOptions::LINEAR,
                     );
                     self.art_data.insert(key.clone(), img);
@@ -791,7 +862,12 @@ impl Drop for App {
     fn drop(&mut self) {
         self.save_session();
         let _ = self.library.save();
-        self.updates.install();
+        #[cfg(not(windows))]
+        if self.updates.restart {
+            if let Some(image) = std::env::var_os("APPIMAGE") {
+                let _ = std::process::Command::new(image).spawn();
+            }
+        }
     }
 }
 

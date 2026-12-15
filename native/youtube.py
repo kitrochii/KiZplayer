@@ -30,20 +30,30 @@ def configure_proxy():
 def soundcloud(action, key, limit=22, quality="best", url=""):
     from music_cache import CACHE, ENCODER, store_audio
     from yt_dlp import YoutubeDL
+    from yt_dlp.extractor.soundcloud import SoundcloudIE, SoundcloudSearchIE
+    def client(options):
+        # These requests never need the other site extractors.
+        ydl = YoutubeDL(options, auto_init=False)
+        for extractor in (SoundcloudSearchIE(),SoundcloudIE()):
+            # yt-dlp checks the extension of every "original" image with HEAD.
+            # We only display the 500px JPEG, so don't probe unused variants.
+            extractor._ARTWORK_MAP = {"t500x500":500}
+            ydl.add_info_extractor(extractor)
+        return ydl
     opts = {"quiet":True, "noprogress":True, "no_warnings":True, "socket_timeout":10, "retries":1, "extractor_retries":1, "noplaylist":True,
              "ffmpeg_location":str(ENCODER) if ENCODER.exists() else None}
     if os.getenv("KIZ_HTTP_PORT")=="direct":
         opts["proxy"]=""
     if action == "sc-search":
         opts.update(extract_flat=True, playlistend=limit)
-        with YoutubeDL(opts) as ydl:
+        with client(opts) as ydl:
             query=f"scsearch{limit}:"+key
             try:
                 entries=ydl.extract_info(query,download=False)["entries"]
             except Exception as exc:
                 if not any(s in str(exc) for s in ("401","403","client_id")):
                     raise
-                with YoutubeDL(dict(opts,cachedir=False)) as fresh:
+                with client(dict(opts,cachedir=False)) as fresh:
                     entries=list(fresh.extract_info(query,download=False)["entries"])
             tracks = []
             for item in entries:
@@ -65,14 +75,14 @@ def soundcloud(action, key, limit=22, quality="best", url=""):
     cache.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(dir=cache) as tmp:
         opts.update(format="bestaudio[ext=m4a]/bestaudio[ext=mp3]/bestaudio",max_filesize=120_000_000,
-                    concurrent_fragment_downloads=6,skip_unavailable_fragments=False,fragment_retries=2,
+                    concurrent_fragment_downloads=10,skip_unavailable_fragments=False,fragment_retries=2,
                     outtmpl=str(Path(tmp)/"track.%(ext)s"))
         if quality in ("64","96"):
             opts["format_sort"]=["abr:"+quality]
         links=["https://api.soundcloud.com/tracks/soundcloud%3Atracks%3A"+key]
         if re.fullmatch(r"https://soundcloud\.com/[\w-]+/[\w-]+/?",url):
             links.append(url)
-        with YoutubeDL(opts) as ydl:
+        with client(opts) as ydl:
             for idx,link in enumerate(links):
                 try:
                     info=ydl.extract_info(link,download=False)
@@ -98,6 +108,9 @@ def run():
         from playlists import spotify_track
         t=spotify_track(key)
         return [t] if t else []
+    if action=="lyric-search":
+        from live import lyric_search
+        return lyric_search(key,sys.argv[3],int(sys.argv[4]))
     if action in ("combined","bandcamp","resolve","probe"):
         import sources
         if action=="probe":

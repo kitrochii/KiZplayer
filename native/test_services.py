@@ -111,6 +111,14 @@ class ServiceTests(unittest.TestCase):
                 self.assertEqual(result["lrc"], song["syncedLyrics"])
             self.assertEqual(live.lyrics.__wrapped__("", title, "uploader", 150)["text"], "plain")
 
+    def test_lyrics_collaboration_and_manual_selection(self):
+        song=dict(trackName="Песня",artistName="Имя",duration=180,syncedLyrics="[00:02]line")
+        with patch.object(live,"lyric_rows",return_value=[song,dict(song,artistName="Другой")]):
+            self.assertIn("lrc",live.lrclib("Песня (feat. Друг)", "Имя, Друг",181))
+            self.assertEqual(live.lrclib("Песня (live)", "Имя, Друг",181),{})
+            self.assertEqual(live.lrclib("Песня",None,181),{})
+            self.assertEqual(len(live.lyric_search("Песня","",181)),2)
+
     def test_title_only_requires_unique_artist(self):
         song = dict(trackName="Осколки", artistName="pyatno", duration=132, syncedLyrics="sync")
         rows = [song]

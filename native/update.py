@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -177,11 +178,9 @@ def check(current):
             (work/"staging").touch()
             package = work / "release.zip"
             download(session, url, size, digest, package)
-            if not windows:
-                install_image(image, package)
-                return {"status":"installed", "tag":tag}
-            shutil.copytree(ROOT / "runtime", work / "runtime")
-            shutil.copyfile(__file__, work / "update.py")
+            if windows:
+                shutil.copytree(ROOT / "runtime", work / "runtime")
+                shutil.copyfile(__file__, work / "update.py")
             result = {"status":"ready", "tag":tag, "work":str(work), "digest":digest}
             work = None
             return result
@@ -203,7 +202,17 @@ if __name__ == "__main__":
                         raise TimeoutError("player exit")
                 finally:
                     kernel.CloseHandle(ctypes.c_void_p(handle))
-            apply_windows(Path(__file__).resolve().parent, sys.argv[2])
+            work = Path(__file__).resolve().parent
+            apply_windows(work, sys.argv[2])
+            subprocess.Popen([work.parent/"KiZplayer.exe"],cwd=work.parent)
+        elif sys.argv[1]=="image":
+            image=Path(os.environ["APPIMAGE"]).resolve(strict=True)
+            work=Path(sys.argv[2]).resolve(strict=True)
+            if work.parent!=image.parent or not work.name.startswith(".kiz-update-"):
+                raise ValueError("invalid staging directory")
+            verify(work/"release.zip",sys.argv[3])
+            install_image(image,work/"release.zip")
+            (work/"complete").touch()
         else:
             result = check(sys.argv[1])
             print(json.dumps(result))

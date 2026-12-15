@@ -488,6 +488,7 @@ impl App {
                     )
                     .clicked()
                 {
+                    warm_art(&list.tracks);
                     self.library.lists.push(s.preview.take().unwrap());
                     s.link.clear();
                     self.go(crate::app::Page::List(self.library.lists.len() - 1));
