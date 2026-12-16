@@ -128,7 +128,8 @@ def run():
         return lookup("yt", key)
     if action == "lyrics":
         from live import lyrics
-        return lyrics(key, sys.argv[3], sys.argv[4], int(sys.argv[5]))
+        return lyrics(key, sys.argv[3], sys.argv[4], int(sys.argv[5]),extended=True,
+                      previous=sys.argv[6] if len(sys.argv)>6 and sys.argv[6] else None)
     raise ValueError("Unknown request")
 
 

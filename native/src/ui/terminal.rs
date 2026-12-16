@@ -1,6 +1,24 @@
 use super::*;
 
 const ICE: C = C::from_rgb(197, 219, 255);
+const RIM: f32 = 8.;
+const INSET: f32 = 8.;
+const PAD: f32 = RIM + INSET;
+fn info_height(h: f32) -> f32 {
+    (h * 0.155).max(74.)
+}
+fn compact(h: f32) -> bool {
+    h < 425.
+}
+pub(super) fn panel_width(limit: f32, h: f32) -> f32 {
+    let remaining = h - 2. * PAD - info_height(h) - 13.;
+    let width = if compact(h) {
+        (remaining * 2.6 + 10.).max(330.)
+    } else {
+        remaining - (h * 0.16).max(69.) - 13.
+    };
+    (width + 2. * PAD).min(limit)
+}
 fn ink(a: C, k: f32) -> C {
     let f = |v: u8| (v as f32 * k + 255. * (1. - k)) as u8;
     C::from_rgb(f(a.r()), f(a.g()), f(a.b()))
@@ -166,15 +184,11 @@ impl App {
             self.request_cover(&track);
             for j in 0..25 {
                 let d = r.width() / 35.;
+                let dot = (d - 2.).max(d * 0.6);
                 let height = (j as f32 * 0.61).sin() * 0.38 + 0.55;
                 for k in 0..(height * 12.) as i32 {
                     let offset = vec2((j - 12) as f32 * d, (k as f32 - height * 6.) * d);
-                    fill(
-                        ui,
-                        at(r.center() + offset, d - 2., d - 2.),
-                        0,
-                        self.accent(),
-                    );
+                    fill(ui, at(r.center() + offset, dot, dot), 0, self.accent());
                 }
             }
         }
@@ -191,26 +205,19 @@ impl App {
             fill(ui, panel, 16, shade(a, 23, 0.115));
         }
         let h = panel.height();
-        let compact = h < 425. && panel.width() >= 360.;
-        let lyrics_h = (h * 0.16).max(69.);
-        let info_h = (h * 0.155).max(74.);
-        let width = if compact {
-            panel.width() - 38.
-        } else {
-            (h - lyrics_h - info_h - 49.)
-                .max(305.)
-                .min(panel.width() - 38.)
-        };
-        let screen = at(panel.center(), width + 7., h - 24.);
+        let compact = compact(h);
+        let info_h = info_height(h);
+        let screen = panel.shrink(RIM);
         fill(ui, screen, 0, shade(a, 3, 0.064));
-        let outer = screen.shrink2(vec2(3.5, 7.));
+        let outer = screen.shrink(INSET);
+        let width = outer.width();
         let text_size = (width * 0.036).clamp(12.5, 14.);
         let info = rect(outer.left(), outer.bottom() - info_h, width, info_h);
         let (cover, lyric) = if compact {
             let height = info.top() - outer.top() - 13.;
-            let side = height.min(width * 0.46);
+            let side = height.min(width - 150.);
             (
-                rect(outer.left(), outer.top(), side, height),
+                rect(outer.left(), outer.top() + (height - side) / 2., side, side),
                 rect(
                     outer.left() + side + 10.,
                     outer.top(),
@@ -219,16 +226,14 @@ impl App {
                 ),
             )
         } else {
-            let lyric = rect(outer.left(), info.top() - lyrics_h - 13., width, lyrics_h);
-            (
-                rect(
-                    outer.left(),
-                    outer.top(),
-                    width,
-                    lyric.top() - outer.top() - 13.,
-                ),
-                lyric,
-            )
+            let cover = rect(outer.left(), outer.top(), width, width);
+            let lyric = rect(
+                outer.left(),
+                cover.bottom() + 13.,
+                width,
+                info.top() - cover.bottom() - 26.,
+            );
+            (cover, lyric)
         };
         frame(
             ui,
@@ -246,6 +251,13 @@ impl App {
             text_size,
             a,
         );
+        // Timed lines retain their own seek targets above the background.
+        if hit(ui, lyric.expand(3.))
+            .on_hover_text(tr("Открыть управление текстом"))
+            .clicked()
+        {
+            self.dialog = Some(Dialog::Lyrics);
+        }
         self.terminal_lines(ui, lyric.shrink2(vec2(8., 6.)), text_size);
         frame(ui, info, "", text_size, a);
         let title = format!("{} — {}", self.current.artist, self.current.title);
@@ -295,11 +307,8 @@ impl App {
             mono(ts, true),
             a,
         );
-        if hit(ui, info)
-            .on_hover_text(tr("Открыть управление текстом"))
-            .clicked()
-        {
-            self.dialog = Some(Dialog::Lyrics)
+        if hit(ui, info).on_hover_text(tr("Заменить трек")).clicked() {
+            self.dialog = Some(replace::Picker::alternate(&self.current, &self.ctx))
         }
     }
     fn terminal_lines(&mut self, ui: &mut Ui, r: Rect, size: f32) {
@@ -323,9 +332,6 @@ impl App {
                 mono(size, false),
                 past,
             );
-            if hit(ui, r).clicked() {
-                self.dialog = Some(Dialog::Lyrics)
-            }
             return;
         }
         if !self.lyrics.timed {

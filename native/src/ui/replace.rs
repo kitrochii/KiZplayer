@@ -4,7 +4,7 @@ use std::sync::mpsc::{self, Receiver};
 enum Target {
     Missing(usize),
     Row(Page, usize),
-    Playback,
+    Playback(String),
 }
 
 pub struct Picker {
@@ -41,7 +41,7 @@ impl Picker {
     }
     pub fn alternate(t: &Track, ctx: &Context) -> Dialog {
         Self::new(
-            Target::Playback,
+            Target::Playback(t.key()),
             format!("{} {}", t.artist, t.title),
             if t.source == "sc" { ALL } else { 2 },
             ctx,
@@ -66,7 +66,7 @@ impl Picker {
             ctx.request_repaint();
         });
     }
-    pub fn show(&mut self, ui: &mut Ui) -> Option<Track> {
+    pub fn show(&mut self, ui: &mut Ui, accent: C) -> Option<Track> {
         if let Some(result) = self.request.as_ref().and_then(|r| r.try_recv().ok()) {
             self.request = None;
             match result {
@@ -81,23 +81,42 @@ impl Picker {
                 Err(msg) => self.status = msg,
             }
         }
-        ui.horizontal_wrapped(|ui| {
-            for i in [ALL, 0, 2, 5, 1, 3, 4] {
-                if ui
-                    .selectable_value(&mut self.source, i, tr(SOURCES[i]))
-                    .changed()
-                {
-                    self.search(ui.ctx())
-                }
+        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.), Sense::hover());
+        let step = (row.width() / 7.).min(55.);
+        for (index, i) in [ALL, 0, 2, 5, 1, 3, 4].into_iter().enumerate() {
+            let p = row.center() + vec2((index as f32 - 3.) * step, 0.);
+            let r = at(p, step - 7., 39.);
+            let b = ui
+                .interact(r, ui.id().with(("source", i)), Sense::click())
+                .on_hover_cursor(CursorIcon::PointingHand)
+                .on_hover_text(tr(SOURCES[i]));
+            let selected = self.source == i;
+            fill(ui, r, 12, if selected { accent } else { SOFT });
+            symbols::service(
+                ui,
+                p,
+                24.,
+                i,
+                if selected {
+                    BG
+                } else if b.hovered() || b.has_focus() {
+                    accent
+                } else {
+                    WHITE
+                },
+            );
+            if b.clicked() && !selected {
+                self.source = i;
+                self.search(ui.ctx());
             }
-        });
+        }
         ui.horizontal(|ui| {
             let field = ui.add(
                 TextEdit::singleline(&mut self.query)
                     .text_color(C::WHITE)
                     .font(face(14., true))
                     .margin(vec2(12., 7.))
-                    .desired_width(337.),
+                    .desired_width(ui.available_width() - 108.),
             );
             if ui.button(tr("Найти")).clicked()
                 || field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))
@@ -106,7 +125,7 @@ impl Picker {
             }
         });
         if !self.status.is_empty() {
-            ui.label(tr(&self.status));
+            ui.vertical_centered(|ui| ui.label(tr(&self.status)));
         }
         let mut picked = None;
         ScrollArea::vertical()
@@ -127,10 +146,15 @@ impl Picker {
                             SOFT
                         },
                     );
+                    let index = SOURCES
+                        .iter()
+                        .position(|name| t.origin().starts_with(name))
+                        .unwrap_or(ALL);
+                    symbols::service(ui, r.left_center() + vec2(20., 0.), 18., index, accent);
                     label(
                         ui,
-                        r.left_center() + vec2(12., -9.),
-                        r.width() - 82.,
+                        r.left_center() + vec2(39., -9.),
+                        r.width() - 109.,
                         &t.title,
                         13.,
                         true,
@@ -138,9 +162,9 @@ impl Picker {
                     );
                     label(
                         ui,
-                        r.left_center() + vec2(12., 9.),
-                        r.width() - 82.,
-                        &format!("{} · {}", t.artist, tr(t.origin())),
+                        r.left_center() + vec2(39., 9.),
+                        r.width() - 109.,
+                        &t.artist,
                         12.,
                         false,
                         GRAY,
@@ -152,7 +176,10 @@ impl Picker {
                         12.,
                         GRAY,
                     );
-                    if b.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                    if b.on_hover_cursor(CursorIcon::PointingHand)
+                        .on_hover_text(tr(t.origin()))
+                        .clicked()
+                    {
                         picked = Some(t.clone())
                     }
                 }
@@ -162,8 +189,15 @@ impl Picker {
     pub fn apply(&self, app: &mut App, t: Track) {
         match self.target {
             Target::Missing(i) => app.services.fill_missing(i, t),
-            Target::Playback => {
-                if let Some(slot) = app.cursor.and_then(|i| app.queue.get_mut(i)) {
+            Target::Playback(ref original) => {
+                if app.current.key() != *original {
+                    return;
+                }
+                if let Some(slot) = app
+                    .cursor
+                    .and_then(|i| app.queue.get_mut(i))
+                    .filter(|track| track.key() == *original)
+                {
                     *slot = t.clone()
                 }
                 app.start(t);

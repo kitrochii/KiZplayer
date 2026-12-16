@@ -56,7 +56,7 @@ enum Event {
     Cached(Track, Res<PathBuf>),
     Results(u64, Res<Vec<Track>>),
     Audio(u64, Res<PathBuf>),
-    Words(u64, Res<Lyrics>),
+    Words(u64, bool, Res<Lyrics>),
     Cover(String, Option<image::RgbaImage>),
 }
 pub struct App {
@@ -403,16 +403,24 @@ impl App {
     pub fn refresh_lyrics(&mut self, refresh: bool) {
         self.words_id += 1;
         let id = self.words_id;
-        self.lyrics = Lyrics {
-            source: "Ищем текст…".into(),
-            ..Default::default()
-        };
+        if refresh {
+            self.finder_id += 1;
+            self.finder.results.clear();
+            self.finder.pending = true;
+            self.finder.status = "Ищем текст…".into();
+        } else {
+            self.lyrics = Lyrics {
+                source: "Ищем текст…".into(),
+                ..Default::default()
+            };
+        }
         let t = self.current.clone();
         let custom = self.library.custom_text.get(&t.key()).cloned();
         self.job(move || {
             Event::Words(
                 id,
-                match custom.filter(|p| p.is_file()) {
+                refresh,
+                match custom.filter(|p| !refresh && p.is_file()) {
                     Some(p) => Lyrics::file(&p),
                     None => catalog::lyrics(&t, refresh),
                 },
@@ -424,9 +432,13 @@ impl App {
             .add_filter(crate::lang::tr("Тексты"), &["lrc", "txt"])
             .pick_file()
         {
-            self.words_id += 1;
             match Lyrics::file(&p) {
                 Ok(l) => {
+                    self.words_id += 1;
+                    self.finder_id += 1;
+                    self.finder.pending = false;
+                    self.finder.status.clear();
+                    self.finder.results.clear();
                     self.library.custom_text.insert(self.current.key(), p);
                     self.lyrics = l;
                     self.dirty()
@@ -721,11 +733,18 @@ impl App {
                                     ))
                                 }
                             }
-                            let need_duration =
-                                self.current.source == "sp" && self.current.duration == 0;
+                            let need_duration = matches!(
+                                self.current.source.as_str(),
+                                "sp" | "yt" | "sc" | "bc" | "file" | "au"
+                            ) && (self.current.duration == 0
+                                || self
+                                    .current
+                                    .duration
+                                    .abs_diff(self.deck.duration.round() as u64)
+                                    > 3);
                             self.current.duration = self.deck.duration.round() as u64;
-                            if need_duration && self.current.duration > 0 {
-                                self.refresh_lyrics(true);
+                            if need_duration && self.current.duration > 0 && !self.finder.pending {
+                                self.refresh_lyrics(false);
                             }
                             if self.current.source == "file" {
                                 for t in &mut self.library.files {
@@ -789,7 +808,27 @@ impl App {
                         Err(msg) => self.finder.status = msg,
                     }
                 }
-                Event::Words(id, result) if id == self.words_id => {
+                Event::Words(id, true, result) if id == self.words_id => {
+                    self.finder.pending = false;
+                    self.finder.status.clear();
+                    match result {
+                        Ok(words)
+                            if !words.lines.is_empty() && words.lines != self.lyrics.lines =>
+                        {
+                            self.lyrics = words;
+                            self.library.custom_text.remove(&self.current.key());
+                            self.dirty();
+                        }
+                        other => {
+                            let msg = other
+                                .err()
+                                .unwrap_or_else(|| "Другой текст не найден".into());
+                            self.finder.status = msg.clone();
+                            self.notify(msg);
+                        }
+                    }
+                }
+                Event::Words(id, false, result) if id == self.words_id => {
                     self.lyrics = result.unwrap_or_else(|msg| Lyrics {
                         source: msg,
                         ..Default::default()

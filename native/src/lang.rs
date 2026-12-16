@@ -138,6 +138,7 @@ pub fn tr(text: &str) -> &str {
         "Открыть LRC / TXT" => "Open LRC / TXT",
         "Весь текст" => "Full lyrics",
         "Автопоиск" => "Auto search",
+        "Другой текст не найден" => "No alternative lyrics found",
         "Цвет интерфейса" => "Accent color",
         "Создать плейлист" => "Create playlist",
         "Удалить плейлист?" => "Delete playlist?",

@@ -3,6 +3,7 @@ use crate::{app::*, catalog::*};
 use eframe::egui::{self, Color32 as C, *};
 pub(crate) mod export;
 pub(crate) mod replace;
+mod symbols;
 mod terminal;
 
 const BG: C = C::from_rgb(15, 16, 20);
@@ -327,7 +328,7 @@ fn layout(size: Vec2) -> LayoutSize {
     let height = (size.y - top - gap - transport - footer)
         .min(width * 1.65)
         .floor()
-        .max(245.);
+        .max(200.);
     LayoutSize {
         narrow,
         top,
@@ -337,8 +338,10 @@ fn layout(size: Vec2) -> LayoutSize {
         transport,
     }
 }
+// Persist percentages relative to the UI baseline, independently of monitor DPI.
+const BASE_ZOOM: f32 = 1.15;
 fn zoom_limit(size: Vec2) -> f32 {
-    ((size.x / 500.).min(size.y / 540.) * 10.)
+    ((size.x / 500.).min(size.y / 540.) * 10. + 0.001)
         .floor()
         .clamp(10., 20.)
         / 10.
@@ -361,7 +364,7 @@ fn responsive_bounds() {
     ] {
         let size = vec2(width, height);
         for zoom in [1., zoom_limit(size)] {
-            let size = size / zoom;
+            let size = size / (zoom * BASE_ZOOM);
             let l = layout(size);
             let total = if l.narrow {
                 l.width
@@ -370,7 +373,7 @@ fn responsive_bounds() {
             };
             assert!(total <= size.x && l.width >= 360.);
             assert!(l.top + l.height + l.gap + l.transport + 46. <= size.y);
-            assert!(l.height >= 260.);
+            assert!(l.height >= 200.);
         }
     }
 }
@@ -384,6 +387,7 @@ impl eframe::App for App {
         self.service_events();
         let size = ctx.screen_rect().size();
         let current_zoom = ctx.zoom_factor();
+        let relative = current_zoom / BASE_ZOOM;
         let delta = ctx.input(|i| {
             if i.modifiers.ctrl {
                 if i.key_pressed(Key::Num0) {
@@ -392,9 +396,9 @@ impl eframe::App for App {
                     || i.key_pressed(Key::Equals)
                     || i.raw_scroll_delta.y > 0.
                 {
-                    Some(current_zoom + 0.1)
+                    Some(relative + 0.1)
                 } else if i.key_pressed(Key::Minus) || i.raw_scroll_delta.y < 0. {
-                    Some(current_zoom - 0.1)
+                    Some(relative - 0.1)
                 } else {
                     None
                 }
@@ -414,15 +418,15 @@ impl eframe::App for App {
         }
         // Apply the saved zoom once. A resize can only relax an explicit enlargement,
         // never shrink below 100% or overwrite the user's saved preference.
-        let overflow = current_zoom > 1. && (size.x < 498. || size.y < 538.);
+        let overflow = relative > 1.001 && (size.x * BASE_ZOOM < 498. || size.y * BASE_ZOOM < 538.);
         if size.x > 1. && size.y > 1. && (self.zoom_pending || overflow) {
             let requested = if self.zoom_pending {
                 self.library.zoom
             } else {
-                current_zoom
+                relative
             };
             self.zoom_pending = false;
-            let zoom = requested.clamp(0.9, zoom_limit(size * current_zoom));
+            let zoom = BASE_ZOOM * requested.clamp(0.9, zoom_limit(size * current_zoom));
             if (zoom - current_zoom).abs() > 0.003 {
                 ctx.set_zoom_factor(zoom);
                 ctx.request_repaint();
@@ -505,20 +509,33 @@ impl eframe::App for App {
                     gap,
                     transport,
                 } = layout(win.size());
-                let total = if narrow { w } else { 2. * w + gap };
+                let display_w = terminal::panel_width(w, h);
+                let browser_w = if narrow {
+                    w
+                } else {
+                    (2. * w - display_w).min(810.)
+                };
+                let total = if narrow {
+                    w
+                } else {
+                    (display_w + browser_w + gap).max(740.)
+                };
                 let x = (win.center().x - total / 2.).round();
                 self.header(ui, rect(x, top - gap - 35., total, 35.), narrow);
-                let lhs = rect(x, top, w, h);
-                let rhs = if narrow {
-                    lhs
+                let display_x = if narrow {
+                    win.center().x - display_w / 2.
+                } else if self.library.flip {
+                    x + total - display_w
                 } else {
-                    rect(x + w + gap, top, w, h)
+                    x
                 };
-                let (display, browser) = if self.library.flip {
-                    (rhs, lhs)
+                let browser_x = if narrow || self.library.flip {
+                    x
                 } else {
-                    (lhs, rhs)
+                    x + total - browser_w
                 };
+                let display = rect(display_x, top, display_w, h);
+                let browser = rect(browser_x, top, browser_w, h);
                 let focus = if !narrow && self.library.animations {
                     ctx.animate_bool(Id::new("solo"), self.solo)
                 } else {
@@ -529,7 +546,8 @@ impl eframe::App for App {
                 } else {
                     (win.height() - top - gap - transport - 48.).max(h)
                 };
-                let target = rect(win.center().x - w / 2., top, w, focus_h);
+                let focus_w = terminal::panel_width(w, focus_h);
+                let target = rect(win.center().x - focus_w / 2., top, focus_w, focus_h);
                 let display = Rect::from_min_max(
                     display.min.lerp(target.min, focus),
                     display.max.lerp(target.max, focus),
@@ -1479,7 +1497,7 @@ impl App {
                 ui.label(tr("Масштаб"));
                 let screen = ui.ctx().screen_rect().size() * ui.ctx().zoom_factor();
                 let max = zoom_limit(screen);
-                let current = ui.ctx().zoom_factor();
+                let current = ui.ctx().zoom_factor() / BASE_ZOOM;
                 if ui.button("−").clicked() {
                     self.zoom_pending = true;
                     self.library.zoom = (current - 0.1).max(0.9)
@@ -1548,9 +1566,10 @@ impl App {
                 if ui.button(tr("Весь текст")).clicked() {
                     self.dialog = Some(Dialog::Lyrics)
                 }
-                if ui.button(tr("Автопоиск")).clicked() {
-                    self.library.custom_text.remove(&self.current.key());
-                    self.dirty();
+                if ui
+                    .add_enabled(!self.finder.pending, Button::new(tr("Автопоиск")))
+                    .clicked()
+                {
                     self.refresh_lyrics(true)
                 }
             });
@@ -1584,8 +1603,11 @@ impl App {
         };
         let mut close = false;
         let mut next = None;
-        let modal = Modal::new(Id::new("dialog")).show(ctx, |ui| {
-            ui.set_width(if matches!(dlg,Dialog::Replace(_)|Dialog::Import|Dialog::CacheReport){440.}else{365.});
+        let modal = Modal::new(Id::new(("dialog",std::mem::discriminant(&dlg)))).show(ctx, |ui| {
+            let width:f32=if matches!(dlg,Dialog::Replace(_)|Dialog::Import|Dialog::CacheReport|Dialog::Lyrics){440.}else{365.};
+            ui.set_width(width.min(ctx.screen_rect().width()-36.));
+            // A short previous dialog must not cap a new scroll area's height.
+            ui.set_max_height((ctx.screen_rect().height()-40.).max(150.));
             ui.spacing_mut().interact_size.y=30.;
             ui.spacing_mut().item_spacing = vec2(9., 11.);
             let title = match &dlg {
@@ -1600,24 +1622,32 @@ impl App {
                 Dialog::Delete(_) => "Удалить плейлист?",
                 Dialog::Add(_) => "Добавить в плейлист",
             };
-            ui.horizontal(|ui| {
-                ui.heading(tr(title));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.button("×").clicked() {
-                        close = true
-                    }
-                });
-            });
+            let (header,_)=ui.allocate_exact_size(vec2(ui.available_width(),32.),Sense::hover());
+            let url=match &dlg{Dialog::Unavailable(t,_)=>t.link(),_=>None};
+            let heading=tr(title);
+            let font=face(18.,true);
+            if let (Some(url),Some((prefix,word)))=(url,heading.rsplit_once(' ')){
+                let width=ui.painter().layout_no_wrap(heading.into(),font.clone(),WHITE).size().x;
+                let start=header.center()-vec2(width/2.,0.);
+                let text=ui.painter().text(start,Align2::LEFT_CENTER,format!("{prefix} "),font.clone(),WHITE);
+                let link=ui.painter().text(text.right_center(),Align2::LEFT_CENTER,word,font,self.accent());
+                let b=hit(ui,link.expand(3.)).on_hover_text(tr("Открыть трек"));
+                ui.painter().line_segment([link.left_bottom(),link.right_bottom()],Stroke::new(1_f32,if b.hovered(){WHITE}else{self.accent()}));
+                if b.clicked(){ctx.open_url(OpenUrl::new_tab(url));}
+            }else{
+                ui.painter().text(header.center(),Align2::CENTER_CENTER,heading,font,WHITE);
+            }
+            if ui.put(at(header.right_center()-vec2(15.,0.),30.,30.),Button::new("×")).clicked(){close=true;}
             ui.separator();
             ScrollArea::vertical().id_salt(("dialog-body",std::mem::discriminant(&dlg)))
-                .max_height((ctx.screen_rect().height()-105.).max(100.)).show(ui,|ui|{
+                .max_height((ctx.screen_rect().height()-105.).max(100.)).show(ui,|ui|ui.vertical_centered(|ui|{
             match &mut dlg {
                 Dialog::Import => {
                     close |= self.import_panel(ui);
                     if self.dialog.is_some(){next=self.dialog.take();close=true;}
                 }
                 Dialog::Replace(picker)=>{
-                    if let Some(t)=picker.show(ui){
+                    if let Some(t)=picker.show(ui,self.accent()){
                         picker.apply(self,t);
                         close=true;
                     }
@@ -1660,26 +1690,25 @@ impl App {
                     }
                 }
                 Dialog::Unavailable(t,reason)=>{
-                    ui.label(format!("{} — {}",t.artist,t.title));
-                    ui.label(tr(reason));
-                    if let Some(url)=t.link(){ui.hyperlink_to(tr("Открыть трек"),url);}
-                    if ui.button(tr("Сеть и диагностика")).clicked(){next=Some(Dialog::Network);close=true;}
-                    ui.horizontal(|ui|{
-                        if ui.button(tr("Повторить")).clicked(){self.start(t.clone());close=true;}
-                        if ui.button(tr("Заменить")).clicked(){
-                            next=Some(replace::Picker::alternate(t,&self.ctx));
-                            close=true;
+                    ui.label(RichText::new(format!("{} — {}",t.artist,t.title)).strong());
+                    ui.label(RichText::new(tr(reason)).color(GRAY));
+                    if let Some(action)=symbols::actions(ui,self.accent()){
+                        match action{
+                            0=>next=Some(Dialog::Network),
+                            1=>self.start(t.clone()),
+                            2=>next=Some(replace::Picker::alternate(t,&self.ctx)),
+                            _=>if self.queue.len()>1{self.step(1)},
                         }
-                        if ui.button(tr("Пропустить")).clicked(){if self.queue.len()>1{self.step(1);}close=true;}
-                    });
+                        close=true;
+                    }
                 }
                 Dialog::CacheReport=>{
                     if let Some(job)=&self.cache{
                         ScrollArea::vertical().min_scrolled_height(190.).max_height(240.).show(ui,|ui|{
                             for (t,error) in &job.failed{
-                                ui.label(format!("{} — {}",t.artist,t.title));
+                                let title=format!("{} — {}",t.artist,t.title);
+                                if let Some(url)=t.link(){ui.hyperlink_to(title,url);}else{ui.label(title);}
                                 ui.small(tr(error));
-                                if let Some(url)=t.link(){ui.hyperlink_to(tr("Открыть трек"),url);}
                             }
                         });
                         if ui.button(tr("Повторить")).clicked(){
@@ -1691,18 +1720,22 @@ impl App {
                     }
                 }
                 Dialog::Lyrics => {
-                    let title=ui.add(TextEdit::singleline(&mut self.finder.title).hint_text(tr("Название песни")).desired_width(345.).char_limit(180));
+                    let list_height=(ctx.screen_rect().height()-if self.finder.status.is_empty(){256.}else{297.}).clamp(160.,590.);
+                    let title=ui.add(TextEdit::singleline(&mut self.finder.title).hint_text(tr("Название песни")).desired_width(f32::INFINITY).char_limit(180));
                     ui.horizontal(|ui|{
-                        let artist=ui.add(TextEdit::singleline(&mut self.finder.artist).hint_text(tr("Исполнитель (необязательно)")).desired_width(231.).char_limit(150));
+                        let artist=ui.add(TextEdit::singleline(&mut self.finder.artist).hint_text(tr("Исполнитель (необязательно)")).desired_width(ui.available_width()-183.).char_limit(150));
                         if ui.add_enabled(!self.finder.pending && !self.finder.title.trim().is_empty(),Button::new(tr("Найти"))).clicked()
                             || ((title.lost_focus() || artist.lost_focus()) && ui.input(|i|i.key_pressed(Key::Enter))) {
                             self.find_words();
+                        }
+                        if ui.add_enabled(!self.finder.pending,Button::new(tr("Автопоиск"))).clicked(){
+                            self.refresh_lyrics(true);
                         }
                     });
                     if !self.finder.status.is_empty(){ui.label(tr(&self.finder.status));}
                     if !self.finder.results.is_empty(){
                         let mut pick=None;
-                        ScrollArea::vertical().id_salt("lyric_choices").max_height(280.).show(ui,|ui|{
+                        ScrollArea::vertical().id_salt("lyric_choices").min_scrolled_height(list_height+40.).max_height(list_height+40.).auto_shrink([false,false]).show(ui,|ui|{
                             for (i,c) in self.finder.results.iter().enumerate(){
                                 let kind=if c.timed{"LRC"}else{"TXT"};
                                 if ui.button(format!("{kind} · {} · {} — {}",clock(c.duration as f64),c.artist,c.title)).clicked(){pick=Some(i);}
@@ -1718,7 +1751,7 @@ impl App {
                         .lines
                         .partition_point(|s| s.0 <= pos)
                         .saturating_sub(1);
-                    ScrollArea::vertical().max_height(285.).show(ui, |ui| {
+                    ScrollArea::vertical().min_scrolled_height(list_height).max_height(list_height).auto_shrink([false,false]).show(ui, |ui| {
                         for (i, (time, line)) in self.lyrics.lines.iter().enumerate() {
                             if self.lyrics.timed {
                                 if ui
@@ -1796,7 +1829,7 @@ impl App {
                     }
                 }
             }
-            });
+            }));
         });
         if close || modal.should_close() {
             if let Dialog::Replace(picker) = &dlg {

@@ -1003,35 +1003,57 @@ pub fn lyrics(t: &Track, refresh: bool) -> Res<Lyrics> {
     };
     let cached = cache
         .as_ref()
-        .filter(|_| !refresh)
         .and_then(|path| fs::read(path).ok())
-        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-        .filter(|v| {
-            t.source != "sp"
-                || v["lrc"].is_string()
-                || v["lines"].is_array()
-                || v["match_version"] == 2
-        });
-    let v = if let Some(v) = cached {
-        v
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+    let v = if let Some(v) = cached.as_ref().filter(|v| {
+        !refresh
+            && v["match_version"] == 3
+            && (t.duration == 0
+                || v["duration"]
+                    .as_u64()
+                    .is_some_and(|d| d.abs_diff(t.duration) <= 3))
+    }) {
+        v.clone()
     } else {
         let video = if t.source == "yt" { &t.id } else { "" };
-        let mut v = yt(&[
+        let previous = if refresh {
+            cached
+                .as_ref()
+                .map(|v| {
+                    if v["lines"].is_array() {
+                        "youtube"
+                    } else {
+                        v["fingerprint"].as_str().unwrap_or("")
+                    }
+                })
+                .unwrap_or("")
+        } else {
+            ""
+        };
+        let result = yt(&[
             "lyrics",
             video,
             &t.title,
             &t.artist,
             &t.duration.to_string(),
-        ])?;
-        if v.is_object() {
-            v["match_version"] = Value::from(2);
+            previous,
+        ]);
+        match result {
+            Ok(mut v)
+                if v.get("source").is_some()
+                    && (previous.is_empty() || v["lrc"].is_string() || v["lines"].is_array()) =>
+            {
+                v["match_version"] = Value::from(3);
+                v["duration"] = Value::from(t.duration);
+                if let Some(path) = cache.filter(|_| t.duration > 0 || t.source == "yt") {
+                    let _ = fs::write(path, v.to_string());
+                }
+                v
+            }
+            _ if cached.is_some() && !refresh => cached.unwrap(),
+            Ok(_) if refresh => return Err("Другой текст не найден".into()),
+            other => other?,
         }
-        if let Some(path) =
-            cache.filter(|_| v.get("source").is_some() && (t.duration > 0 || t.source == "yt"))
-        {
-            let _ = fs::write(path, v.to_string());
-        }
-        v
     };
     let source = val(&v["source"]);
     if let Some(rows) = v["lines"].as_array() {
