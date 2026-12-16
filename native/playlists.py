@@ -124,33 +124,22 @@ def portable_shell(progress):
 
 
 def full_spotify(key, progress):
-    try:
-        return browser_playlist(key,progress)
-    except ValueError as exc:
-        if str(exc) not in ("browser","launch","spotify","incomplete") or not os.getenv("KIZ_DATA"):
-            raise
-        prior = str(exc)
+    # Never launch a user's installed browser with a new profile, including
+    # executable paths remembered by older versions.
     try:
         shell=portable_shell(progress)
     except (OSError,ValueError,requests.RequestException,zipfile.BadZipFile) as exc:
-        if prior in ("spotify","incomplete"):
-            raise ValueError(prior) from exc
         raise ValueError("engine") from exc
     progress(0,1,"read")
     return browser_playlist(key,progress,shell)
 
 
-def browser_playlist(key, progress, shell=None):
+def browser_playlist(key, progress, shell):
     # Embeds expose only a preview for long playlists; offset repeats page one.
     root = Path(__file__).resolve().parents[1]
     node = root/"tools"/("node.exe" if os.name=="nt" else "node")
     try:
-        args=[node,root/"native/spotify.cjs",key]
-        from browsers import spotify_paths
-        paths = [shell] if shell else list(spotify_paths())
-        if not paths:
-            raise ValueError("browser")
-        args.extend(paths)
+        args=[node,root/"native/spotify.cjs",key,shell]
         child = subprocess.Popen(args, stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                           creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))

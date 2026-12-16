@@ -28,7 +28,7 @@ def configure_proxy():
 
 
 def soundcloud(action, key, limit=22, quality="best", url=""):
-    from music_cache import CACHE, ENCODER, store_audio, browser_session
+    from music_cache import CACHE, ENCODER, store_audio
     from yt_dlp import YoutubeDL
     from yt_dlp.extractor.soundcloud import SoundcloudIE, SoundcloudSearchIE
     def client(options):
@@ -71,8 +71,6 @@ def soundcloud(action, key, limit=22, quality="best", url=""):
             return tracks
     if not re.fullmatch("[0-9]{1,20}",key):
         raise ValueError("Invalid track ID")
-    if session := browser_session("sc"):
-        opts["cookiesfrombrowser"] = session
     cache=CACHE
     cache.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(dir=cache) as tmp:
@@ -102,32 +100,10 @@ def soundcloud(action, key, limit=22, quality="best", url=""):
     raise ValueError("SoundCloud: нет доступной аудиодорожки")
 
 
-def check_session(service, kind):
-    from music_cache import browser_session
-    from yt_dlp import YoutubeDL
-    session = browser_session(service, kind)
-    if not session:
-        return False
-    with YoutubeDL(dict(cookiesfrombrowser=session, quiet=True, no_warnings=True,
-                        socket_timeout=8, retries=0), auto_init=False) as client:
-        if service == "yt":
-            from yt_dlp.extractor.youtube import YoutubeIE
-            return bool(YoutubeIE(client).is_authenticated)
-        from yt_dlp.extractor.soundcloud import SoundcloudIE
-        extractor = SoundcloudIE(client)
-        extractor.initialize()
-        return "Authorization" in extractor._HEADERS
-
-
 def run():
     configure_proxy()
     action, key = sys.argv[1:3]
     quality=sys.argv[3] if len(sys.argv)>3 else "best"
-    if action=="browsers":
-        from browsers import installed
-        return installed()
-    if action=="check-session":
-        return check_session(key,quality)
     if action=="spotify-track":
         from playlists import spotify_track
         t=spotify_track(key)

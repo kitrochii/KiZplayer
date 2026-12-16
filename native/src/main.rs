@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 mod app;
+mod browser;
 mod catalog;
 mod demo;
 mod equalizer;

@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "KiZplayer",
+  "version": "1.0.0",
+  "description": "Control playback in a tab opened from KiZplayer.",
+  "permissions": ["storage"],
+  "host_permissions": ["http://127.0.0.1/*", "https://www.youtube.com/*", "https://music.youtube.com/*", "https://soundcloud.com/*"],
+  "background": {"service_worker": "worker.js"},
+  "browser_specific_settings": {"gecko": {"id": "playback@kizplayer.local", "strict_min_version": "121.0"}},
+  "content_scripts": [
+    {"matches": ["http://127.0.0.1/kizplayer/*"], "js": ["connect.js"]},
+    {"matches": ["https://www.youtube.com/*", "https://music.youtube.com/*", "https://soundcloud.com/*"], "js": ["player.js"]}
+  ]
+}

@@ -23,41 +23,6 @@ class Unavailable(Exception):
     pass
 
 
-def browser_session(service, checking=None):
-    """Only use dedicated KiZplayer profiles. Never fall back to a personal profile."""
-    accounts = DATA / "accounts"
-    if service not in ("yt", "sc"):
-        return None
-    kind = checking
-    if kind is None:
-        try:
-            kind = (accounts / (service+".enabled")).read_text("ascii")
-        except FileNotFoundError:
-            if not (accounts / service / "kiz-enabled").is_file():
-                return None
-            kind = "firefox"  # 1.6.3
-        except (OSError, UnicodeError):
-            return None
-    if kind not in ("firefox","zen","chrome","chromium","edge","brave","braveorigin","vivaldi","opera"):
-        return None
-    profile = accounts / (service if kind=="firefox" else service+"-"+kind)
-    if kind in ("firefox","zen"):
-        if not (profile / "cookies.sqlite").is_file():
-            return None
-        kind = "firefox"
-    else:
-        if kind == "braveorigin":
-            kind = "brave"
-        if not (profile / "Local State").is_file():
-            return None
-        # yt-dlp expects a Chromium profile directory, not the user-data root.
-        if kind != "opera":
-            profile = profile / "Default"
-            if not profile.is_dir():
-                return None
-    return kind, str(profile.absolute())
-
-
 def store_audio(path, stem, quality):
     """Keep compatible originals; convert Opus and cap new cache entries when requested."""
     if path.suffix not in (".m4a",".mp3") or quality in ("64","96"):
@@ -103,8 +68,6 @@ def download(video, quality=None):
                     "-o", "track.%(ext)s", "https://www.youtube.com/watch?v=" + video]
             if ENCODER.is_file():
                 args[4:4]=["--ffmpeg-location",str(ENCODER)]
-            if session := browser_session("yt"):
-                args[4:4]=["--cookies-from-browser", ":".join(session)]
             if quality in ("64","96"):
                 args[4:4]=["-S","abr:"+quality]
             result = subprocess.run(args, cwd=tmp, env=env, capture_output=True, timeout=85,

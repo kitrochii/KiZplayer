@@ -4,6 +4,7 @@ use std::{fs::File, path::Path, time::Duration};
 
 #[derive(Default)]
 pub struct Deck {
+    pub tab: Option<crate::browser::Tab>,
     stream: Option<OutputStream>,
     pub sink: Option<Sink>,
     pub duration: f64,
@@ -37,10 +38,14 @@ impl Deck {
         Ok(())
     }
     pub fn stop(&mut self) {
+        self.tab = None;
         self.spectrum.reset();
         if let Some(s) = self.sink.take() {
             s.stop()
         }
+    }
+    pub fn active(&self) -> bool {
+        self.sink.is_some() || self.tab.as_ref().is_some_and(|t| t.connected)
     }
     pub fn seek(&self, time: f64) -> bool {
         self.sink

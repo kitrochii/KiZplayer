@@ -14,7 +14,7 @@ root = Path(__file__).resolve().parents[1]
 dist = root / "dist"
 base = dist / "KiZplayer"
 cache = dist / "downloads"
-archive = dist / "KiZplayer-1.6.4-windows-x64.zip"
+archive = dist / "KiZplayer-1.6.5-windows-x64.zip"
 
 
 def digest(path):
@@ -89,7 +89,7 @@ def package():
     (base/"KiZplayer-DX12.cmd").write_text(
         (root/"packaging/KiZplayer-DX12.cmd").read_text("ascii"), encoding="ascii", newline="\r\n")
     shutil.rmtree(base / "media_lib/bin", ignore_errors=True)
-    for old in ("drive.py","google-desktop.json"):
+    for old in ("drive.py","google-desktop.json","browsers.py"):
         (base/"native"/old).unlink(missing_ok=True)
     desktop = root / "native/telegram-api.json"
     target = base / "native/telegram-api.json"
@@ -97,8 +97,8 @@ def package():
         shutil.copyfile(desktop,target)
     else:
         target.unlink(missing_ok=True)
-    (base/"portable.txt").write_text("1.6.4",encoding="ascii")
-    for filename in ["KiZplayer.exe","native/spotify.cjs","native/youtube.py","native/sources.py","native/services.py","native/playlists.py","native/browsers.py","native/cloud.py","native/update.py","live.py","music_cache.py","RELEASE.md","packaging/NOTICE.txt"]:
+    (base/"portable.txt").write_text("1.6.5",encoding="ascii")
+    for filename in ["KiZplayer.exe","native/spotify.cjs","native/youtube.py","native/sources.py","native/services.py","native/playlists.py","native/bridge.py","native/cloud.py","native/update.py","live.py","music_cache.py","RELEASE.md","packaging/NOTICE.txt"]:
         dest = base / ("NOTICE.txt" if filename.startswith("packaging/") else filename)
         shutil.copyfile(binary if filename=="KiZplayer.exe" else root / filename,dest)
     with zipfile.ZipFile(archive,"w",compression=zipfile.ZIP_DEFLATED,compresslevel=6) as z:

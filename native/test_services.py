@@ -14,54 +14,43 @@ import cloud
 
 
 class ServiceTests(unittest.TestCase):
-    def test_browser_sessions_are_opt_in_and_per_service(self):
-        import music_cache
-        with tempfile.TemporaryDirectory() as tmp, patch.object(music_cache, "DATA", Path(tmp)):
-            profile = Path(tmp) / "accounts" / "yt"
-            profile.mkdir(parents=True)
-            (profile / "cookies.sqlite").touch()
-            self.assertIsNone(music_cache.browser_session("yt"))
-            marker = profile / "kiz-enabled"
-            marker.touch()
-            self.assertEqual(music_cache.browser_session("yt"), ("firefox",str(profile)))
-            self.assertIsNone(music_cache.browser_session("sc"))
-            marker.unlink()
-            self.assertIsNone(music_cache.browser_session("yt"))
-            active = profile.parent/"yt.enabled"
-            for kind in ("zen", "brave", "edge", "chrome"):
-                path = profile.parent/("yt-"+kind)
-                path.mkdir()
-                (path/("cookies.sqlite" if kind=="zen" else "Local State")).touch()
-                active.write_text(kind)
-                if kind!="zen":
-                    path = path/"Default"
-                    path.mkdir()
-                self.assertEqual(music_cache.browser_session("yt"),
-                                 ("firefox" if kind=="zen" else kind,str(path)))
-            active.write_text("../outside")
-            self.assertIsNone(music_cache.browser_session("yt"))
+    def test_playback_bridge(self):
+        import json, http.client
+        from bridge import Bridge
+        with Bridge("https://www.youtube.com/watch?v=abcdefghijk") as server:
+            def post(state, path=None, headers=None):
+                conn = http.client.HTTPConnection(server.host, timeout=3)
+                conn.request("POST",path or server.path,json.dumps(state),
+                             headers if headers is not None else {"X-KiZplayer":"1"})
+                server.handle_request()
+                response = conn.getresponse()
+                body = response.read()
+                conn.close()
+                return response.status,body
+            ready = {"status":"ready"}
+            self.assertEqual(post(ready,headers={})[0],403)
+            self.assertEqual(post(ready,path="/kizplayer/wrong")[0],403)
+            self.assertEqual(post(ready,headers={"X-KiZplayer":"1","Host":"invalid.test"})[0],403)
+            self.assertEqual(json.loads(post(ready)[1]),{"target":server.target})
+            self.assertEqual(post({"status":"playing","pos":float("inf")})[0],400)
+            server.commands.update(seek=14,volume=.42)
+            with patch("builtins.print") as output:
+                status,body = post({"status":"paused","pos":0,"duration":50,"extra":"private"})
+                self.assertEqual(status,200)
+                self.assertEqual(json.loads(body),{"play":True,"seek":14,"volume":.42})
+                self.assertNotIn("private",output.call_args.args[0])
+                self.assertEqual(json.loads(post({"status":"playing","pos":14})[1]),{})
+                self.assertEqual(json.loads(post({"status":"ended"})[1]),{"stop":True})
+            self.assertTrue(server.done)
 
-    def test_spotify_skips_gecko_and_deduplicates_browsers(self):
-        import browsers
-        with tempfile.TemporaryDirectory() as tmp:
-            paths = [Path(tmp)/name for name in ("zen.exe","firefox.exe","brave.exe","msedge.exe")]
-            for path in paths:
-                path.touch()
-            detected = [dict(kind=browsers.describe(p)[0],path=str(p)) for p in paths]
-            with patch.dict(os.environ,KIZ_DATA=tmp,KIZ_SPOTIFY_BROWSER=str(paths[3])), \
-                 patch.object(browsers,"installed",return_value=detected):
-                self.assertEqual(list(browsers.spotify_paths()), [paths[3],paths[2]])
-                paths[3].unlink()
-                self.assertEqual(list(browsers.spotify_paths()), [paths[2]])
-
-    def test_browser_failure_retries_with_portable_engine(self):
+    def test_spotify_only_uses_portable_engine(self):
         calls=Mock()
-        with patch.dict(os.environ,KIZ_DATA="test"), \
+        with patch.dict(os.environ,KIZ_DATA="test",KIZ_SPOTIFY_BROWSER="personal-browser"), \
              patch.object(playlists,"portable_shell",return_value="engine") as engine, \
-             patch.object(playlists,"browser_playlist",side_effect=[ValueError("launch"),("list",[])]) as read:
+             patch.object(playlists,"browser_playlist",return_value=("list",[])) as read:
             self.assertEqual(playlists.full_spotify("key",calls),("list",[]))
             engine.assert_called_once_with(calls)
-            read.assert_called_with("key",calls,"engine")
+            read.assert_called_once_with("key",calls,"engine")
 
     def test_spotify_track_never_starts_browser(self):
         import json

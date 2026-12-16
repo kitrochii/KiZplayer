@@ -31,7 +31,7 @@ struct LocalSession {
     position: f64,
 }
 pub enum Dialog {
-    Accounts(Box<crate::ui::accounts::Accounts>),
+    Accounts,
     Replace(Box<crate::ui::replace::Picker>),
     Network,
     Unavailable(Track, String),
@@ -568,12 +568,18 @@ impl App {
         });
     }
     pub fn playing(&self) -> bool {
+        if let Some(tab) = &self.deck.tab {
+            return tab.playing;
+        }
         self.deck
             .sink
             .as_ref()
             .is_some_and(|s| !s.is_paused() && !s.empty())
     }
     pub fn pos(&self) -> f64 {
+        if let Some(tab) = &self.deck.tab {
+            return tab.pos;
+        }
         self.deck
             .sink
             .as_ref()
@@ -582,11 +588,14 @@ impl App {
     }
     pub fn toggle(&mut self) {
         if self.busy {
+            self.deck.tab = None;
             self.audio_id += 1;
             self.busy = false;
             return;
         }
-        if let Some(s) = &self.deck.sink {
+        if let Some(tab) = &mut self.deck.tab {
+            tab.toggle();
+        } else if let Some(s) = &self.deck.sink {
             if s.is_paused() {
                 s.play()
             } else {
@@ -600,7 +609,9 @@ impl App {
     }
     pub fn seek(&mut self, pos: f64) {
         let time = pos.clamp(0., self.deck.duration);
-        if self.deck.sink.is_none() && self.deck.duration > 0. {
+        if let Some(tab) = &mut self.deck.tab {
+            tab.seek(time);
+        } else if self.deck.sink.is_none() && self.deck.duration > 0. {
             self.resume = time;
         } else if !self.deck.seek(time) {
             self.notify("Сначала запустите трек")
@@ -651,6 +662,9 @@ impl App {
             self.stored_volume = self.library.volume;
         }
         self.library.volume = (v.clamp(0., 1.) * 100.).round() / 100.;
+        if let Some(tab) = &mut self.deck.tab {
+            tab.volume(self.library.volume);
+        }
         if let Some(s) = &self.deck.sink {
             s.set_volume(self.library.volume)
         }
@@ -697,7 +711,66 @@ impl App {
         self.cache = None;
         self.notify(msg)
     }
+    pub fn browser_play(&mut self) -> bool {
+        let Some(url) = crate::browser::target(&self.current) else {
+            return false;
+        };
+        let pos = self.pos();
+        let Ok(tab) = crate::browser::Tab::open(self.ctx.clone(), url, pos, self.library.volume)
+        else {
+            self.notify("Не удалось запустить связь с браузером");
+            return false;
+        };
+        self.audio_id += 1;
+        self.deck.stop();
+        self.deck.tab = Some(tab);
+        self.busy = true;
+        self.error.clear();
+        true
+    }
+    fn poll_tab(&mut self) {
+        use crate::browser::Status;
+        let Some(tab) = &mut self.deck.tab else {
+            return;
+        };
+        match tab.poll(&self.ctx, &mut self.deck.duration) {
+            Status::Active => {
+                if self.busy && tab.connected {
+                    self.busy = false;
+                    self.resume = 0.;
+                    self.presence.invalidate();
+                    if !tab.playing {
+                        self.notify("Если звук не начался, нажмите ▶ во вкладке сайта");
+                    }
+                }
+            }
+            Status::Ended => {
+                self.busy = false;
+                self.deck.stop();
+                self.advance(1, true);
+            }
+            Status::Lost => {
+                let connected = tab.connected;
+                let attached = tab.attached;
+                self.resume = tab.pos;
+                self.busy = false;
+                self.deck.stop();
+                if !attached {
+                    self.library.browser_fallback = false;
+                    self.dirty();
+                }
+                self.notify(if connected {
+                    "Связь с вкладкой прервана"
+                } else if attached {
+                    "Сайт не начал воспроизведение. Проверьте вход и нажмите ▶ во вкладке."
+                } else {
+                    "Нет связи с расширением KiZplayer"
+                });
+            }
+        }
+    }
     pub fn update(&mut self) {
+        self.poll_tab();
         self.updates.poll(&self.ctx, self.library.auto_update);
         while let Ok(event) = self.rx.try_recv() {
             match event {
@@ -764,6 +837,13 @@ impl App {
                             self.dirty()
                         }
                         Err(msg) => {
+                            if self.library.browser_fallback
+                                && msg != "Нет устройства воспроизведения"
+                                && self.current.cached().is_none()
+                                && self.browser_play()
+                            {
+                                continue;
+                            }
                             if self.automatic
                                 && self.current.source == "sp"
                                 && self.skipped < 2

@@ -1,7 +1,7 @@
 use crate::lang::tr;
 use crate::{app::*, catalog::*};
 use eframe::egui::{self, Color32 as C, *};
-pub(crate) mod accounts;
+mod accounts;
 pub(crate) mod export;
 pub(crate) mod replace;
 mod symbols;
@@ -751,7 +751,7 @@ impl App {
             )
         };
         if sign_in {
-            self.dialog = Some(accounts::open(ui.ctx()));
+            self.dialog = Some(Dialog::Accounts);
         }
         if narrow {
             if let Some(i) = tabs(
@@ -1114,7 +1114,7 @@ impl App {
                     }
                     if button.clicked() {
                         self.select_queue(tracks.clone(), i);
-                        if on && self.deck.sink.is_some() {
+                        if on && self.deck.active() {
                             self.toggle()
                         } else {
                             self.start(t.clone())
@@ -1194,7 +1194,13 @@ impl App {
                 ui.ctx().open_url(OpenUrl::new_tab(link))
             }
         }
-        let artist = if self.busy {
+        let artist = if self.deck.tab.is_some() {
+            tr(if self.busy {
+                "Ожидание вкладки…"
+            } else {
+                "Звук в браузере"
+            })
+        } else if self.busy {
             tr("Загрузка…")
         } else {
             &t.artist
@@ -1552,7 +1558,7 @@ impl App {
                     self.dialog = Some(Dialog::Network)
                 }
                 if ui.button(tr("Вход через браузер")).clicked() {
-                    self.dialog = Some(accounts::open(ui.ctx()));
+                    self.dialog = Some(Dialog::Accounts);
                 }
             });
             ui.separator();
@@ -1676,7 +1682,7 @@ impl App {
         let mut close = false;
         let mut next = None;
         let modal = Modal::new(Id::new(("dialog",std::mem::discriminant(&dlg)))).show(ctx, |ui| {
-            let width:f32=if matches!(dlg,Dialog::Replace(_)|Dialog::Import|Dialog::CacheReport|Dialog::Lyrics|Dialog::Accounts(_)){440.}else{365.};
+            let width:f32=if matches!(dlg,Dialog::Replace(_)|Dialog::Import|Dialog::CacheReport|Dialog::Lyrics|Dialog::Accounts){440.}else{365.};
             ui.set_width(width.min(ctx.screen_rect().width()-36.));
             // A short previous dialog must not cap a new scroll area's height.
             ui.set_max_height((ctx.screen_rect().height()-40.).max(150.));
@@ -1685,7 +1691,7 @@ impl App {
             let title = match &dlg {
                 Dialog::Replace(_)=>"Заменить трек",
                 Dialog::Network=>"Сеть и диагностика",
-                Dialog::Accounts(_)=>"Вход через браузер",
+                Dialog::Accounts=>"Вход через браузер",
                 Dialog::Unavailable(..)=>"Не удалось загрузить трек",
                 Dialog::CacheReport=>"Ошибки загрузки",
                 Dialog::Import => "Импорт по ссылке",
@@ -1715,7 +1721,7 @@ impl App {
             ScrollArea::vertical().id_salt(("dialog-body",std::mem::discriminant(&dlg)))
                 .max_height((ctx.screen_rect().height()-105.).max(100.)).show(ui,|ui|ui.vertical_centered(|ui|{
             match &mut dlg {
-                Dialog::Accounts(accounts)=>accounts.show(ui),
+                Dialog::Accounts=>close |= self.accounts_panel(ui),
                 Dialog::Import => {
                     close |= self.import_panel(ui);
                     if self.dialog.is_some(){next=self.dialog.take();close=true;}
@@ -1766,8 +1772,8 @@ impl App {
                 Dialog::Unavailable(t,reason)=>{
                     ui.label(RichText::new(format!("{} — {}",t.artist,t.title)).strong());
                     ui.label(RichText::new(tr(reason)).color(GRAY));
-                    if reason == explanation("login") && ui.button(tr("Вход через браузер")).clicked(){
-                        next=Some(accounts::open(ctx));close=true;
+                    if crate::browser::target(t).is_some() && ui.button(tr("Вход через браузер")).clicked(){
+                        next=Some(Dialog::Accounts);close=true;
                     }
                     if let Some(action)=symbols::actions(ui,self.accent()){
                         match action{
