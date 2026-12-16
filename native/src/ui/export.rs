@@ -25,11 +25,48 @@ const FORMATS: [(&str, u32); 4] = [
     ("9:16", 1280),
     ("1:1", 720),
 ];
-const SKY: [u8; 3] = [197, 219, 255];
-const EDGE: [u8; 3] = [55, 82, 110];
 const DARK: [u8; 3] = [0; 3];
-const DIM: [u8; 3] = [135, 155, 182];
-const WHITE_TEXT: [u8; 3] = [245, 246, 255];
+
+struct Palette {
+    accent: [u8; 3],
+    edge: [u8; 3],
+    dim: [u8; 3],
+    text: [u8; 3],
+}
+
+impl Palette {
+    fn new(theme: C, art: Option<&image::RgbaImage>) -> Self {
+        let mut accent = [theme.r(), theme.g(), theme.b()];
+        if let Some(art) = art {
+            // Vote by hue so light and dark shades of one color reinforce each other.
+            let mut bins = [[0f32; 4]; 24];
+            for pixel in art.pixels().step_by((art.len() / 4 / 12000).max(1)) {
+                let [r, g, b, a] = pixel.0;
+                let hsv = egui::ecolor::Hsva::from_rgb([r, g, b].map(|v| v as f32 / 255.));
+                let weight = hsv.s * hsv.v * a as f32 / 255.;
+                if weight < 0.1 {
+                    continue;
+                }
+                let bin = &mut bins[((hsv.h * 24.).round() as usize) % 24];
+                bin[0] += weight;
+                for (sum, v) in bin[1..].iter_mut().zip([r, g, b]) {
+                    *sum += weight * v as f32;
+                }
+            }
+            let best = bins.iter().max_by(|a, b| a[0].total_cmp(&b[0])).unwrap();
+            if best[0] > 0. {
+                let peak = best[1..].iter().copied().fold(0., f32::max);
+                accent = std::array::from_fn(|i| (115. + 140. * best[i + 1] / peak) as u8);
+            }
+        }
+        Self {
+            accent,
+            edge: accent.map(|v| (v as f32 * 0.52) as u8),
+            dim: accent.map(|v| (v as f32 * 0.55 + 53.) as u8),
+            text: accent.map(|v| 170 + v / 3),
+        }
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct Export {
@@ -79,6 +116,15 @@ impl App {
                 ui.selectable_value(&mut self.export.format, i, tr(name));
             }
         });
+        if ui
+            .checkbox(
+                &mut self.library.adaptive_export,
+                tr("Адаптивные цвета по обложке"),
+            )
+            .changed()
+        {
+            self.dirty();
+        }
         let track = self.current.clone();
         let ready = track.cached().filter(|p| p.is_file());
         let disabled = if matches!(track.source.as_str(), "it" | "dz") {
@@ -122,6 +168,12 @@ impl App {
                     self.export.progress.store(0, Ordering::Relaxed);
                     self.export.running = Some(rx);
                     let job = Job {
+                        colors: Palette::new(
+                            self.accent(),
+                            self.library
+                                .adaptive_export
+                                .then(|| &self.art_data[&track.key()]),
+                        ),
                         audio,
                         out,
                         title,
@@ -158,11 +210,28 @@ impl App {
 mod tests {
     use super::*;
     #[test]
+    fn cover_colors() {
+        let mut art = image::RgbaImage::from_pixel(20, 20, image::Rgba([90, 90, 90, 255]));
+        let theme = ACCENTS[5];
+        assert_eq!(
+            Palette::new(theme, Some(&art)).edge,
+            Palette::new(theme, None).edge
+        );
+        for pixel in art.pixels_mut().take(200) {
+            pixel.0 = [90, 5, 15, 255];
+        }
+        art.put_pixel(19, 19, image::Rgba([0, 255, 255, 255]));
+        let p = Palette::new(theme, Some(&art));
+        assert!(p.edge[0] > p.edge[1] && p.text[0] > p.text[1]);
+        assert!(p.text.iter().all(|v| *v >= 200));
+    }
+    #[test]
     #[ignore = "renders selected fixture with local FFmpeg"]
     fn render_mp4() {
         let t = Library::read().last;
         let path = std::env::temp_dir().join("opencode/kiz-check.mp4");
         let job = Job {
+            colors: Palette::new(ACCENTS[1], None),
             audio: audio(&t).unwrap(),
             out: path.clone(),
             title: format!("{} — {}", t.artist, t.title),
@@ -184,6 +253,7 @@ mod tests {
 }
 
 struct Job {
+    colors: Palette,
     audio: PathBuf,
     out: PathBuf,
     title: String,
@@ -206,12 +276,12 @@ fn block(canvas: &mut RgbImage, x: u32, y: u32, w: u32, h: u32, color: [u8; 3]) 
         }
     }
 }
-fn border(img: &mut RgbImage, left: u32, top: u32, w: u32, h: u32) {
+fn border(img: &mut RgbImage, left: u32, top: u32, w: u32, h: u32, edge: [u8; 3]) {
     for y in [top, top + h - 2] {
-        block(img, left + 4, y, w - 8, 2, EDGE)
+        block(img, left + 4, y, w - 8, 2, edge)
     }
     for x in [left, left + w - 2] {
-        block(img, x, top + 3, 2, h - 6, EDGE)
+        block(img, x, top + 3, 2, h - 6, edge)
     }
 }
 fn text(img: &mut RgbImage, font: &FontArc, s: &str, center: f32, y: f32, sz: f32, color: [u8; 3]) {
@@ -279,10 +349,18 @@ impl Job {
         let ih = (side as f32 * 0.226) as u32;
         let sz = side as f32 * 0.036;
         for (top, height, label) in [(y, side, "COVER"), (ly, lh, "LYRICS"), (info, ih, "")] {
-            border(&mut canvas, left, top, side, height);
+            border(&mut canvas, left, top, side, height, self.colors.edge);
             if self.captions && !label.is_empty() {
                 block(&mut canvas, 302, top - 2, 116, 6, DARK);
-                text(&mut canvas, &font, label, 360., top as f32, sz, SKY)
+                text(
+                    &mut canvas,
+                    &font,
+                    label,
+                    360.,
+                    top as f32,
+                    sz,
+                    self.colors.accent,
+                )
             }
         }
         let pixels = raster(&self.art, self.style, self.density.clamp(22, 94));
@@ -308,7 +386,7 @@ impl Job {
             360.,
             info as f32 + sz,
             title_size,
-            WHITE_TEXT,
+            self.colors.text,
         );
         text(
             &mut canvas,
@@ -317,7 +395,7 @@ impl Job {
             360.,
             (info + ih) as f32 - sz * 0.8,
             sz * 0.87,
-            SKY,
+            self.colors.accent,
         );
         let mut process = encoder()
             .args([
@@ -396,7 +474,14 @@ impl Job {
             );
             for (i, level) in levels.iter().enumerate() {
                 let n = (level * bh as f32).max(2.) as u32;
-                block(&mut canvas, start + i as u32 * bw, base - n, bw, n, SKY)
+                block(
+                    &mut canvas,
+                    start + i as u32 * bw,
+                    base - n,
+                    bw,
+                    n,
+                    self.colors.accent,
+                )
             }
             text(
                 &mut canvas,
@@ -405,7 +490,7 @@ impl Job {
                 360.,
                 base as f32 + sz * 0.6,
                 sz * 0.94,
-                SKY,
+                self.colors.accent,
             );
             block(&mut canvas, left + 3, ly + 14, side - 6, lh - 18, DARK);
             self.draw_words(&mut canvas, &font, t, duration, ly, lh, side, sz);
@@ -485,7 +570,11 @@ impl Job {
                     cx,
                     y,
                     sz,
-                    if i == current { WHITE_TEXT } else { DIM },
+                    if i == current {
+                        self.colors.text
+                    } else {
+                        self.colors.dim
+                    },
                 );
                 if i == current && k == 0 && t.fract() < 0.74 {
                     block(
@@ -494,7 +583,7 @@ impl Job {
                         (y - sz * 0.5) as u32,
                         (sz * 0.42) as u32,
                         sz as u32,
-                        SKY,
+                        self.colors.accent,
                     )
                 }
                 y -= sz * 1.14;

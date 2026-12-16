@@ -14,6 +14,20 @@ import cloud
 
 
 class ServiceTests(unittest.TestCase):
+    def test_browser_sessions_are_opt_in_and_per_service(self):
+        import music_cache
+        with tempfile.TemporaryDirectory() as tmp, patch.object(music_cache, "DATA", Path(tmp)):
+            profile = Path(tmp) / "accounts" / "yt"
+            profile.mkdir(parents=True)
+            (profile / "cookies.sqlite").touch()
+            self.assertIsNone(music_cache.browser_session("yt"))
+            marker = profile / "kiz-enabled"
+            marker.touch()
+            self.assertEqual(music_cache.browser_session("yt"), str(profile))
+            self.assertIsNone(music_cache.browser_session("sc"))
+            marker.unlink()
+            self.assertIsNone(music_cache.browser_session("yt"))
+
     def test_browser_failure_retries_with_portable_engine(self):
         calls=Mock()
         with patch.dict(os.environ,KIZ_DATA="test"), \

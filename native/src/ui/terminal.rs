@@ -10,9 +10,13 @@ fn info_height(h: f32) -> f32 {
 fn compact(h: f32) -> bool {
     h < 425.
 }
-pub(super) fn panel_width(limit: f32, h: f32) -> f32 {
+pub(super) fn panel_width(limit: f32, h: f32, hidden: bool) -> f32 {
     let remaining = h - 2. * PAD - info_height(h) - 13.;
-    let width = if compact(h) {
+    let width = if hidden && h < 320. {
+        2. * (h - 2. * PAD) + 13.
+    } else if hidden {
+        remaining.max(245.)
+    } else if compact(h) {
         (remaining * 2.6 + 10.).max(330.)
     } else {
         remaining - (h * 0.16).max(69.) - 13.
@@ -212,8 +216,30 @@ impl App {
         let outer = screen.shrink(INSET);
         let width = outer.width();
         let text_size = (width * 0.036).clamp(12.5, 14.);
-        let info = rect(outer.left(), outer.bottom() - info_h, width, info_h);
-        let (cover, lyric) = if compact {
+        let mut info = rect(outer.left(), outer.bottom() - info_h, width, info_h);
+        let (cover, lyric) = if self.library.hide_lyrics && h < 320. {
+            let side = outer.height().min((width - 13.) / 2.);
+            info = rect(
+                outer.left() + side + 13.,
+                outer.top(),
+                width - side - 13.,
+                outer.height(),
+            );
+            (
+                rect(outer.left(), outer.top(), side, outer.height()),
+                Rect::NOTHING,
+            )
+        } else if self.library.hide_lyrics {
+            (
+                rect(
+                    outer.left(),
+                    outer.top(),
+                    width,
+                    info.top() - outer.top() - 13.,
+                ),
+                Rect::NOTHING,
+            )
+        } else if compact {
             let height = info.top() - outer.top() - 13.;
             let side = height.min(width - 150.);
             (
@@ -244,22 +270,49 @@ impl App {
         );
         let size = (cover.height() - 13.).min(cover.width() - 13.);
         self.artwork(ui, at(cover.center(), size, size));
-        frame(
-            ui,
-            lyric,
-            if self.library.captions { "LYRICS" } else { "" },
-            text_size,
-            a,
-        );
-        // Timed lines retain their own seek targets above the background.
-        if hit(ui, lyric.expand(3.))
-            .on_hover_text(tr("Открыть управление текстом"))
-            .clicked()
-        {
-            self.dialog = Some(Dialog::Lyrics);
+        if !self.library.hide_lyrics {
+            frame(
+                ui,
+                lyric,
+                if self.library.captions { "LYRICS" } else { "" },
+                text_size,
+                a,
+            );
+            // Timed lines retain their own seek targets above the background.
+            if hit(ui, lyric.expand(3.))
+                .on_hover_text(tr("Открыть управление текстом"))
+                .clicked()
+            {
+                self.dialog = Some(Dialog::Lyrics);
+            }
+            self.terminal_lines(ui, lyric.shrink2(vec2(8., 6.)), text_size);
         }
-        self.terminal_lines(ui, lyric.shrink2(vec2(8., 6.)), text_size);
+        let anchor = if cover.width() < 150. {
+            cover.center_bottom()
+        } else {
+            cover.right_top() - vec2(30., 0.)
+        };
+        let toggle = at(anchor, 42., 15.);
+        let hidden = self.library.hide_lyrics;
+        let button = hit(ui, toggle).on_hover_text(tr(if hidden {
+            "Показать текст"
+        } else {
+            "Скрыть текст в плеере"
+        }));
+        fill(ui, toggle, 0, shade(a, 3, 0.064));
+        ui.painter().text(
+            toggle.center(),
+            Align2::CENTER_CENTER,
+            if hidden { "+ LRC" } else { "− LRC" },
+            mono(11., true),
+            if button.hovered() { WHITE } else { a },
+        );
+        if button.clicked() {
+            self.library.hide_lyrics = !hidden;
+            self.dirty();
+        }
         frame(ui, info, "", text_size, a);
+        let width = info.width();
         let title = format!("{} — {}", self.current.artist, self.current.title);
         let title_size = text_size
             .min((width - 12.) / (title.chars().count().max(1) as f32 * 0.56))

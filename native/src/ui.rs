@@ -1,6 +1,7 @@
 use crate::lang::tr;
 use crate::{app::*, catalog::*};
 use eframe::egui::{self, Color32 as C, *};
+mod accounts;
 pub(crate) mod export;
 pub(crate) mod replace;
 mod symbols;
@@ -509,7 +510,7 @@ impl eframe::App for App {
                     gap,
                     transport,
                 } = layout(win.size());
-                let display_w = terminal::panel_width(w, h);
+                let display_w = terminal::panel_width(w, h, self.library.hide_lyrics);
                 let browser_w = if narrow {
                     w
                 } else {
@@ -546,7 +547,7 @@ impl eframe::App for App {
                 } else {
                     (win.height() - top - gap - transport - 48.).max(h)
                 };
-                let focus_w = terminal::panel_width(w, focus_h);
+                let focus_w = terminal::panel_width(w, focus_h, self.library.hide_lyrics);
                 let target = rect(win.center().x - focus_w / 2., top, focus_w, focus_h);
                 let display = Rect::from_min_max(
                     display.min.lerp(target.min, focus),
@@ -1327,18 +1328,30 @@ impl App {
                 if self.library.volume == 0. {
                     self.volume(self.stored_volume)
                 } else {
-                    self.stored_volume = self.library.volume;
                     self.volume(0.)
                 }
             }
             if let Some(v) = slider(
                 ui,
-                rect(end - 110., y - 12., 69., 24.),
+                rect(end - 110., y + 3., 69., 22.),
                 self.library.volume,
                 a,
                 true,
             ) {
                 self.volume(v)
+            }
+            let mut percent = (self.library.volume * 100.).round() as u8;
+            let value = ui
+                .put(
+                    rect(end - 104., y - 23., 57., 23.),
+                    DragValue::new(&mut percent)
+                        .range(0..=100)
+                        .speed(1.)
+                        .suffix("%"),
+                )
+                .on_hover_text(tr("Громкость · нажмите для ввода или тяните"));
+            if value.changed() {
+                self.volume(percent as f32 / 100.);
             }
         }
         if tool(
@@ -1489,6 +1502,7 @@ impl App {
             if ui.button(tr("Сеть и диагностика")).clicked() {
                 self.dialog = Some(Dialog::Network)
             }
+            self.browser_accounts(ui);
             ui.separator();
             self.export_panel(ui);
             ui.checkbox(&mut self.library.captions, tr("Подписи COVER и LYRICS"));
@@ -1546,6 +1560,12 @@ impl App {
             });
             ui.separator();
             ui.heading(tr("Текст"));
+            if ui
+                .checkbox(&mut self.library.hide_lyrics, tr("Скрыть текст в плеере"))
+                .changed()
+            {
+                self.dirty();
+            }
             ui.horizontal_wrapped(|ui| {
                 for (i, s) in ["По буквам", "По словам", "Целиком"].iter().enumerate()
                 {

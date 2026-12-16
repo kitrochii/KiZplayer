@@ -10,7 +10,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 BASE = Path(os.environ.get("LOCALAPPDATA") or os.environ.get("XDG_DATA_HOME") or Path.home()/".local/share")
-CACHE = Path(os.environ.get("KIZ_DATA", BASE/"KiZplayer")) / "Music"
+DATA = Path(os.environ.get("KIZ_DATA", BASE/"KiZplayer"))
+CACHE = DATA / "Music"
 ENCODER = ROOT / "tools" / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg")
 NODE = ROOT / "tools" / ("node.exe" if os.name == "nt" else "node")
 TYPES = {"webm": "audio/webm", "m4a": "audio/mp4"}
@@ -20,6 +21,12 @@ SLOTS = threading.BoundedSemaphore(2)
 
 class Unavailable(Exception):
     pass
+
+
+def browser_session(service):
+    profile = DATA / "accounts" / service
+    if (profile / "kiz-enabled").is_file() and (profile / "cookies.sqlite").is_file():
+        return str(profile.absolute())
 
 
 def store_audio(path, stem, quality):
@@ -67,6 +74,8 @@ def download(video, quality=None):
                     "-o", "track.%(ext)s", "https://www.youtube.com/watch?v=" + video]
             if ENCODER.is_file():
                 args[4:4]=["--ffmpeg-location",str(ENCODER)]
+            if profile := browser_session("yt"):
+                args[4:4]=["--cookies-from-browser", "firefox:"+profile]
             if quality in ("64","96"):
                 args[4:4]=["-S","abr:"+quality]
             result = subprocess.run(args, cwd=tmp, env=env, capture_output=True, timeout=85,

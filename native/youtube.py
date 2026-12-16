@@ -28,7 +28,7 @@ def configure_proxy():
 
 
 def soundcloud(action, key, limit=22, quality="best", url=""):
-    from music_cache import CACHE, ENCODER, store_audio
+    from music_cache import CACHE, ENCODER, store_audio, browser_session
     from yt_dlp import YoutubeDL
     from yt_dlp.extractor.soundcloud import SoundcloudIE, SoundcloudSearchIE
     def client(options):
@@ -71,6 +71,8 @@ def soundcloud(action, key, limit=22, quality="best", url=""):
             return tracks
     if not re.fullmatch("[0-9]{1,20}",key):
         raise ValueError("Invalid track ID")
+    if profile := browser_session("sc"):
+        opts["cookiesfrombrowser"] = ("firefox", profile)
     cache=CACHE
     cache.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(dir=cache) as tmp:

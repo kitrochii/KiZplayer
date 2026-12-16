@@ -646,7 +646,10 @@ impl App {
         }
     }
     pub fn volume(&mut self, v: f32) {
-        self.library.volume = v.clamp(0., 1.);
+        if v <= 0. && self.library.volume > 0. {
+            self.stored_volume = self.library.volume;
+        }
+        self.library.volume = (v.clamp(0., 1.) * 100.).round() / 100.;
         if let Some(s) = &self.deck.sink {
             s.set_volume(self.library.volume)
         }
