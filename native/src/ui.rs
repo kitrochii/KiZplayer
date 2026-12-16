@@ -1,7 +1,7 @@
 use crate::lang::tr;
 use crate::{app::*, catalog::*};
 use eframe::egui::{self, Color32 as C, *};
-mod accounts;
+pub(crate) mod accounts;
 pub(crate) mod export;
 pub(crate) mod replace;
 mod symbols;
@@ -547,7 +547,11 @@ impl eframe::App for App {
                 } else {
                     (win.height() - top - gap - transport - 48.).max(h)
                 };
-                let focus_w = terminal::panel_width(w, focus_h, self.library.hide_lyrics);
+                let focus_w = if self.library.hide_lyrics {
+                    terminal::panel_width(w, focus_h, true)
+                } else {
+                    total
+                };
                 let target = rect(win.center().x - focus_w / 2., top, focus_w, focus_h);
                 let display = Rect::from_min_max(
                     display.min.lerp(target.min, focus),
@@ -566,7 +570,7 @@ impl eframe::App for App {
                     }
                 }
                 if !narrow || self.solo || self.narrow_cover {
-                    self.terminal(ui, display);
+                    self.terminal(ui, display, self.solo || self.narrow_cover || focus > 0.);
                 }
                 let controls = rect(x, display.bottom() + gap, total, transport);
                 self.transport(ui, controls, narrow);
@@ -714,10 +718,45 @@ impl App {
             self.go(Page::Home)
         }
         let end = r.right_center();
+        let sign_in = if narrow {
+            let p = end - vec2(267., 0.);
+            let button = hit(ui, at(p, 30., 32.)).on_hover_text(tr("Вход через браузер"));
+            let stroke = Stroke::new(
+                1.5_f32,
+                if button.hovered() {
+                    WHITE
+                } else {
+                    self.accent()
+                },
+            );
+            ui.painter().circle_stroke(p - vec2(0., 4.), 3.6, stroke);
+            ui.painter().add(Shape::line(
+                vec![
+                    p + vec2(-7., 8.),
+                    p + vec2(-7., 5.),
+                    p + vec2(-4., 2.),
+                    p + vec2(4., 2.),
+                    p + vec2(7., 5.),
+                    p + vec2(7., 8.),
+                ],
+                stroke,
+            ));
+            button.clicked()
+        } else {
+            pill(
+                ui,
+                at(end - vec2(276., 0.), 168., 35.),
+                "Вход через браузер",
+                self.accent(),
+            )
+        };
+        if sign_in {
+            self.dialog = Some(accounts::open(ui.ctx()));
+        }
         if narrow {
             if let Some(i) = tabs(
                 ui,
-                at(end - vec2(144., 0.), 288., 35.),
+                at(end - vec2(123., 0.), 246., 35.),
                 &["Обложка", "Музыка", "Студия"],
                 if self.solo || self.narrow_cover {
                     0
@@ -1169,7 +1208,7 @@ impl App {
         let text_width = width(&t.title, 15.5, true)
             .max(width(artist, 12.8, false))
             .min(if narrow {
-                (end - x - 293.).max(1.)
+                (end - x - 313.).max(1.)
             } else {
                 (cx - x - 270.).max(1.)
             });
@@ -1260,7 +1299,7 @@ impl App {
         }
         if tool(
             ui,
-            pos2(if narrow { cx - 153. } else { end - 203. }, y),
+            pos2(if narrow { cx - 153. } else { end - 223. }, y),
             "\u{e8b1}",
             "Перемешать",
             if self.library.shuffle { a } else { GRAY },
@@ -1269,7 +1308,7 @@ impl App {
             self.shuffled.clear();
             self.dirty()
         }
-        let p = pos2(if narrow { cx + 153. } else { end - 170. }, y);
+        let p = pos2(if narrow { cx + 153. } else { end - 190. }, y);
         let tip = match self.library.repeat {
             Repeat::Off => "Повтор выключен",
             Repeat::All => "Повтор плейлиста",
@@ -1316,7 +1355,7 @@ impl App {
         {
             if tool(
                 ui,
-                pos2(end - 134., y),
+                pos2(end - 154., y),
                 if self.library.volume == 0. {
                     "\u{e74f}"
                 } else {
@@ -1333,7 +1372,7 @@ impl App {
             }
             if let Some(v) = slider(
                 ui,
-                rect(end - 110., y + 3., 69., 22.),
+                rect(end - 133., y - 12., 52., 24.),
                 self.library.volume,
                 a,
                 true,
@@ -1341,9 +1380,18 @@ impl App {
                 self.volume(v)
             }
             let mut percent = (self.library.volume * 100.).round() as u8;
-            let value = ui
+            let bounds = rect(end - 76., y - 14., 46., 28.);
+            let mut field = child(ui, bounds, "volume-percent");
+            field.spacing_mut().button_padding = vec2(1., 1.);
+            field.spacing_mut().interact_size = bounds.size();
+            field.style_mut().override_font_id = Some(face(12.5, true));
+            let idle = &mut field.visuals_mut().widgets.inactive;
+            idle.weak_bg_fill = C::TRANSPARENT;
+            idle.bg_stroke = Stroke::NONE;
+            idle.fg_stroke.color = if percent == 0 { GRAY } else { a };
+            let value = field
                 .put(
-                    rect(end - 104., y - 23., 57., 23.),
+                    bounds,
                     DragValue::new(&mut percent)
                         .range(0..=100)
                         .speed(1.)
@@ -1499,10 +1547,14 @@ impl App {
             ui.small(tr(
                 "Для новых загрузок YouTube Music, SoundCloud и Bandcamp.",
             ));
-            if ui.button(tr("Сеть и диагностика")).clicked() {
-                self.dialog = Some(Dialog::Network)
-            }
-            self.browser_accounts(ui);
+            ui.horizontal_wrapped(|ui| {
+                if ui.button(tr("Сеть и диагностика")).clicked() {
+                    self.dialog = Some(Dialog::Network)
+                }
+                if ui.button(tr("Вход через браузер")).clicked() {
+                    self.dialog = Some(accounts::open(ui.ctx()));
+                }
+            });
             ui.separator();
             self.export_panel(ui);
             ui.checkbox(&mut self.library.captions, tr("Подписи COVER и LYRICS"));
@@ -1624,7 +1676,7 @@ impl App {
         let mut close = false;
         let mut next = None;
         let modal = Modal::new(Id::new(("dialog",std::mem::discriminant(&dlg)))).show(ctx, |ui| {
-            let width:f32=if matches!(dlg,Dialog::Replace(_)|Dialog::Import|Dialog::CacheReport|Dialog::Lyrics){440.}else{365.};
+            let width:f32=if matches!(dlg,Dialog::Replace(_)|Dialog::Import|Dialog::CacheReport|Dialog::Lyrics|Dialog::Accounts(_)){440.}else{365.};
             ui.set_width(width.min(ctx.screen_rect().width()-36.));
             // A short previous dialog must not cap a new scroll area's height.
             ui.set_max_height((ctx.screen_rect().height()-40.).max(150.));
@@ -1633,6 +1685,7 @@ impl App {
             let title = match &dlg {
                 Dialog::Replace(_)=>"Заменить трек",
                 Dialog::Network=>"Сеть и диагностика",
+                Dialog::Accounts(_)=>"Вход через браузер",
                 Dialog::Unavailable(..)=>"Не удалось загрузить трек",
                 Dialog::CacheReport=>"Ошибки загрузки",
                 Dialog::Import => "Импорт по ссылке",
@@ -1662,6 +1715,7 @@ impl App {
             ScrollArea::vertical().id_salt(("dialog-body",std::mem::discriminant(&dlg)))
                 .max_height((ctx.screen_rect().height()-105.).max(100.)).show(ui,|ui|ui.vertical_centered(|ui|{
             match &mut dlg {
+                Dialog::Accounts(accounts)=>accounts.show(ui),
                 Dialog::Import => {
                     close |= self.import_panel(ui);
                     if self.dialog.is_some(){next=self.dialog.take();close=true;}
@@ -1712,6 +1766,9 @@ impl App {
                 Dialog::Unavailable(t,reason)=>{
                     ui.label(RichText::new(format!("{} — {}",t.artist,t.title)).strong());
                     ui.label(RichText::new(tr(reason)).color(GRAY));
+                    if reason == explanation("login") && ui.button(tr("Вход через браузер")).clicked(){
+                        next=Some(accounts::open(ctx));close=true;
+                    }
                     if let Some(action)=symbols::actions(ui,self.accent()){
                         match action{
                             0=>next=Some(Dialog::Network),

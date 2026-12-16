@@ -48,6 +48,8 @@ def spotify_row(t):
 
 def spotify_entity(page):
     data = re.search(r"""<script[^>]*id=["']__NEXT_DATA__["'][^>]*>(.*?)</script>""", page, re.S)
+    if not data:
+        raise ValueError("spotify")
     return json.loads(data[1])["props"]["pageProps"]["state"]["data"]["entity"]
 
 
@@ -144,8 +146,11 @@ def browser_playlist(key, progress, shell=None):
     node = root/"tools"/("node.exe" if os.name=="nt" else "node")
     try:
         args=[node,root/"native/spotify.cjs",key]
-        if shell:
-            args.append(shell)
+        from browsers import spotify_paths
+        paths = [shell] if shell else list(spotify_paths())
+        if not paths:
+            raise ValueError("browser")
+        args.extend(paths)
         child = subprocess.Popen(args, stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                           creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
@@ -160,7 +165,7 @@ def browser_playlist(key, progress, shell=None):
                 return data["name"], [spotify_row(t) for t in data["tracks"]]
             else:
                 raise ValueError(data.get("error","spotify"))
-    raise ValueError("adapter")
+    raise ValueError("launch")
 
 
 def spotify_file(text):

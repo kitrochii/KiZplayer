@@ -23,10 +23,36 @@ class ServiceTests(unittest.TestCase):
             self.assertIsNone(music_cache.browser_session("yt"))
             marker = profile / "kiz-enabled"
             marker.touch()
-            self.assertEqual(music_cache.browser_session("yt"), str(profile))
+            self.assertEqual(music_cache.browser_session("yt"), ("firefox",str(profile)))
             self.assertIsNone(music_cache.browser_session("sc"))
             marker.unlink()
             self.assertIsNone(music_cache.browser_session("yt"))
+            active = profile.parent/"yt.enabled"
+            for kind in ("zen", "brave", "edge", "chrome"):
+                path = profile.parent/("yt-"+kind)
+                path.mkdir()
+                (path/("cookies.sqlite" if kind=="zen" else "Local State")).touch()
+                active.write_text(kind)
+                if kind!="zen":
+                    path = path/"Default"
+                    path.mkdir()
+                self.assertEqual(music_cache.browser_session("yt"),
+                                 ("firefox" if kind=="zen" else kind,str(path)))
+            active.write_text("../outside")
+            self.assertIsNone(music_cache.browser_session("yt"))
+
+    def test_spotify_skips_gecko_and_deduplicates_browsers(self):
+        import browsers
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = [Path(tmp)/name for name in ("zen.exe","firefox.exe","brave.exe","msedge.exe")]
+            for path in paths:
+                path.touch()
+            detected = [dict(kind=browsers.describe(p)[0],path=str(p)) for p in paths]
+            with patch.dict(os.environ,KIZ_DATA=tmp,KIZ_SPOTIFY_BROWSER=str(paths[3])), \
+                 patch.object(browsers,"installed",return_value=detected):
+                self.assertEqual(list(browsers.spotify_paths()), [paths[3],paths[2]])
+                paths[3].unlink()
+                self.assertEqual(list(browsers.spotify_paths()), [paths[2]])
 
     def test_browser_failure_retries_with_portable_engine(self):
         calls=Mock()

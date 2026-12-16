@@ -1,36 +1,10 @@
 // Read the public web player's virtualized playlist using a temporary profile.
 // No account, stored browser profile or private Spotify endpoints are needed.
-const fs = require('node:fs');
-const path = require('node:path');
 const emit = value => process.stdout.write(JSON.stringify(value) + '\n');
 const key = process.argv[2];
 let browser;
 
-function browserPaths() {
-  if (process.argv[3]) return [process.argv[3]];
-  const custom = process.env.KIZ_SPOTIFY_BROWSER;
-  const candidates = custom && path.isAbsolute(custom) ? [custom] : [];
-  if (process.platform === 'win32') {
-    const roots = [process.env.LOCALAPPDATA, process.env.ProgramFiles,
-                   process.env['ProgramFiles(x86)'], process.env.ProgramW6432];
-    for (const relative of [
-      'imput/Helium/Application/chrome.exe', 'Helium/Application/chrome.exe',
-      'Microsoft/Edge/Application/msedge.exe', 'Google/Chrome/Application/chrome.exe',
-      'Chromium/Application/chrome.exe', 'BraveSoftware/Brave-Browser/Application/brave.exe',
-      'Vivaldi/Application/vivaldi.exe', 'Yandex/YandexBrowser/Application/browser.exe'
-    ]) {
-      for (const root of roots) if (root) candidates.push(path.join(root,relative));
-    }
-  } else {
-    candidates.push('/usr/bin/helium','/usr/local/bin/helium','/opt/helium/chrome',
-      '/usr/bin/chromium','/usr/bin/chromium-browser','/usr/bin/google-chrome',
-      '/usr/bin/google-chrome-stable','/usr/bin/microsoft-edge','/snap/bin/chromium',
-      '/usr/bin/brave-browser','/usr/bin/vivaldi');
-  }
-  return [...new Set(candidates)].filter(p => fs.existsSync(p));
-}
-
-async function openBrowser() {
+async function openBrowser(executablePath) {
   let chromium;
   try { ({chromium} = require('../tools/playwright-core')); }
   catch { throw Error('adapter'); }
@@ -38,11 +12,7 @@ async function openBrowser() {
   if (process.env.KIZ_HTTP_PORT === 'direct') options.args = ['--no-proxy-server'];
   const port = Number(process.env.KIZ_HTTP_PORT);
   if (port > 0 && port <= 65535) options.proxy = {server: `http://127.0.0.1:${port}`};
-  const paths = browserPaths();
-  for (const executablePath of paths) {
-    try { return await chromium.launch({...options, executablePath}); } catch {}
-  }
-  throw Error(paths.length ? 'launch' : 'browser');
+  return chromium.launch({...options, executablePath});
 }
 
 function visibleRows() {
@@ -76,8 +46,6 @@ function visibleRows() {
 }
 
 async function read() {
-  if (!/^[a-zA-Z0-9]{22}$/.test(key)) throw Error('link');
-  browser = await openBrowser();
   const page = await browser.newPage({locale:'en-US', viewport:{width:1280,height:1800}});
   await page.route('**/*', route =>
     ['media','font'].includes(route.request().resourceType()) ? route.abort() : route.continue());
@@ -88,7 +56,12 @@ async function read() {
   let total, name, cursor = 0, stalled = 0;
   while (stalled < 25) {
     const batch = await page.evaluate(visibleRows);
-    if (!batch || !(batch.total > 0 && batch.total <= 20000)) throw Error('spotify');
+    if (!batch || !(batch.total > 0 && batch.total <= 20000)) {
+      if (!total) throw Error('spotify');
+      stalled++;
+      await page.waitForTimeout(300);
+      continue;
+    }
     if (total && total !== batch.total) throw Error('changed');
     total = batch.total;
     name = batch.name || 'Spotify';
@@ -105,7 +78,8 @@ async function read() {
       const row = grid.querySelector('[role="row"][aria-rowindex]:not([aria-rowindex="1"])');
       if (!row) return;
       let pane = grid.parentElement;
-      while (pane && !/^(auto|scroll)$/.test(getComputedStyle(pane).overflowY)) pane = pane.parentElement;
+      while (pane && (!/^(auto|scroll)$/.test(getComputedStyle(pane).overflowY) ||
+             pane.scrollHeight <= pane.clientHeight)) pane = pane.parentElement;
       if (!pane) return;
       const bounds = row.getBoundingClientRect();
       const delta = index - (Number(row.getAttribute('aria-rowindex')) - 2);
@@ -117,7 +91,26 @@ async function read() {
   emit({name, tracks:Array.from({length:total},(_,i) => tracks.get(i))});
 }
 
+async function run() {
+  if (!/^[a-zA-Z0-9]{22}$/.test(key)) throw Error('link');
+  let failure = 'launch';
+  for (const exe of process.argv.slice(3)) {
+    try {
+      browser = await openBrowser(exe);
+      await read();
+      return;
+    } catch (e) {
+      if (['adapter','changed'].includes(e.message)) throw e;
+      if (browser) failure = e.message === 'incomplete' ? 'incomplete' : 'spotify';
+    } finally {
+      await browser?.close().catch(() => {});
+      browser = undefined;
+    }
+  }
+  throw Error(failure);
+}
+
 process.stdin.resume();
 process.stdin.on('end',async () => { await browser?.close(); process.exit(1); });
-read().catch(e => emit({error:['browser','launch','adapter','changed','incomplete'].includes(e.message) ? e.message : 'spotify'}))
-  .finally(async () => { await browser?.close(); process.stdin.pause(); });
+run().catch(e => emit({error:['browser','launch','adapter','changed','incomplete'].includes(e.message) ? e.message : 'spotify'}))
+  .finally(() => process.stdin.pause());

@@ -203,7 +203,7 @@ impl App {
             self.cycle()
         }
     }
-    pub(super) fn terminal(&mut self, ui: &mut Ui, panel: Rect) {
+    pub(super) fn terminal(&mut self, ui: &mut Ui, panel: Rect, focused: bool) {
         let a = self.accent();
         if !self.solo {
             fill(ui, panel, 16, shade(a, 23, 0.115));
@@ -217,7 +217,26 @@ impl App {
         let width = outer.width();
         let text_size = (width * 0.036).clamp(12.5, 14.);
         let mut info = rect(outer.left(), outer.bottom() - info_h, width, info_h);
-        let (cover, lyric) = if self.library.hide_lyrics && h < 320. {
+        let spread =
+            focused && !self.library.hide_lyrics && width >= 360. && width >= outer.height() * 0.84;
+        let (cover, lyric) = if spread {
+            let side = (info.top() - outer.top() - 13.).clamp(150., width * 0.46);
+            info.set_width(side);
+            (
+                rect(
+                    outer.left(),
+                    outer.top(),
+                    side,
+                    info.top() - outer.top() - 13.,
+                ),
+                rect(
+                    outer.left() + side + 13.,
+                    outer.top(),
+                    width - side - 13.,
+                    outer.height(),
+                ),
+            )
+        } else if self.library.hide_lyrics && h < 320. {
             let side = outer.height().min((width - 13.) / 2.);
             info = rect(
                 outer.left() + side + 13.,
@@ -252,7 +271,12 @@ impl App {
                 ),
             )
         } else {
-            let cover = rect(outer.left(), outer.top(), width, width);
+            let cover = rect(
+                outer.left(),
+                outer.top(),
+                width,
+                width.min(info.top() - outer.top() - 90.),
+            );
             let lyric = rect(
                 outer.left(),
                 cover.bottom() + 13.,
@@ -285,7 +309,7 @@ impl App {
             {
                 self.dialog = Some(Dialog::Lyrics);
             }
-            self.terminal_lines(ui, lyric.shrink2(vec2(8., 6.)), text_size);
+            self.terminal_lines(ui, lyric.shrink2(vec2(8., 6.)), text_size, focused);
         }
         let anchor = if cover.width() < 150. {
             cover.center_bottom()
@@ -364,7 +388,7 @@ impl App {
             self.dialog = Some(replace::Picker::alternate(&self.current, &self.ctx))
         }
     }
-    fn terminal_lines(&mut self, ui: &mut Ui, r: Rect, size: f32) {
+    fn terminal_lines(&mut self, ui: &mut Ui, r: Rect, size: f32, focused: bool) {
         let a = self.accent();
         let past = ink(a, 0.66).gamma_multiply(0.72);
         let pos = self.pos();
@@ -378,10 +402,10 @@ impl App {
             } else {
                 &self.lyrics.source
             };
-            ui.painter().text(
+            ui.painter().with_clip_rect(r).text(
                 r.center(),
                 Align2::CENTER_CENTER,
-                tr(msg),
+                wrap(tr(msg), limit).join("\n"),
                 mono(size, false),
                 past,
             );
@@ -417,11 +441,45 @@ impl App {
             reveal(text, (pos - start) / duration, self.library.reveal)
         };
         let mut y = r.bottom() - pitch * 0.55;
+        // Fill the focus pane with context on both sides, including at the first line.
+        let mut last = current;
+        if focused {
+            let capacity = ((r.height() / pitch - 1.).floor() as usize).max(1);
+            let active_lines = wrap(text, limit).len().max(1);
+            let mut above = active_lines;
+            for (_, line) in rows[..current].iter().rev() {
+                if above >= capacity / 2 {
+                    break;
+                }
+                above += wrap(line, limit).len().max(1);
+            }
+            let mut below = 0;
+            for (_, line) in &rows[current + 1..] {
+                let n = wrap(line, limit).len().max(1);
+                if above + below + n > capacity {
+                    break;
+                }
+                last += 1;
+                below += n;
+            }
+            if current < capacity && last == rows.len() - 1 {
+                let lines = rows[..current]
+                    .iter()
+                    .map(|(_, s)| wrap(s, limit).len().max(1))
+                    .sum::<usize>()
+                    + active_lines
+                    + below;
+                y -= (capacity.saturating_sub(lines) as f32 * 0.5).floor() * pitch;
+            }
+        }
         let mut jump = None;
         let mut cursor = true;
         let painter = ui.painter().with_clip_rect(r);
-        for i in (0..=current).rev() {
+        for i in (0..=last).rev() {
             let selected = i == current;
+            if selected && last > current {
+                y -= pitch * 0.4;
+            }
             let text = if selected { &active } else { &rows[i].1 };
             let text = if text.trim().is_empty() { "♪" } else { text };
             let wrapped = wrap(text, limit);
@@ -429,8 +487,10 @@ impl App {
                 if y < r.top() + size * 0.32 {
                     break;
                 }
-                let width =
-                    (part.chars().count() as f32 + if cursor { 1. } else { 0. }) * size * 0.55;
+                let width = (part.chars().count() as f32
+                    + if selected && cursor { 1. } else { 0. })
+                    * size
+                    * 0.55;
                 let x = match self.library.align {
                     0 => r.left(),
                     2 => r.right() - width,
@@ -455,7 +515,7 @@ impl App {
                         past
                     },
                 );
-                if cursor {
+                if selected && cursor {
                     if !self.playing() || pos.fract() < 0.74 {
                         painter.rect_filled(
                             at(

@@ -31,6 +31,7 @@ struct LocalSession {
     position: f64,
 }
 pub enum Dialog {
+    Accounts(Box<crate::ui::accounts::Accounts>),
     Replace(Box<crate::ui::replace::Picker>),
     Network,
     Unavailable(Track, String),

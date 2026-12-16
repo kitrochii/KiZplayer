@@ -444,7 +444,7 @@ pub fn probe() -> Res<Vec<(String, String)>> {
         })
         .collect())
 }
-fn yt(args: &[&str]) -> Res<Value> {
+pub(crate) fn yt(args: &[&str]) -> Res<Value> {
     let out = music_command()
         .args(["-B", "-X", "utf8"])
         .arg(root().join("native/youtube.py"))
