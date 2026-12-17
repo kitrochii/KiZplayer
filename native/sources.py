@@ -198,9 +198,21 @@ def search(query, partial=None, exclude=None):
         artist,title = norm(t["artist"]),norm(t["title"])
         tokens = set((artist+" "+title).split())
         common = len(words & tokens)
-        exact = phrase in (title,artist+" "+title,title+" "+artist)
+        names = {artist,artist_name(artist)}
+        names.update(k for k,v in ARTIST_NAMES.items() if v in names)
+        credited = any(phrase in (name+" "+title,title+" "+name) for name in names)
+        exact = 2 if credited else int(phrase==title)
         version = set(VERSION.findall(t["title"].casefold()))==versions
         return (exact,common,version,common/max(1,len(tokens)),t["source"]=="sc")
+    def distinct(rows):
+        # Keep independent sources, but not identical releases from the same
+        # provider. Resolution and manual per-catalog search retain all IDs.
+        seen=set()
+        for t in rows:
+            signature=(t["source"],norm(t["artist"]),norm(t["title"]),t.get("duration"))
+            if signature not in seen:
+                seen.add(signature)
+                yield t
     errors, items, pinned = [], {}, []
     with ThreadPoolExecutor(3) as pool:
         jobs = [pool.submit(lookup,s,query) for s in NAMES if s!=exclude]
@@ -215,12 +227,13 @@ def search(query, partial=None, exclude=None):
             if partial and rows and not pinned and index+1<len(jobs):
                 # Only expose strong early hits. Keep them under the pointer
                 # when slower catalogs arrive, regardless of completion order.
-                pinned = [t for t in items.values() if relevance(t)[0]][:3]
+                best = max(items.values(),key=relevance)
+                pinned = [best] if relevance(best)[0] else []
                 if pinned:
                     partial(pinned)
     if not items and errors:
         raise next((e for e in errors if reason(e).startswith("tls")),errors[0])
-    return (pinned+sorted((t for t in items.values() if t not in pinned),key=relevance,reverse=True))[:80]
+    return list(distinct(pinned+sorted(items.values(),key=relevance,reverse=True)))[:80]
 
 
 def fetch(track, quality):

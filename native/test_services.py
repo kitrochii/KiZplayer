@@ -44,7 +44,7 @@ class ServiceTests(unittest.TestCase):
         hit=dict(source="yt",id="id",artist="Singer",title="Song")
         def lookup(source,query):
             if source=="yt":
-                return [hit,hit]
+                return [hit,hit,dict(hit,id="duplicate-release")]
             self.assertTrue(released.wait(2))
             return [dict(hit,source="sc"),dict(hit,id="live",title="Song (live)")]
         partial=[]
