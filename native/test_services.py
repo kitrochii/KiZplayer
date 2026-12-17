@@ -14,6 +14,24 @@ import cloud
 
 
 class ServiceTests(unittest.TestCase):
+    def test_denied_upload_uses_different_verified_recording(self):
+        import sources
+        original=dict(source="yt",id="first",artist="Singer",title="Song",duration=180)
+        choices=[original,dict(original,id="remix",title="Song (remix)"),dict(original,id="other")]
+        with tempfile.TemporaryDirectory() as tmp, patch.object(sources.music_cache,"CACHE",Path(tmp)), \
+                patch.object(sources,"lookup",return_value=[]),patch.object(sources,"youtube_uploads",return_value=choices), \
+                patch.object(sources,"fetch",side_effect=[ValueError("403"),"other.m4a"]) as fetch:
+            self.assertEqual(sources.resolve(original,"best",True),"other.m4a")
+            self.assertEqual([x.args[0]["id"] for x in fetch.call_args_list],["first","other"])
+
+    def test_tls_diagnostics(self):
+        import sources
+        for error,code in [("ProxyError [SSL: WRONG_VERSION_NUMBER]","tls-protocol"),
+                           ("[SSL: UNEXPECTED_EOF_WHILE_READING]","tls-reset"),
+                           ("SSLCertVerificationError: CN-имя сертификата не совпадает","tls-host"),
+                           ("SSLCertVerificationError: истек срок действия сертификата","tls-date")]:
+            self.assertEqual(sources.reason(Exception(error)),code)
+
     def test_sc_trust_retry_and_terminal_certificate_errors(self):
         import youtube, sources
         prefix="[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: "

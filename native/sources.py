@@ -24,12 +24,14 @@ NAMES = {"sc":"SoundCloud", "yt":"YouTube Music", "bc":"Bandcamp"}
 
 def reason(error):
     text = str(error).lower()
+    if text=="tls" and error.__cause__:
+        return tls_reason(error.__cause__) or "tls"
     if "требует входа" in text or "sign in" in text:
         return "login"
-    if "proxy" in text:
-        return "proxy"
     if code := tls_reason(error):
         return code
+    if "proxy" in text:
+        return "proxy"
     if any(s in text for s in ("getaddrinfo", "name resolution", "resolve host")):
         return "dns"
     if "timed out" in text or "timeout" in text or isinstance(error, subprocess.TimeoutExpired):
@@ -368,7 +370,11 @@ def resolve_online(track, quality, auto):
                         restricted.touch()
                     except OSError:
                         pass
-                    raise
+                    # A forbidden media URL may be specific to this upload.
+                    # Wake other providers immediately and allow one distinct
+                    # matched recording, but don't retry login/rate limits.
+                    if reason(exc)!="403" or recent_block or not auto:
+                        raise
                 if source=="yt" and reason(exc)=="timeout":
                     raise
                 if source==first:
@@ -424,6 +430,11 @@ def resolve_online(track, quality, auto):
                     return result
             if source==first:
                 fallback.set()
+        # A certificate error in the alternate catalog used to be hidden
+        # behind the original video's 403, even when both were necessary.
+        for error in errors.values():
+            if reason(error).startswith("tls"):
+                raise error
         raise errors.get(original) or errors.get("yt") or errors.get(first) or ValueError("unavailable")
     finally:
         done.set()

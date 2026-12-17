@@ -292,6 +292,8 @@ pub struct Library {
     pub animations: bool,
     pub english: bool,
     pub zoom: f32,
+    #[serde(default)]
+    pub cover_share: f32,
     pub captions: bool,
     pub hide_lyrics: bool,
     pub adaptive_export: bool,
@@ -329,6 +331,7 @@ impl Default for Library {
             eq: [0; 5],
             quality: 0,
             zoom: 1.,
+            cover_share: 0.,
             captions: true,
             hide_lyrics: false,
             adaptive_export: false,
@@ -419,6 +422,8 @@ pub fn explanation(code: &str) -> &'static str {
         "OK" => "OK",
         "login" => "YouTube требует входа для этой записи.",
         "tls" => "Сбой соединения TLS. Проверьте сеть и прокси.",
+        "tls-reset" => "TLS: соединение оборвалось. Проверьте фильтрацию HTTPS и сеть.",
+        "tls-protocol" => "TLS: неверный протокол. Проверьте порт HTTP/Mixed в настройках сети.",
         "tls-host" => "TLS: сертификат выдан другому сайту. Проверьте DNS и прокси.",
         "tls-date" => "TLS: сертификат вне срока действия. Проверьте дату и время.",
         "tls-trust" => {

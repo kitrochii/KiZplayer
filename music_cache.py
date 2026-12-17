@@ -74,7 +74,8 @@ def download(video, quality=None, expected=0):
                 return path
         with SLOTS, tempfile.TemporaryDirectory(dir=CACHE) as tmp:
             env = dict(os.environ, PYTHONPATH=str(ROOT / "media_lib"), PYTHONIOENCODING="utf-8")
-            args = [sys.executable, "-B", "-m", "yt_dlp",
+            args = [sys.executable, "-B", "-c",
+                    "import truststore; truststore.inject_into_ssl(); import yt_dlp; yt_dlp.main()",
                     "--ignore-config", "--no-playlist", "--quiet", "--no-warnings",
                       "--socket-timeout", "7", "--retries", "1", "--extractor-retries", "0",
                      "-N", "10", "--fragment-retries", "2", "--abort-on-unavailable-fragments",
@@ -89,8 +90,8 @@ def download(video, quality=None, expected=0):
                                     creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
             if result.returncode:
                 details = result.stderr.lower()
-                if b"certificate_verify_failed" in details:
-                    raise Unavailable("tls")
+                if any(key in details for key in (b"certificate", b"ssl:", b"sslerror", b"tlsv1")):
+                    raise Unavailable("tls") from ValueError(details.decode("utf8","replace"))
                 if b"proxy" in details and b"connect" in details:
                     raise Unavailable("proxy")
                 if b"timed out" in details:

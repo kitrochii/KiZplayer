@@ -339,6 +339,62 @@ fn layout(size: Vec2) -> LayoutSize {
         transport,
     }
 }
+fn split_width(space: f32, share: f32) -> f32 {
+    (space * share).round().clamp(300., space - 370.)
+}
+fn splitter(ui: &mut Ui, handle: Rect, start: f32, space: f32, flip: bool) -> (bool, Option<f32>) {
+    let drag = ui
+        .interact(handle, Id::new("panel_split"), Sense::click_and_drag())
+        .on_hover_cursor(CursorIcon::ResizeHorizontal)
+        .on_hover_text(tr("Потяните для изменения ширины. Двойной щелчок — авто."));
+    let share = if drag.double_clicked() {
+        Some(0.)
+    } else if drag.dragged() || drag.drag_stopped() {
+        drag.interact_pointer_pos().map(|p| {
+            let left = (p.x - start) / space;
+            split_width(space, if flip { 1. - left } else { left }) / space
+        })
+    } else {
+        None
+    };
+    (drag.hovered() || drag.dragged(), share)
+}
+
+#[test]
+fn drag_panels_and_reset() {
+    let ctx = Context::default();
+    let mut share = 0.5;
+    let mut frame = |x, button: Option<bool>| {
+        let pos = pos2(x, 200.);
+        let mut input = RawInput::default();
+        input.events.push(egui::Event::PointerMoved(pos));
+        if let Some(pressed) = button {
+            input.events.push(egui::Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            });
+        }
+        let _ = ctx.run(input, |ctx| {
+            CentralPanel::default().show(ctx, |ui| {
+                let handle = at(pos2(share * 1000., 200.), 12., 300.);
+                if let (_, Some(next)) = splitter(ui, handle, 0., 1000., false) {
+                    share = next;
+                }
+            });
+        });
+        share
+    };
+    frame(500., None);
+    frame(500., Some(true));
+    frame(580., None);
+    assert_eq!(frame(580., Some(false)), 0.58);
+    frame(580., Some(true));
+    frame(580., Some(false));
+    frame(580., Some(true));
+    assert_eq!(frame(580., Some(false)), 0.);
+}
 // Persist percentages relative to the UI baseline, independently of monitor DPI.
 const BASE_ZOOM: f32 = 1.15;
 fn zoom_limit(size: Vec2) -> f32 {
@@ -373,6 +429,12 @@ fn responsive_bounds() {
                 l.width * 2. + l.gap
             };
             assert!(total <= size.x && l.width >= 360.);
+            if !l.narrow {
+                for ratio in [0.1, 0.5, 0.95] {
+                    let cover = split_width(l.width * 2., ratio);
+                    assert!(cover >= 300. && l.width * 2. - cover >= 370.);
+                }
+            }
             assert!(l.top + l.height + l.gap + l.transport + 46. <= size.y);
             assert!(l.height >= 200.);
         }
@@ -510,18 +572,43 @@ impl eframe::App for App {
                     gap,
                     transport,
                 } = layout(win.size());
-                let display_w = terminal::panel_width(w, h, self.library.hide_lyrics);
-                let browser_w = if narrow {
-                    w
-                } else {
-                    (2. * w - display_w).min(810.)
-                };
-                let total = if narrow {
-                    w
-                } else {
-                    (display_w + browser_w + gap).max(740.)
-                };
+                let auto = terminal::panel_width(w, h, self.library.hide_lyrics);
+                let space = 2. * w;
+                let total = if narrow { w } else { space + gap };
                 let x = (win.center().x - total / 2.).round();
+                let width = |share: f32| {
+                    if narrow {
+                        auto
+                    } else if share > 0. {
+                        split_width(space, share)
+                    } else {
+                        auto.max(300.).max(space - 810.)
+                    }
+                };
+                if !narrow && !self.solo && self.dialog.is_none() {
+                    let flip = self.library.flip;
+                    let divider =
+                        |width: f32| x + gap / 2. + if flip { space - width } else { width };
+                    let center = pos2(divider(width(self.library.cover_share)), top + h / 2.);
+                    let (hot, share) =
+                        splitter(ui, at(center, gap.max(12.), h), x + gap / 2., space, flip);
+                    if let Some(share) = share {
+                        self.library.cover_share = share;
+                        self.dirty();
+                    }
+                    fill(
+                        ui,
+                        at(
+                            pos2(divider(width(self.library.cover_share)), center.y),
+                            3.,
+                            if hot { 64. } else { 36. },
+                        ),
+                        2,
+                        if hot { self.accent() } else { C::from_gray(85) },
+                    );
+                }
+                let display_w = width(self.library.cover_share);
+                let browser_w = if narrow { w } else { space - display_w };
                 self.header(ui, rect(x, top - gap - 35., total, 35.), narrow);
                 let display_x = if narrow {
                     win.center().x - display_w / 2.

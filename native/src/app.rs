@@ -875,6 +875,8 @@ impl App {
                                     explanation("ffmpeg"),
                                     explanation("dns"),
                                     explanation("tls"),
+                                    explanation("tls-reset"),
+                                    explanation("tls-protocol"),
                                     explanation("tls-date"),
                                     explanation("tls-host"),
                                     explanation("tls-trust"),

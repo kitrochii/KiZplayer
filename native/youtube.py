@@ -12,6 +12,10 @@ sys.path.insert(0, str(root))
 sys.path.insert(0, str(root / "media_lib"))
 
 def configure_proxy():
+    # Install before importing requests/yt-dlp, only in this short-lived adapter.
+    # On Windows the OS can fetch missing intermediates, unlike a PEM snapshot.
+    import truststore
+    truststore.inject_into_ssl()
     port=os.getenv("KIZ_HTTP_PORT","")
     if port=="direct":
         for key in list(os.environ):
@@ -29,12 +33,22 @@ def configure_proxy():
 
 def tls_reason(error):
     text = str(error).lower()
+    if "wrong_version_number" in text or "wrong version number" in text:
+        return "tls-protocol"
+    if "unexpected_eof" in text or "eof occurred in violation" in text or "tlsv1 alert" in text:
+        return "tls-reset"
+    if "сертификат" in text or "certificateverifyerror" in text:
+        if "срок" in text:
+            return "tls-date"
+        if "имя" in text:
+            return "tls-host"
     if "hostname mismatch" in text or "not valid for" in text or "ip address mismatch" in text:
         return "tls-host"
     if "certificate has expired" in text or "certificate is not yet valid" in text:
         return "tls-date"
     if any(s in text for s in ("certificate_verify_failed","certificate verify failed",
-                               "self-signed certificate","unable to get local issuer","certificate bundle")):
+                               "self-signed certificate","unable to get local issuer","certificate bundle",
+                               "certificateverifyerror","sslcertverificationerror","сертификат")):
         return "tls-trust"
     if "certificate" in text or "tls" in text or "ssl:" in text or "sslerror" in text:
         return "tls"
@@ -46,7 +60,7 @@ def soundcloud(action, key, limit=22, quality="best", url="", expected=0):
         return _soundcloud(*args,compat=())
     except Exception as exc:
         code = tls_reason(exc)
-        if code not in ("tls-trust","tls"):
+        if code not in ("tls-trust","tls","tls-reset"):
             raise
     # Keep certificate and host verification enabled on both transports.
     # Some Windows HTTPS filters have a root only in the system store.

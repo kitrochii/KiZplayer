@@ -8,6 +8,7 @@ pub fn tr(text: &str) -> &str {
         return text;
     }
     match text {
+        "Потяните для изменения ширины. Двойной щелчок — авто."=>"Drag to resize. Double-click for automatic sizing.",
         "VK не открыл список треков. Нужна публичная ссылка с ключом доступа." => {
             "VK did not share tracks. Use a public link with an access key."
         }
@@ -73,6 +74,8 @@ pub fn tr(text: &str) -> &str {
         "Скопировать отчёт"=>"Copy report",
         "Не удалось загрузить трек"=>"Could not load track",
         "Сбой соединения TLS. Проверьте сеть и прокси."=>"TLS connection failed. Check the network and proxy.",
+        "TLS: соединение оборвалось. Проверьте фильтрацию HTTPS и сеть."=>"TLS: connection interrupted. Check HTTPS filtering and network.",
+        "TLS: неверный протокол. Проверьте порт HTTP/Mixed в настройках сети."=>"TLS: wrong protocol. Check the HTTP/Mixed port in network settings.",
         "TLS: сертификат выдан другому сайту. Проверьте DNS и прокси."=>"TLS: certificate hostname mismatch. Check DNS and proxy.",
         "TLS: сертификат вне срока действия. Проверьте дату и время."=>"TLS: certificate outside its validity period. Check date and time.",
         "TLS: сертификат не подтверждён. Проверьте корневые сертификаты и HTTPS-фильтрацию."=>"TLS: untrusted certificate. Check root certificates and HTTPS filtering.",
