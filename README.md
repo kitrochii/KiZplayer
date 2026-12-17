@@ -8,6 +8,13 @@ A native music player for **Windows and Linux**. Drop in a song and watch its co
 
 ![KiZplayer playing greyrock — фобии at 00:56, with a pixel cover, synchronized lyrics, spectrum and library](docs/player.png)
 
+<details>
+<summary>Watch an 8-second demo · Crush 40 — Open Your Heart</summary>
+
+![KiZplayer focus mode with synchronized lyrics and a live spectrum](docs/demo.gif)
+
+</details>
+
 ## Try it in a minute
 
 1. **Windows 10/11:** extract the entire ZIP into a new folder and run `KiZplayer.exe`. **Linux:** make the AppImage executable and run it using the commands below.
