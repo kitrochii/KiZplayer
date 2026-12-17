@@ -14,6 +14,59 @@ import cloud
 
 
 class ServiceTests(unittest.TestCase):
+    def test_slow_catalog_does_not_hold_playback(self):
+        import sources, threading
+        track = dict(source="sp",artist="Radiohead",title="Creep",duration=238,id="orig")
+        waiting, release, finished = threading.Event(),threading.Event(),threading.Event()
+        def lookup(source,query):
+            if source=="sc":
+                raise TimeoutError()
+            if source=="bc":
+                waiting.set()
+                release.wait(5)
+                finished.set()
+            if source=="au":
+                waiting.wait(2)
+                return [dict(track,source="au",id="hit")]
+            return []
+        with patch.object(sources,"lookup",side_effect=lookup), \
+             patch.object(sources,"youtube_uploads",return_value=[]), \
+             patch.object(sources,"fetch",return_value="full.mp3"):
+            try:
+                self.assertEqual(sources.resolve(track,"best",True),"full.mp3")
+                self.assertTrue(waiting.is_set())
+                self.assertFalse(finished.is_set())
+            finally:
+                release.set()
+                finished.wait(2)
+
+    def test_wrong_versions_and_ambiguous_uploads(self):
+        import sources
+        row=("Radiohead","Creep",238,None)
+        for title in ("Creep - Radiohead (Drum & Bass Cover)", "Creep - Radiohead Remix",
+                      "Creep (feat. Someone) [live]", "Creep - Radioheadd"):
+            self.assertFalse(sources.match_import(row,dict(artist="uploader",title=title,duration=238)))
+        self.assertTrue(sources.match_import(row,dict(artist="uploader",title="Radiohead — Creep",duration=236)))
+
+    def test_audius_skips_gated_and_tagged_covers(self):
+        import sources
+        hit=dict(id="full",title="Song",user={"name":"Artist"},duration=133,is_streamable=True)
+        with patch.object(sources.requests,"get") as get:
+            get.return_value.json.return_value={"data":[dict(hit,is_stream_gated=True),
+                dict(hit,tags="house,cover"),dict(hit,is_streamable=False),hit]}
+            self.assertEqual([x["id"] for x in sources.audius_matches("Artist Song")],["full"])
+
+    def test_short_audio_never_published(self):
+        import music_cache
+        with tempfile.TemporaryDirectory() as d,patch.object(music_cache,"CACHE",Path(d)), \
+             patch.dict("sys.modules",mutagen=Mock()) as modules:
+            audio=Path(d)/"track.mp3"
+            audio.write_bytes(b"partial")
+            modules["mutagen"].File.return_value.info.length=30
+            with self.assertRaises(music_cache.Unavailable):
+                music_cache.store_audio(audio,"sc-123","best",185)
+            self.assertFalse((Path(d)/"sc-123.mp3").exists())
+
     def test_playback_bridge(self):
         import json, http.client
         from bridge import Bridge
@@ -100,9 +153,9 @@ class ServiceTests(unittest.TestCase):
                    dict(song,source="sc",id="mix",title="Осколки (remix)"),
                    dict(song,source="sc",id="drm"),
                    dict(song,source="sc",id="ok",artist="uploader",title="осколки- pyatno")]
-        with patch.object(sources,"lookup",return_value=options), \
+        with patch.object(sources,"lookup",return_value=options), patch.object(sources,"youtube_uploads",return_value=[]), \
              patch.object(sources,"fetch",side_effect=[ValueError("DRM"),"song.m4a"]) as fetch:
-            self.assertEqual(sources.imported_audio(song,"best",True),"song.m4a")
+            self.assertEqual(sources.resolve(song,"best",True),"song.m4a")
             self.assertEqual([c.args[0]["id"] for c in fetch.call_args_list],["drm","ok"])
 
     def test_bulk_replacements_keep_positions_and_continue_after_errors(self):
@@ -122,10 +175,10 @@ class ServiceTests(unittest.TestCase):
         original = dict(source="yt",id="original",artist="greyrock",title="фобии",duration=108,image="cover")
         other = dict(original,id="alternate",duration=107)
         choices = [dict(other,id="wrong",duration=120),dict(other,id="remix",title="фобии remix"),other]
-        with patch.object(sources,"collect",return_value=choices), \
+        with patch.object(sources,"youtube_uploads",return_value=choices),patch.object(sources,"lookup",return_value=[]), \
              patch.object(sources,"fetch",side_effect=[ValueError("not available"),"file"]) as fetch:
             self.assertEqual(sources.resolve(original,"best",True),"file")
-            self.assertEqual(fetch.call_args.args[0],other)
+            self.assertEqual(fetch.call_args.args[0]["id"],other["id"])
             self.assertEqual((original["id"],original["image"]),("original","cover"))
 
     def test_soundcloud_credits_in_title(self):
@@ -190,7 +243,7 @@ class ServiceTests(unittest.TestCase):
         import sources
         track = dict(source="sc",id="1",artist="greyrock",title="фобии",duration=107)
         options = [track,dict(track,id="2",title="фобии (remix)"),dict(track,id="3")]
-        with patch.object(sources,"collect",return_value=options) as search, \
+        with patch.object(sources,"lookup",return_value=options) as search, patch.object(sources,"youtube_uploads",return_value=[]), \
              patch.object(sources,"fetch",side_effect=[ValueError("403"),ValueError("403"),"audio"]) as fetch:
             with self.assertRaises(ValueError):
                 sources.resolve(track,"best",False)

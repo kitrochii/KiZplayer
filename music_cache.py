@@ -23,7 +23,21 @@ class Unavailable(Exception):
     pass
 
 
-def store_audio(path, stem, quality):
+def check_audio(path, expected=0):
+    """Verify the actual recording, not just the duration in search results."""
+    from mutagen import File, MutagenError
+    try:
+        audio = File(path)
+        length = audio.info.length if audio else 0
+    except MutagenError as exc:
+        raise Unavailable("invalid audio") from exc
+    if not length or (expected and abs(length-expected) > max(8, expected*.045)):
+        raise Unavailable("duration")
+    if expected > 40 and length <= 31:
+        raise Unavailable("preview")
+
+
+def store_audio(path, stem, quality, expected=0):
     """Keep compatible originals; convert Opus and cap new cache entries when requested."""
     if path.suffix not in (".m4a",".mp3") or quality in ("64","96"):
         encoded=path.parent/"converted.m4a"
@@ -33,13 +47,14 @@ def store_audio(path, stem, quality):
                        capture_output=True,check=True,timeout=120,
                        creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
         path=encoded
+    check_audio(path, expected)
     dest=CACHE/(stem+path.suffix)
-    if not dest.exists():
+    if not dest.exists() or not dest.stat().st_size:
         path.replace(dest)
     return dest
 
 
-def download(video, quality=None):
+def download(video, quality=None, expected=0):
     if not re.fullmatch(r"[a-zA-Z0-9_-]{11}", video):
         raise Unavailable("YouTube: неверный ID")
     # The original project already includes the demo recording.
@@ -55,13 +70,13 @@ def download(video, quality=None):
                     if path.with_suffix(".m4a").is_file():
                         return path.with_suffix(".m4a")
                     with tempfile.TemporaryDirectory(dir=CACHE) as tmp:
-                        return store_audio(Path(shutil.copy(path,tmp)),video,quality)
+                        return store_audio(Path(shutil.copy(path,tmp)),video,quality,expected)
                 return path
         with SLOTS, tempfile.TemporaryDirectory(dir=CACHE) as tmp:
             env = dict(os.environ, PYTHONPATH=str(ROOT / "media_lib"), PYTHONIOENCODING="utf-8")
             args = [sys.executable, "-B", "-m", "yt_dlp",
                     "--ignore-config", "--no-playlist", "--quiet", "--no-warnings",
-                     "--socket-timeout", "10", "--retries", "1", "--extractor-retries", "1",
+                      "--socket-timeout", "7", "--retries", "1", "--extractor-retries", "0",
                      "-N", "10", "--fragment-retries", "2", "--abort-on-unavailable-fragments",
                     "--js-runtimes", "node:"+str(NODE) if NODE.is_file() else "node", "--max-filesize", "100M",
                     "-f", "bestaudio[ext=m4a]/bestaudio[ext=webm]",
@@ -70,7 +85,7 @@ def download(video, quality=None):
                 args[4:4]=["--ffmpeg-location",str(ENCODER)]
             if quality in ("64","96"):
                 args[4:4]=["-S","abr:"+quality]
-            result = subprocess.run(args, cwd=tmp, env=env, capture_output=True, timeout=85,
+            result = subprocess.run(args, cwd=tmp, env=env, capture_output=True, timeout=55,
                                     creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
             if result.returncode:
                 details = result.stderr.lower()
@@ -82,6 +97,8 @@ def download(video, quality=None):
                     raise Unavailable("timeout")
                 if b"http error 403" in details:
                     raise Unavailable("403")
+                if b"http error 429" in details:
+                    raise Unavailable("429")
                 if any(key in result.stderr.lower() for key in (b"sign in",b"login_required",b"login required",b"requires authentication")):
                     raise Unavailable("YouTube требует входа для этой записи.")
                 raise Unavailable("YouTube не отдал аудиодорожку.")
@@ -89,7 +106,7 @@ def download(video, quality=None):
                 audio = Path(tmp) / f"track.{ext}"
                 if audio.is_file() and audio.stat().st_size:
                     if quality:
-                        return store_audio(audio,video,quality)
+                        return store_audio(audio,video,quality,expected)
                     dest = CACHE / f"{video}.{ext}"
                     audio.replace(dest)
                     return dest

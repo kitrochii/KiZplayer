@@ -574,20 +574,8 @@ impl eframe::App for App {
                 }
                 let controls = rect(x, display.bottom() + gap, total, transport);
                 self.transport(ui, controls, narrow);
-                if !self.solo {
-                    if !narrow && focus < 0.05 {
-                        self.credits(ui, controls.center().x, controls.bottom() + 18.);
-                    }
-                    {
-                        let p = pos2(58., win.bottom() - 23.);
-                        let b = hit(ui, at(p, 103., 39.)).on_hover_text("Telegram");
-                        let c = if b.hovered() { WHITE } else { self.accent() };
-                        icon(ui, p - vec2(0., 7.), "\u{e724}", 14., c);
-                        center(ui, p + vec2(0., 10.), "@foreverkitrochii", 10.5, c);
-                        if b.clicked() {
-                            ctx.open_url(OpenUrl::new_tab("https://t.me/foreverkitrochii"))
-                        }
-                    }
+                if !self.solo && !narrow && focus < 0.05 {
+                    self.credits(ui, controls.center().x, controls.bottom() + 18.);
                 }
                 if pill(
                     ui,
@@ -718,41 +706,6 @@ impl App {
             self.go(Page::Home)
         }
         let end = r.right_center();
-        let sign_in = if narrow {
-            let p = end - vec2(267., 0.);
-            let button = hit(ui, at(p, 30., 32.)).on_hover_text(tr("Вход через браузер"));
-            let stroke = Stroke::new(
-                1.5_f32,
-                if button.hovered() {
-                    WHITE
-                } else {
-                    self.accent()
-                },
-            );
-            ui.painter().circle_stroke(p - vec2(0., 4.), 3.6, stroke);
-            ui.painter().add(Shape::line(
-                vec![
-                    p + vec2(-7., 8.),
-                    p + vec2(-7., 5.),
-                    p + vec2(-4., 2.),
-                    p + vec2(4., 2.),
-                    p + vec2(7., 5.),
-                    p + vec2(7., 8.),
-                ],
-                stroke,
-            ));
-            button.clicked()
-        } else {
-            pill(
-                ui,
-                at(end - vec2(276., 0.), 168., 35.),
-                "Вход через браузер",
-                self.accent(),
-            )
-        };
-        if sign_in {
-            self.dialog = Some(Dialog::Accounts);
-        }
         if narrow {
             if let Some(i) = tabs(
                 ui,
@@ -1473,16 +1426,16 @@ impl App {
                 GRAY,
             )
         }
-        let original = ui.painter().text(
+        let project = ui.painter().text(
             pos2(x, y + 36.),
             Align2::CENTER_CENTER,
-            "ZergonPlayer",
+            "KiZplayer · GitHub",
             face(11.5, false),
             a,
         );
-        if hit(ui, original.expand(3.)).clicked() {
+        if hit(ui, project.expand(3.)).clicked() {
             self.ctx
-                .open_url(OpenUrl::new_tab("https://player.zergon.win/"))
+                .open_url(OpenUrl::new_tab("https://github.com/kitrochii/KiZplayer"))
         }
     }
     fn cycle(&mut self) {

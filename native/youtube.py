@@ -27,7 +27,7 @@ def configure_proxy():
         os.environ["no_proxy"]=os.environ["NO_PROXY"]="localhost,127.0.0.1"
 
 
-def soundcloud(action, key, limit=22, quality="best", url=""):
+def soundcloud(action, key, limit=22, quality="best", url="", expected=0):
     from music_cache import CACHE, ENCODER, store_audio
     from yt_dlp import YoutubeDL
     from yt_dlp.extractor.soundcloud import SoundcloudIE, SoundcloudSearchIE
@@ -74,7 +74,7 @@ def soundcloud(action, key, limit=22, quality="best", url=""):
     cache=CACHE
     cache.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(dir=cache) as tmp:
-        opts.update(format="bestaudio[ext=m4a]/bestaudio[ext=mp3]/bestaudio",max_filesize=120_000_000,
+        opts.update(format="bestaudio[ext=m4a][format_id!*=preview]/bestaudio[ext=mp3][format_id!*=preview]/bestaudio[format_id!*=preview]",max_filesize=120_000_000,
                     concurrent_fragment_downloads=10,skip_unavailable_fragments=False,fragment_retries=2,
                     outtmpl=str(Path(tmp)/"track.%(ext)s"))
         if quality in ("64","96"):
@@ -96,7 +96,7 @@ def soundcloud(action, key, limit=22, quality="best", url=""):
         for ext in ["m4a","mp3","opus","ogg","webm"]:
             p=Path(tmp)/("track."+ext)
             if p.is_file() and p.stat().st_size:
-                return str(store_audio(p,"sc-"+key,quality))
+                return str(store_audio(p,"sc-"+key,quality,expected or info.get("duration") or 0))
     raise ValueError("SoundCloud: нет доступной аудиодорожки")
 
 
@@ -135,7 +135,7 @@ def run():
 
 if __name__ == "__main__":
     try:
-        print(json.dumps(run()))
+        print(json.dumps(run()),flush=True)
     except Exception as error:
         import sources
         print(json.dumps({"error": sources.reason(error)}))

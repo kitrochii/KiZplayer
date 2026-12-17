@@ -1,10 +1,13 @@
 """Short-lived public catalog search, playback failover and connection checks."""
 import html
+import hashlib
 import json
 import re
 import subprocess
 import tempfile
-from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -84,10 +87,45 @@ def bc_audio(track, quality):
                 dest.write(block)
             if not dest.tell():
                 raise ValueError("empty")
-        return music_cache.store_audio(path,"bc-"+key,quality)
+        return music_cache.store_audio(path,"bc-"+key,quality,track.get("duration",0))
+
+
+VERSION = re.compile(r"\b(?:remix|rework|remake|edit|live|cover|slowed|sped up|nightcore|"
+                     r"instrumental|acoustic|karaoke|mashup|bootleg|кавер|ремикс|караоке)\b",re.I)
+
+
+def audius_matches(query):
+    # Only public, ungated streams. A cover can have exactly the original title.
+    r = requests.get("https://api.audius.co/v1/tracks/search",
+                     params={"query":query,"limit":32},timeout=(4,6))
+    r.raise_for_status()
+    return [dict(source="au",id=t["id"],artist=t["user"]["name"],title=t["title"],
+                 duration=t["duration"]) for t in r.json()["data"]
+            if t.get("is_streamable") and not t.get("is_stream_gated") and t.get("duration")
+            and not VERSION.search(t.get("tags") or "") and not (t.get("remix_of") or {}).get("tracks")]
+
+
+def audius_audio(track,quality):
+    key = track["id"]
+    if not re.fullmatch(r"[a-zA-Z0-9]+",key):
+        raise ValueError("track")
+    with tempfile.TemporaryDirectory(dir=music_cache.CACHE) as tmp:
+        path = Path(tmp)/"track.mp3"
+        with requests.get(f"https://api.audius.co/v1/tracks/{key}/stream",
+                          stream=True,timeout=(4,10)) as r, path.open("wb") as out:
+            r.raise_for_status()
+            if not r.headers.get("Content-Type","").startswith("audio/"):
+                raise ValueError("audio")
+            for block in r.iter_content(65536):
+                if out.tell()+len(block)>120_000_000:
+                    raise ValueError("size")
+                out.write(block)
+        return music_cache.store_audio(path,"au-"+key,quality,track["duration"])
 
 
 def lookup(source, query):
+    if source=="au":
+        return audius_matches(query)
     if source=="yt":
         try:
             rows=yt_search("yt",query)
@@ -139,12 +177,10 @@ def youtube_uploads(query):
         return tracks
 
 
-def collect(query, exclude=None):
+def collect(query):
     errors, items = [], []
     with ThreadPoolExecutor(3) as pool:
-        jobs = [pool.submit(lookup,s,query) for s in NAMES if s!=exclude]
-        if exclude == "yt":
-            jobs.append(pool.submit(youtube_uploads,query))
+        jobs = [pool.submit(lookup,s,query) for s in NAMES]
         for job in jobs:
             try:
                 items.extend(job.result())
@@ -168,17 +204,21 @@ def search(query):
 
 def fetch(track, quality):
     source, key = track["source"], track["id"]
-    if source not in NAMES or not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}",key):
+    if (source not in NAMES and source!="au") or not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}",key):
         raise ValueError("track")
     stem = key if source=="yt" else source+"-"+key
     for ext in (".m4a",".mp3"):
         path = music_cache.CACHE/(stem+ext)
         if path.is_file() and path.stat().st_size:
+            music_cache.check_audio(path,track.get("duration",0))
             return path
+    if source=="au":
+        return audius_audio(track,quality)
     if source=="yt":
-        return music_cache.download(key,quality)
+        return music_cache.download(key,quality,track.get("duration",0))
     if source=="sc":
-        return Path(soundcloud("sc-audio",key,quality=quality,url=track.get("url","")))
+        return Path(soundcloud("sc-audio",key,quality=quality,url=track.get("url",""),
+                               expected=track.get("duration",0)))
     return bc_audio(track,quality)
 
 
@@ -189,6 +229,8 @@ def clean_title(title):
 
 def match_import(row, candidate):
     artist, title, duration, _ = row
+    if set(VERSION.findall(title.casefold())) != set(VERSION.findall(candidate["title"].casefold())):
+        return 0
     seconds = candidate.get("duration") or 0
     if seconds and (seconds <= 31 and (not duration or duration > 40) or duration and abs(seconds-duration)>max(8,duration*.045)):
         return 0
@@ -202,6 +244,8 @@ def match_import(row, candidate):
         if norm(clean_title(what)) != norm(title):
             continue
         primary = re.split(r",\s*|\s+&\s+",who)[0]
+        if who != candidate["artist"] and norm(primary)!=norm(artist):
+            continue
         for credit in [who,primary]:
             value = score(row,dict(candidate,title=title,artist=credit))
             if value >= .86:
@@ -209,96 +253,144 @@ def match_import(row, candidate):
     return best
 
 
-def imported_audio(track, quality, auto):
-    # Spotify supplies metadata, never the audio. Resolve only on play/cache.
+def resolve(track, quality, auto):
+    """Reconnect imports to already verified recordings even when IDs differ."""
+    cache = music_cache.CACHE
+    cache.mkdir(parents=True,exist_ok=True)
+    if not auto or not track.get("artist") or not track.get("title") or not track.get("duration"):
+        return resolve_online(track,quality,auto)
+    identity = [track["artist"].strip().casefold(),track["title"].strip().casefold(),track["duration"]]
+    key = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+    alias = cache/("match-"+key+".alt")
+    if track["source"]=="sp":
+        try:
+            name = alias.read_text("ascii")
+            if re.fullmatch(r"[\w-]{1,68}\.(mp3|m4a)",name,re.ASCII):
+                music_cache.check_audio(cache/name,track["duration"])
+                return str(cache/name)
+        except (OSError,ValueError,music_cache.Unavailable):
+            pass
+    path = Path(resolve_online(track,quality,auto))
+    if path.parent==cache and path.is_file():
+        try:
+            alias.write_text(path.name,"ascii")
+        except OSError:
+            pass
+    return str(path)
+
+
+def resolve_online(track, quality, auto):
+    """Race staggered provider lanes, never two downloads from the same lane."""
+    original = track["source"]
+    if not auto and original!="sp":
+        return str(fetch(track,quality))
     artist = re.split("[,;]",track["artist"])[0].strip()
     title = clean_title(track["title"]) or track["title"]
     row = song(artist,title,track["duration"])
     query = f"{artist} {title}"
-    tried = set()
-    errors = []
-    def attempt(items, limit):
-        ranked = sorted(((match_import(row,t),t) for t in items),key=lambda p:p[0],reverse=True)
-        for similarity, t in ranked:
-            key = t["source"],t["id"]
-            if not similarity or key in tried:
-                continue
-            tried.add(key)
+    first = ("sc" if auto else "yt") if original=="sp" else original
+    # Share a short backoff across the queue's short-lived adapters. This
+    # changes priority only: still try YouTube if other sources can't play.
+    restricted = music_cache.CACHE/".youtube-restricted"
+    try:
+        recent_block = 0 <= time.time()-restricted.stat().st_mtime < 180
+    except OSError:
+        recent_block = False
+    if auto and original=="yt" and recent_block and artist and title:
+        first = "sc"
+    done, fallback = threading.Event(), threading.Event()
+    started = time.monotonic()
+    errors = {}
+    # A failed primary wakes the next lane immediately. A merely slow one
+    # gets a head start; the user needn't wait for its network timeout.
+    def lane(source, delay):
+        if delay:
+            fallback.wait(delay)
+        if done.is_set():
+            return
+        tried = set()
+        limit = (3 if source=="sc" else 2) if auto else 1
+
+        def attempt(item):
+            tried.add(item["id"])
             try:
-                return str(fetch(t,quality))
+                result = str(fetch(item,quality))
+                if source=="yt" and recent_block:
+                    try:
+                        restricted.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                return result
+            except Exception as exc:
+                errors.setdefault(source,exc)
+                if reason(exc) in ("disk","proxy","ffmpeg"):
+                    raise
+                if source=="yt" and reason(exc) in ("login","403","429"):
+                    try:
+                        restricted.touch()
+                    except OSError:
+                        pass
+                    raise
+                if source=="yt" and reason(exc)=="timeout":
+                    raise
+                if source==first:
+                    fallback.set()
+
+        if source==original:
+            result = attempt(track)
+            if result or not auto:
+                return result
+        if not artist or not title:
+            return
+        searches = [lookup] if source!=original or source=="sc" else []
+        if source=="yt" and auto:
+            searches.append(lambda _,q:youtube_uploads(q))
+        for searcher in searches:
+            if done.is_set() or len(tried)>=limit:
+                break
+            items = searcher(source,query)
+            ranked = sorted(((match_import(row,t),t) for t in items if t["source"]==source),
+                            key=lambda pair:pair[0],reverse=True)
+            for similarity,item in ranked:
+                if done.is_set() or len(tried)>=limit:
+                    return
+                if not similarity or item["id"] in tried:
+                    continue
+                # Don't start a second large download while the preferred
+                # provider is still within its normal startup window.
+                if source!=first:
+                    fallback.wait(max(0,started+3-time.monotonic()))
+                    if done.is_set():
+                        return
+                result = attempt(dict(item,duration=row[2] or item.get("duration",0)))
+                if result:
+                    return result
+
+    pool = ThreadPoolExecutor(4)
+    jobs = {pool.submit(lane,first,0):first}
+    try:
+        if auto:
+            for source,delay in (("sc",.45),("yt",4.5 if recent_block else 1.3),("bc",3.5),("au",3.5)):
+                if source!=first:
+                    jobs[pool.submit(lane,source,delay)] = source
+        for job in as_completed(jobs):
+            source = jobs[job]
+            try:
+                result = job.result()
             except Exception as exc:
                 if reason(exc) in ("disk","proxy","ffmpeg"):
                     raise
-                errors.append(exc)
-                limit -= 1
-                if limit == 0 or (t["source"]=="yt" and reason(exc)=="login"):
-                    break
-    with ThreadPoolExecutor(2) as pool:
-        jobs = [pool.submit(lookup,source,query) for source in (("sc","yt") if auto else ("yt",))]
-        # Prefer SoundCloud when both catalogs respond promptly; a stalled
-        # SoundCloud lookup must not block an already available YouTube match.
-        if auto:
-            wait(jobs,return_when=FIRST_COMPLETED)
-            if not jobs[0].done() and not wait(jobs[:1],timeout=1.5).done:
-                jobs.reverse()
-        for job in jobs:
-            try:
-                items = job.result()
-            except Exception as exc:
-                errors.append(exc)
-                continue
-            result = attempt(items,3 if auto else 1)
-            if result:
-                return result
-    if auto and not any(reason(e) in ("login","proxy") for e in errors):
-        try:
-            uploads = youtube_uploads(query)
-        except Exception as exc:
-            errors.append(exc)
-        else:
-            result = attempt(uploads,2)
-            if result:
-                return result
-    if errors:
-        raise errors[-1]
-    raise ValueError("unavailable")
-
-
-def resolve(track, quality, auto):
-    music_cache.CACHE.mkdir(parents=True,exist_ok=True)
-    if track["source"]=="sp":
-        return imported_audio(track,quality,auto)
-    try:
-        return str(fetch(track,quality))
-    except Exception as original:
-        if not auto or reason(original) in ("disk","proxy","ffmpeg"):
-            raise
-        row = song(track["artist"],track["title"],track["duration"])
-        try:
-            options = collect(f"{row[0]} {row[1]}",None if track["source"]=="sc" else track["source"])
-        except Exception:
-            raise original
-        tried = {(track["source"],track["id"])}
-        challenge = reason(original)=="login"
-        def rank(t):
-            # An account challenge often affects all videos on this connection.
-            return (t["source"]=="yt" and not challenge, score(row,t))
-        for candidate in sorted(options,key=rank,reverse=True):
-            key = candidate["source"],candidate["id"]
-            if key in tried:
-                continue
-            if candidate["source"]=="yt" and row[2] and abs(candidate["duration"]-row[2])>5:
-                continue
-            if score(row,candidate)<0.93 or norm(candidate["title"])!=norm(row[1]):
-                continue
-            if len(tried) >= 4:
-                break
-            tried.add(key)
-            try:
-                return str(fetch(candidate,quality))
-            except Exception:
-                continue
-        raise original
+                errors.setdefault(source,exc)
+            else:
+                if result:
+                    return result
+            if source==first:
+                fallback.set()
+        raise errors.get(original) or errors.get("yt") or errors.get(first) or ValueError("unavailable")
+    finally:
+        done.set()
+        fallback.set()
+        pool.shutdown(wait=False,cancel_futures=True)
 
 
 def probe():

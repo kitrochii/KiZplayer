@@ -2,7 +2,7 @@
 
 **Музыкальный плеер для Windows и Linux с пиксельной обложкой и текстом в стиле терминала.** Строки печатаются в такт песне, а под ними — 48 полос спектра, рассчитанных по аудиосигналу.
 
-[**Windows x64 · ZIP**](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-1.6.5-windows-x64.zip) · [**Linux x86_64 · AppImage**](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-x86_64.AppImage) · [Релизы](https://github.com/kitrochii/KiZplayer/releases) · [Telegram](https://t.me/foreverkitrochii)
+[**Windows x64 · ZIP**](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-1.6.6-windows-x64.zip) · [**Linux x86_64 · AppImage**](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-x86_64.AppImage) · [Релизы](https://github.com/kitrochii/KiZplayer/releases)
 
 ![KiZplayer — greyrock, фобии](docs/player.png)
 
@@ -60,9 +60,9 @@ Windows ZIP и Linux AppImage проверяют GitHub при запуске и
 | Deezer, iTunes | Каталог и аудиопревью, а не полные записи |
 | Локальные файлы | MP3, WAV, FLAC, M4A, OGG, AAC |
 
-**Все каталоги** объединяет YouTube Music, SoundCloud и Bandcamp. Для трека YouTube Music оформление и текст берутся из каталога, а yt-dlp запрашивает звук с обычного YouTube по тому же ID. Если запись недоступна, плеер проверяет другие загрузки YouTube, SoundCloud и Bandcamp по названию, исполнителю и длительности. Подбор можно отключить в **Сеть и диагностика**.
+**Все каталоги** объединяет YouTube Music, SoundCloud и Bandcamp. Нажмите ▶: если источник медленный или недоступен, плеер параллельно проверит другие варианты, включая открытые записи Audius. Для Spotify звук подбирается по исполнителю, названию, версии и длительности. Плеер начинает воспроизведение с первого подходящего готового файла и заранее готовит следующую песню. Подбор можно отключить в **Сеть и диагностика**.
 
-**Вход через браузер** — кнопка наверху окна, в узком режиме — значок пользователя. Откройте YouTube или SoundCloud и войдите в обычном браузере по умолчанию, если ещё не вошли. KiZplayer не создаёт профили и не читает cookies. Старые профили `KiZplayer/accounts` больше не используются.
+**Студия → Вход через браузер** — дополнительный режим для прослушивания на сайте. Для обычного воспроизведения расширение и вход не нужны. KiZplayer не создаёт профили и не читает cookies. Старые профили `KiZplayer/accounts` больше не используются.
 
 **Управление вкладкой (бета):**
 

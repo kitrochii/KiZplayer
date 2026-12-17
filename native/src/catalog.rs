@@ -215,7 +215,10 @@ impl Track {
                 return None;
             }
             let path = p.join(alt);
-            return path.is_file().then_some(path);
+            return path
+                .metadata()
+                .is_ok_and(|m| m.is_file() && m.len() > 0)
+                .then_some(path);
         }
         let file = if self.source == "demo" {
             p.join("first-light.wav")
@@ -241,6 +244,8 @@ pub fn audio_origin(path: &Path) -> &'static str {
         .unwrap_or_default();
     if name.starts_with("sc-") {
         "SoundCloud"
+    } else if name.starts_with("au-") {
+        "Audius"
     } else if name.starts_with("bc-") {
         "Bandcamp"
     } else {
@@ -447,12 +452,42 @@ pub fn probe() -> Res<Vec<(String, String)>> {
         .collect())
 }
 pub(crate) fn yt(args: &[&str]) -> Res<Value> {
-    let out = music_command()
+    let mut command = music_command();
+    command
         .args(["-B", "-X", "utf8"])
         .arg(root().join("native/youtube.py"))
-        .args(args)
-        .output()
-        .map_err(|_| "Не удалось запустить модуль поиска. Проверьте папку runtime.")?;
+        .args(args);
+    let launch_error = "Не удалось запустить модуль поиска. Проверьте папку runtime.";
+    if args[0] == "resolve" {
+        // Python flushes the winning path before other provider requests have
+        // unwound. Reap the adapter separately so slow sockets don't delay play.
+        use std::{
+            io::{BufRead, BufReader},
+            process::Stdio,
+        };
+        let mut child = command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|_| launch_error)?;
+        let reader = BufReader::new(child.stdout.take().unwrap());
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+        for line in reader.lines().map_while(Result::ok) {
+            if let Ok(value) = serde_json::from_str::<Value>(&line) {
+                if let Some(code) = value["error"].as_str() {
+                    return Err(explanation(code).into());
+                }
+                if value.is_string() {
+                    return Ok(value);
+                }
+            }
+        }
+        return Err("Адаптер музыки не ответил. Проверьте папку runtime.".into());
+    }
+    let out = command.output().map_err(|_| launch_error)?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
         return Err(
@@ -473,7 +508,7 @@ pub(crate) fn yt(args: &[&str]) -> Res<Value> {
     )
     .map_err(|_| "Адаптер музыки не ответил. Проверьте папку runtime.")?;
     if let Some(msg) = v["error"].as_str() {
-        return Err(if msg != "unavailable" || args[0] == "resolve" {
+        return Err(if msg != "unavailable" {
             explanation(msg).into()
         } else if matches!(args[0], "lyrics" | "lyric-search") {
             "Нет связи с LRCLIB".into()
@@ -602,6 +637,33 @@ pub fn audio(t: &Track) -> Res<PathBuf> {
     download(t, 0)
 }
 pub fn download(t: &Track, quality: u8) -> Res<PathBuf> {
+    use std::{
+        collections::HashMap,
+        sync::{Arc, LazyLock, Mutex, OnceLock},
+    };
+    type Job = Arc<OnceLock<Res<PathBuf>>>;
+    static JOBS: LazyLock<Mutex<HashMap<String, Job>>> = LazyLock::new(Default::default);
+    if !matches!(t.source.as_str(), "yt" | "sp" | "sc" | "bc") {
+        return download_once(t, quality);
+    }
+    // Queue preload, play and playlist caching can request the same song.
+    let key = format!(
+        "{}:{}:{}:{}:{}",
+        t.key(),
+        quality,
+        FALLBACK.load(Ordering::Relaxed),
+        PROXY.load(Ordering::Relaxed),
+        DIRECT.load(Ordering::Relaxed)
+    );
+    let job = JOBS.lock().unwrap().entry(key.clone()).or_default().clone();
+    let result = job.get_or_init(|| download_once(t, quality)).clone();
+    let mut jobs = JOBS.lock().unwrap();
+    if jobs.get(&key).is_some_and(|j| Arc::ptr_eq(j, &job)) {
+        jobs.remove(&key);
+    }
+    result
+}
+fn download_once(t: &Track, quality: u8) -> Res<PathBuf> {
     if let Some(p) = t.cached() {
         return if p.is_file() {
             Ok(p)

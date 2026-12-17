@@ -845,8 +845,16 @@ impl App {
                                 continue;
                             }
                             if self.automatic
-                                && self.current.source == "sp"
+                                && matches!(self.current.source.as_str(), "sp" | "yt" | "sc" | "bc")
                                 && self.skipped < 2
+                                && ![
+                                    explanation("disk"),
+                                    explanation("proxy"),
+                                    explanation("ffmpeg"),
+                                    explanation("dns"),
+                                    explanation("tls"),
+                                ]
+                                .contains(&msg.as_str())
                                 && self.library.repeat != Repeat::One
                                 && self.queue.len() > self.skipped + 1
                                 && (self.library.repeat == Repeat::All
