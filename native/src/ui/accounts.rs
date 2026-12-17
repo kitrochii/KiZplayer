@@ -1,8 +1,8 @@
 use super::*;
-use std::{fs, process::Command};
+use std::{fs, path::PathBuf, process::Command};
 
 // Keep a stable unpacked extension path even when an AppImage is unmounted.
-fn extension() -> std::io::Result<()> {
+fn extension(firefox: bool) -> std::io::Result<PathBuf> {
     let folder = data().join("playback-extension");
     for (name, background) in [
         (
@@ -39,17 +39,24 @@ fn extension() -> std::io::Result<()> {
             include_bytes!("../../extension/player.js"),
         )?;
     }
-    let mut child = Command::new(if cfg!(windows) {
+    let target = if firefox {
+        folder.join("Firefox/manifest.json")
+    } else {
+        folder.join("Chromium")
+    };
+    let child = Command::new(if cfg!(windows) {
         "explorer.exe"
     } else {
         "xdg-open"
     })
-    .arg(folder)
-    .spawn()?;
-    std::thread::spawn(move || {
-        let _ = child.wait();
-    });
-    Ok(())
+    .arg(target.parent().unwrap())
+    .spawn();
+    if let Ok(mut child) = child {
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+    }
+    Ok(target)
 }
 
 impl App {
@@ -69,12 +76,22 @@ impl App {
         ui.separator();
         ui.strong(tr("Управление вкладкой · бета"));
         ui.small(tr("Звук играет на сайте. Расширение передаёт команды и позицию, без паролей и cookies. Кэш, эквалайзер и MP4 для вкладки недоступны."));
-        if ui.button(tr("Открыть папку расширения")).clicked() && extension().is_err()
-        {
-            self.notify("Не удалось открыть папку расширения");
-        }
-        ui.small(tr("Chrome, Edge, Brave: в расширениях включите режим разработчика → «Загрузить распакованное» → папка Chromium."));
-        ui.small(tr("Firefox, Zen: about:debugging → «Этот Firefox» → временное дополнение → Firefox/manifest.json. До перезапуска браузера."));
+        ui.label(tr("Подготовить расширение и скопировать путь:"));
+        ui.horizontal_wrapped(|ui| {
+            for (name, firefox) in [("Chrome / Edge / Brave", false), ("Firefox / Zen", true)] {
+                if ui.button(name).clicked() {
+                    match extension(firefox) {
+                        Ok(path) => {
+                            ui.ctx().copy_text(path.to_string_lossy().into_owned());
+                            self.notify("Путь скопирован. Вставьте его при выборе расширения.");
+                        }
+                        Err(_) => self.notify("Не удалось подготовить расширение"),
+                    }
+                }
+            }
+        });
+        ui.small(tr("Chrome, Edge, Brave: включите режим разработчика в расширениях → «Загрузить распакованное» → вставьте путь к папке (Ctrl+V)."));
+        ui.small(tr("Firefox, Zen: about:debugging → «Этот Firefox» → временное дополнение → вставьте путь к manifest.json. До перезапуска браузера."));
         ui.separator();
         if ui
             .checkbox(

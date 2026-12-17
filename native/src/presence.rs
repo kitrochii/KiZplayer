@@ -1,6 +1,7 @@
 //! Discord desktop IPC. Only the worker touches the pipe; no audio or local paths are sent.
 use crate::{app::App, catalog::Track, lang::tr};
 use serde_json::{json, Value};
+const PROJECT: &str = "https://github.com/kitrochii/KiZplayer";
 use std::{
     io::{self, Read, Write},
     sync::{
@@ -141,7 +142,7 @@ fn activity(t: &Track, playing: bool, pos: f64, duration: f64, now: u64) -> Valu
     }
     if let Some(url) = t.link() {
         a["details_url"] = json!(url);
-        a["buttons"] = json!([{"label":tr("Открыть трек"),"url":url}]);
+        a["buttons"] = json!([{"label":tr("Открыть трек"),"url":url},{"label":tr("KiZplayer на GitHub"),"url":PROJECT}]);
         let image = if t.image.starts_with("https://") {
             t.image.clone()
         } else if t.source == "yt" {
@@ -150,7 +151,7 @@ fn activity(t: &Track, playing: bool, pos: f64, duration: f64, now: u64) -> Valu
             String::new()
         };
         if !image.is_empty() {
-            a["assets"] = json!({"large_image":image,"large_url":url,"large_text":cut(&format!("{} — {}",t.artist,t.title))})
+            a["assets"] = json!({"large_image":image,"large_url":PROJECT,"large_text":"github.com/kitrochii/KiZplayer"})
         }
     }
     a
@@ -311,10 +312,22 @@ fn discord_clock_and_private_files() {
         ..Default::default()
     };
     let a = activity(&t, true, 53., 107., 100000);
-    assert_eq!(a["assets"]["large_text"], "greyrock — фобии");
+    assert_eq!(a["assets"]["large_text"], "github.com/kitrochii/KiZplayer");
+    assert_eq!(a["assets"]["large_url"], PROJECT);
+    assert_eq!(a["buttons"][1]["url"], PROJECT);
+    crate::lang::set(true);
+    let english = activity(&t, false, 53., 107., 100000);
+    crate::lang::set(false);
+    assert_eq!(english["buttons"][0]["label"], "Open track");
+    assert_eq!(english["buttons"][1]["label"], "KiZplayer on GitHub");
+    assert!(english["state"].as_str().unwrap().starts_with("Paused "));
+    assert_eq!(
+        activity(&t, true, 53., 107., 100000)["buttons"][1]["label"],
+        "KiZplayer на GitHub"
+    );
     assert_eq!(a["timestamps"], json!({"start":47000,"end":154000}));
     assert_eq!(
-        a["assets"]["large_url"],
+        a["details_url"],
         "https://music.youtube.com/watch?v=8qFiG1SjtgI"
     );
     t.source = "file".into();

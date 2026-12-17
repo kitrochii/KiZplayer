@@ -418,7 +418,12 @@ pub fn explanation(code: &str) -> &'static str {
     match code {
         "OK" => "OK",
         "login" => "YouTube требует входа для этой записи.",
-        "tls" => "Ошибка TLS: проверьте дату и сертификаты",
+        "tls" => "Сбой соединения TLS. Проверьте сеть и прокси.",
+        "tls-host" => "TLS: сертификат выдан другому сайту. Проверьте DNS и прокси.",
+        "tls-date" => "TLS: сертификат вне срока действия. Проверьте дату и время.",
+        "tls-trust" => {
+            "TLS: сертификат не подтверждён. Проверьте корневые сертификаты и HTTPS-фильтрацию."
+        }
         "dns" => "Не удалось найти сервер DNS",
         "proxy" => "Нет соединения с прокси",
         "timeout" => "Сервер не ответил вовремя",
@@ -452,13 +457,16 @@ pub fn probe() -> Res<Vec<(String, String)>> {
         .collect())
 }
 pub(crate) fn yt(args: &[&str]) -> Res<Value> {
+    adapter(args, |_| {})
+}
+fn adapter(args: &[&str], mut partial: impl FnMut(Vec<Track>)) -> Res<Value> {
     let mut command = music_command();
     command
         .args(["-B", "-X", "utf8"])
         .arg(root().join("native/youtube.py"))
         .args(args);
     let launch_error = "Не удалось запустить модуль поиска. Проверьте папку runtime.";
-    if args[0] == "resolve" {
+    if matches!(args[0], "resolve" | "combined-live") {
         // Python flushes the winning path before other provider requests have
         // unwound. Reap the adapter separately so slow sockets don't delay play.
         use std::{
@@ -480,7 +488,11 @@ pub(crate) fn yt(args: &[&str]) -> Res<Value> {
                 if let Some(code) = value["error"].as_str() {
                     return Err(explanation(code).into());
                 }
-                if value.is_string() {
+                if let Some(rows) = value.get("partial") {
+                    if let Ok(rows) = serde_json::from_value(rows.clone()) {
+                        partial(rows)
+                    }
+                } else if value.is_string() || value.is_array() {
                     return Ok(value);
                 }
             }
@@ -529,6 +541,10 @@ fn get(url: &str) -> ureq::Request {
 }
 fn val(v: &Value) -> String {
     v.as_str().unwrap_or_default().to_owned()
+}
+pub fn combined(q: &str, exclude: &str, partial: impl FnMut(Vec<Track>)) -> Res<Vec<Track>> {
+    serde_json::from_value(adapter(&["combined-live", q, exclude], partial)?)
+        .map_err(|_| "Не удалось прочитать каталог".into())
 }
 pub fn search(q: &str, source: usize) -> Res<Vec<Track>> {
     let q = q.trim();

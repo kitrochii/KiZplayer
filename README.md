@@ -2,7 +2,7 @@
 
 **Музыкальный плеер для Windows и Linux с пиксельной обложкой и текстом в стиле терминала.** Строки печатаются в такт песне, а под ними — 48 полос спектра, рассчитанных по аудиосигналу.
 
-[**Windows x64 · ZIP**](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-1.6.6-windows-x64.zip) · [**Linux x86_64 · AppImage**](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-x86_64.AppImage) · [Релизы](https://github.com/kitrochii/KiZplayer/releases)
+[**Windows x64 · ZIP**](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-1.6.7-windows-x64.zip) · [**Linux x86_64 · AppImage**](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-x86_64.AppImage) · [Релизы](https://github.com/kitrochii/KiZplayer/releases)
 
 ![KiZplayer — greyrock, фобии](docs/player.png)
 
@@ -66,7 +66,7 @@ Windows ZIP и Linux AppImage проверяют GitHub при запуске и
 
 **Управление вкладкой (бета):**
 
-1. Нажмите **Открыть папку расширения**. В Chrome, Edge или Brave откройте расширения, включите режим разработчика и загрузите папку `Chromium` как распакованное расширение. В Firefox и Zen через `about:debugging` загрузите `Firefox/manifest.json` как временное дополнение (до перезапуска браузера).
+1. В окне входа нажмите **Chrome / Edge / Brave** или **Firefox / Zen**. Плеер подготовит расширение, откроет папку и скопирует путь. В Chromium включите режим разработчика в расширениях → **Загрузить распакованное** → вставьте путь к папке. В Firefox и Zen откройте `about:debugging` → **Этот Firefox** → **Загрузить временное дополнение** и вставьте путь к `manifest.json` (до перезапуска браузера).
 2. Для записи YouTube Music или SoundCloud с прямой ссылкой нажмите **Слушать текущий трек во вкладке**. Чтобы пробовать этот способ автоматически, включите **Открывать вкладку при ошибке загрузки**. Если браузер блокирует автозапуск, нажмите ▶ на сайте.
 3. Звук играет в этой вкладке. Для управления плеер запускает временный локальный процесс на `127.0.0.1` на время трека. Вход не даёт плееру доступа к скачиванию, кэшу, эквалайзеру или экспорту звука вкладки. Управление зависит от интерфейса сайта; на SoundCloud перемотка и громкость могут быть доступны только на сайте. Чтобы отключить режим, снимите галочку и остановите вкладку.
 

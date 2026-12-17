@@ -15,7 +15,7 @@ import requests
 import music_cache
 from live import search as yt_search
 from playlists import norm, score, song
-from youtube import soundcloud
+from youtube import soundcloud, tls_reason
 
 BC_SEARCH = "https://bandcamp.com/api/bcsearch_public_api/1/autocomplete_elastic"
 BC_LINK = re.compile(r"https://[a-z0-9-]+\.bandcamp\.com/track/[\w-]+/?")
@@ -28,8 +28,8 @@ def reason(error):
         return "login"
     if "proxy" in text:
         return "proxy"
-    if "certificate" in text or "tls" in text or "ssl:" in text:
-        return "tls"
+    if code := tls_reason(error):
+        return code
     if any(s in text for s in ("getaddrinfo", "name resolution", "resolve host")):
         return "dns"
     if "timed out" in text or "timeout" in text or isinstance(error, subprocess.TimeoutExpired):
@@ -132,7 +132,7 @@ def lookup(source, query):
             if rows or query.startswith(("https://","http://")):
                 return rows
         except Exception as exc:
-            if reason(exc) in ("proxy","tls") or query.startswith(("https://","http://")):
+            if reason(exc).startswith(("proxy","tls")) or query.startswith(("https://","http://")):
                 raise
             try:
                 return video_search(query)
@@ -177,29 +177,50 @@ def youtube_uploads(query):
         return tracks
 
 
-def collect(query):
-    errors, items = [], []
-    with ThreadPoolExecutor(3) as pool:
-        jobs = [pool.submit(lookup,s,query) for s in NAMES]
-        for job in jobs:
-            try:
-                items.extend(job.result())
-            except Exception as exc:
-                errors.append(exc)
-    if not items and errors:
-        raise errors[0]
-    return items
+# Different catalog credits for the same artist. Never rewrite display metadata.
+ARTIST_NAMES = {"плм":"полматери"}
 
 
-def search(query):
+def artist_name(value):
+    name = norm(value)
+    return ARTIST_NAMES.get(name,name)
+
+
+def search(query, partial=None, exclude=None):
+    if urlsplit(query).hostname in ("soundcloud.com","www.soundcloud.com","m.soundcloud.com"):
+        return lookup("sc",query)
     if urlsplit(query).hostname in ("youtube.com","youtu.be","www.youtube.com","music.youtube.com","m.youtube.com"):
         return lookup("yt",query)
-    words = set(norm(query).split())
+    phrase = norm(query)
+    words = set(phrase.split())
+    versions = set(VERSION.findall(query.casefold()))
     def relevance(t):
-        tokens = set(norm(t["artist"]+" "+t["title"]).split())
+        artist,title = norm(t["artist"]),norm(t["title"])
+        tokens = set((artist+" "+title).split())
         common = len(words & tokens)
-        return (common, common/max(1,len(tokens)), t["source"]=="sc")
-    return sorted(collect(query), key=relevance, reverse=True)[:80]
+        exact = phrase in (title,artist+" "+title,title+" "+artist)
+        version = set(VERSION.findall(t["title"].casefold()))==versions
+        return (exact,common,version,common/max(1,len(tokens)),t["source"]=="sc")
+    errors, items, pinned = [], {}, []
+    with ThreadPoolExecutor(3) as pool:
+        jobs = [pool.submit(lookup,s,query) for s in NAMES if s!=exclude]
+        for index,job in enumerate(as_completed(jobs)):
+            try:
+                rows = job.result()
+            except Exception as exc:
+                errors.append(exc)
+                continue
+            for item in rows:
+                items.setdefault((item["source"],item["id"]),item)
+            if partial and rows and not pinned and index+1<len(jobs):
+                # Only expose strong early hits. Keep them under the pointer
+                # when slower catalogs arrive, regardless of completion order.
+                pinned = [t for t in items.values() if relevance(t)[0]][:3]
+                if pinned:
+                    partial(pinned)
+    if not items and errors:
+        raise next((e for e in errors if reason(e).startswith("tls")),errors[0])
+    return (pinned+sorted((t for t in items.values() if t not in pinned),key=relevance,reverse=True))[:80]
 
 
 def fetch(track, quality):
@@ -236,17 +257,21 @@ def match_import(row, candidate):
         return 0
     name = clean_title(candidate["title"])
     credits = [(candidate["artist"], name)]
-    parts = re.split(r"\s*[-–—|]\s*", name, maxsplit=1)
-    if len(parts)==2:
-        credits.extend([parts,parts[::-1]])
+    # A hyphen inside the title or artist may precede the actual separator.
+    for sep in re.finditer(r"[-–—|]",name):
+        left,right = name[:sep.start()].strip(),name[sep.end():].strip()
+        credits.extend([(left,right),(right,left)])
+    wanted = artist_name(artist)
     best = 0
     for who, what in credits:
         if norm(clean_title(what)) != norm(title):
             continue
         primary = re.split(r",\s*|\s+&\s+",who)[0]
-        if who != candidate["artist"] and norm(primary)!=norm(artist):
+        if who != candidate["artist"] and artist_name(primary)!=wanted:
             continue
         for credit in [who,primary]:
+            if artist_name(credit)==wanted:
+                credit=artist
             value = score(row,dict(candidate,title=title,artist=credit))
             if value >= .86:
                 best = max(best,value)

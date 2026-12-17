@@ -14,6 +14,54 @@ import cloud
 
 
 class ServiceTests(unittest.TestCase):
+    def test_sc_trust_retry_and_terminal_certificate_errors(self):
+        import youtube, sources
+        prefix="[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: "
+        with patch.object(youtube,"_soundcloud",side_effect=[Exception(prefix+"unable to get local issuer certificate"),["ok"]]) as run:
+            self.assertEqual(youtube.soundcloud("sc-search","song"),["ok"])
+            self.assertEqual([x.kwargs["compat"] for x in run.call_args_list],[(),("no-certifi",)])
+        for text,code in [("hostname mismatch","tls-host"),("certificate has expired","tls-date"),
+                          ("certificate is not yet valid","tls-date")]:
+            error=Exception(prefix+text)
+            self.assertEqual(sources.reason(error),code)
+            with patch.object(youtube,"_soundcloud",side_effect=error) as run:
+                with self.assertRaises(Exception):
+                    youtube.soundcloud("sc-audio","123")
+                self.assertEqual(run.call_count,1)
+
+    def test_sc_hyphenated_title_and_artist_alias(self):
+        import sources
+        row=("плм","кхм-кхм",123,None)
+        for who,title in [("ПОЛМАТЕРИ","кхм-кхм"),("Арабка","Кхм-кхм- ПОЛМАТЕРИ"),
+                          ("uploader","ПОЛМАТЕРИ — Кхм-кхм")]:
+            self.assertGreater(sources.match_import(row,dict(artist=who,title=title,duration=122)),.95)
+        for who,title in [("другой","кхм-кхм"),("плм","кхм-кхм (slowed)")]:
+            self.assertFalse(sources.match_import(row,dict(artist=who,title=title,duration=122)))
+
+    def test_search_partial_stays_first_and_failed_catalog_not_repeated(self):
+        import sources,threading
+        released=threading.Event()
+        hit=dict(source="yt",id="id",artist="Singer",title="Song")
+        def lookup(source,query):
+            if source=="yt":
+                return [hit,hit]
+            self.assertTrue(released.wait(2))
+            return [dict(hit,source="sc"),dict(hit,id="live",title="Song (live)")]
+        partial=[]
+        with patch.object(sources,"lookup",side_effect=lookup) as search:
+            rows=sources.search("Singer Song",lambda r:(partial.extend(r),released.set()),"bc")
+            self.assertEqual({x.args[0] for x in search.call_args_list},{"yt","sc"})
+            self.assertEqual(partial,[hit])
+            self.assertEqual(rows[0],hit)
+            self.assertEqual(len(rows),3)
+
+    def test_soundcloud_link_is_not_a_keyword_search(self):
+        import sources
+        url="https://soundcloud.com/artist/song?si=test"
+        with patch.object(sources,"lookup",return_value=[]) as search:
+            sources.search(url)
+            search.assert_called_once_with("sc",url)
+
     def test_slow_catalog_does_not_hold_playback(self):
         import sources, threading
         track = dict(source="sp",artist="Radiohead",title="Creep",duration=238,id="orig")

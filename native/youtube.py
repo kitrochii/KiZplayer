@@ -27,7 +27,34 @@ def configure_proxy():
         os.environ["no_proxy"]=os.environ["NO_PROXY"]="localhost,127.0.0.1"
 
 
+def tls_reason(error):
+    text = str(error).lower()
+    if "hostname mismatch" in text or "not valid for" in text or "ip address mismatch" in text:
+        return "tls-host"
+    if "certificate has expired" in text or "certificate is not yet valid" in text:
+        return "tls-date"
+    if any(s in text for s in ("certificate_verify_failed","certificate verify failed",
+                               "self-signed certificate","unable to get local issuer","certificate bundle")):
+        return "tls-trust"
+    if "certificate" in text or "tls" in text or "ssl:" in text or "sslerror" in text:
+        return "tls"
+
+
 def soundcloud(action, key, limit=22, quality="best", url="", expected=0):
+    args = action,key,limit,quality,url,expected
+    try:
+        return _soundcloud(*args,compat=())
+    except Exception as exc:
+        code = tls_reason(exc)
+        if code not in ("tls-trust","tls"):
+            raise
+    # Keep certificate and host verification enabled on both transports.
+    # Some Windows HTTPS filters have a root only in the system store.
+    compat = ("no-certifi",) if code=="tls-trust" else ("prefer-legacy-http-handler",)
+    return _soundcloud(*args,compat=compat)
+
+
+def _soundcloud(action, key, limit, quality, url, expected, compat):
     from music_cache import CACHE, ENCODER, store_audio
     from yt_dlp import YoutubeDL
     from yt_dlp.extractor.soundcloud import SoundcloudIE, SoundcloudSearchIE
@@ -40,7 +67,7 @@ def soundcloud(action, key, limit=22, quality="best", url="", expected=0):
             extractor._ARTWORK_MAP = {"t500x500":500}
             ydl.add_info_extractor(extractor)
         return ydl
-    opts = {"quiet":True, "noprogress":True, "no_warnings":True, "socket_timeout":10, "retries":1, "extractor_retries":1, "noplaylist":True,
+    opts = {"compat_opts":compat, "quiet":True, "noprogress":True, "no_warnings":True, "socket_timeout":8, "retries":1, "extractor_retries":1, "noplaylist":True,
              "ffmpeg_location":str(ENCODER) if ENCODER.exists() else None}
     if os.getenv("KIZ_HTTP_PORT")=="direct":
         opts["proxy"]=""
@@ -48,13 +75,22 @@ def soundcloud(action, key, limit=22, quality="best", url="", expected=0):
         opts.update(extract_flat=True, playlistend=limit)
         with client(opts) as ydl:
             query=f"scsearch{limit}:"+key
-            try:
-                entries=ydl.extract_info(query,download=False)["entries"]
-            except Exception as exc:
-                if not any(s in str(exc) for s in ("401","403","client_id")):
-                    raise
-                with client(dict(opts,cachedir=False)) as fresh:
-                    entries=list(fresh.extract_info(query,download=False)["entries"])
+            link = re.fullmatch(r"https?://(?:(?:www|m)\.)?soundcloud\.com/([\w-]+/[\w-]+)/?(?:[?#].*)?",key)
+            if link:
+                # Resolve metadata only: a search must not request the audio formats.
+                ie = ydl.get_info_extractor(SoundcloudIE.ie_key())
+                ie.initialize()
+                info = ie._call_api(ie._resolv_url("https://soundcloud.com/"+link[1]),
+                                    link[1],headers=ie._HEADERS)
+                entries = [ie._extract_info_dict(info,extract_flat=True)] if info.get("kind")=="track" else []
+            else:
+                try:
+                    entries=ydl.extract_info(query,download=False)["entries"]
+                except Exception as exc:
+                    if not any(s in str(exc) for s in ("401","403","client_id")):
+                        raise
+                    with client(dict(opts,cachedir=False)) as fresh:
+                        entries=list(fresh.extract_info(query,download=False)["entries"])
             tracks = []
             for item in entries:
                 if not item or not str(item.get("id","")).isdigit():
@@ -91,7 +127,7 @@ def soundcloud(action, key, limit=22, quality="best", url="", expected=0):
                     ydl.process_info(info)
                     break
                 except Exception as error:
-                    if idx+1==len(links) or "drm" in str(error).lower():
+                    if idx+1==len(links) or "drm" in str(error).lower() or tls_reason(error):
                         raise
         for ext in ["m4a","mp3","opus","ogg","webm"]:
             p=Path(tmp)/("track."+ext)
@@ -111,8 +147,12 @@ def run():
     if action=="lyric-search":
         from live import lyric_search
         return lyric_search(key,sys.argv[3],int(sys.argv[4]))
-    if action in ("combined","bandcamp","resolve","probe"):
+    if action in ("combined","combined-live","bandcamp","resolve","probe"):
         import sources
+        if action=="combined-live":
+            def partial(rows):
+                print(json.dumps({"partial":rows}),flush=True)
+            return sources.search(key,partial,quality)
         if action=="probe":
             return sources.probe()
         if action=="resolve":

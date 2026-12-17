@@ -56,6 +56,7 @@ enum Event {
     Probe(Res<Vec<(String, String)>>),
     Cached(Track, Res<PathBuf>),
     Results(u64, Res<Vec<Track>>),
+    EarlyResults(u64, Vec<Track>),
     Audio(u64, Res<PathBuf>),
     Words(u64, bool, Res<Lyrics>),
     Cover(String, Option<image::RgbaImage>),
@@ -303,14 +304,32 @@ impl App {
         }
         let source = self.library.source;
         let fallback = self.library.fallback;
+        let tx = self.tx.clone();
+        let ctx = self.ctx.clone();
         self.job(move || {
+            let early = |rows| {
+                let _ = tx.send(Event::EarlyResults(id, rows));
+                ctx.request_repaint();
+            };
+            let text = !q.contains("://") && !q.starts_with("spotify:");
+            if source == ALL && text {
+                return Event::Results(id, catalog::combined(&q, "", early));
+            }
             let result = catalog::search(&q, source);
             if fallback
                 && matches!(source, 0 | 2 | 5)
                 && result.as_ref().map_or(true, |v| v.is_empty())
-                && !q.contains("://")
+                && text
             {
-                return Event::Results(id, catalog::search(&q, ALL));
+                let exclude = match source {
+                    0 => "yt",
+                    2 => "sc",
+                    _ => "bc",
+                };
+                let other = catalog::combined(&q, exclude, early);
+                if other.as_ref().is_ok_and(|v| !v.is_empty()) || result.is_ok() {
+                    return Event::Results(id, other);
+                }
             }
             Event::Results(id, result)
         });
@@ -784,6 +803,9 @@ impl App {
                     }
                     self.cache_next()
                 }
+                Event::EarlyResults(id, rows) if id == self.search_id && self.searching => {
+                    self.results = rows;
+                }
                 Event::Results(id, result) if id == self.search_id => {
                     self.searching = false;
                     match result {
@@ -853,6 +875,9 @@ impl App {
                                     explanation("ffmpeg"),
                                     explanation("dns"),
                                     explanation("tls"),
+                                    explanation("tls-date"),
+                                    explanation("tls-host"),
+                                    explanation("tls-trust"),
                                 ]
                                 .contains(&msg.as_str())
                                 && self.library.repeat != Repeat::One
