@@ -301,6 +301,8 @@ pub struct Library {
     pub discord_id: String,
     pub lists: Vec<List>,
     pub liked: Vec<Track>,
+    pub replacements: std::collections::BTreeMap<String, Track>,
+    pub recordings: std::collections::BTreeMap<String, String>,
     pub files: Vec<Track>,
     pub recent: Vec<Track>,
     pub last: Track,
@@ -340,6 +342,8 @@ impl Default for Library {
             discord_id: String::new(),
             lists: vec![],
             liked: vec![],
+            replacements: Default::default(),
+            recordings: Default::default(),
             files: vec![],
             recent: vec![],
             last: Track::demo(),
@@ -360,6 +364,47 @@ impl Default for Library {
     }
 }
 impl Library {
+    pub fn recording(&self, t: &Track) -> String {
+        self.recordings.get(&t.key()).cloned().unwrap_or_default()
+    }
+    pub fn remember_audio(&mut self, t: &Track, path: &Path) -> bool {
+        if !matches!(t.source.as_str(), "yt" | "sp" | "bc" | "sc")
+            || path.parent() != Some(data().join("Music").as_path())
+        {
+            return false;
+        }
+        let Some(target) = recording_id(path) else {
+            return false;
+        };
+        let key = t.key();
+        if key == target {
+            return self.recordings.remove(&key).is_some();
+        }
+        if self.recordings.get(&key) == Some(&target) {
+            return false;
+        }
+        self.recordings.insert(key, target);
+        true
+    }
+    pub fn selected<'a>(&'a self, original: &'a Track) -> &'a Track {
+        if self.replacements.is_empty() {
+            return original;
+        }
+        self.replacements.get(&original.key()).unwrap_or(original)
+    }
+    pub fn remember(&mut self, original: &Track, chosen: Track) {
+        if original.same(&chosen) {
+            self.replacements.remove(&original.key());
+        } else if matches!(
+            original.source.as_str(),
+            "yt" | "sp" | "sc" | "bc" | "au" | "it" | "dz"
+        ) && matches!(
+            chosen.source.as_str(),
+            "yt" | "sp" | "sc" | "bc" | "au" | "it" | "dz"
+        ) {
+            self.replacements.insert(original.key(), chosen);
+        }
+    }
     pub fn read() -> Self {
         fs::read(data().join("native.json"))
             .ok()
@@ -371,6 +416,61 @@ impl Library {
         fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
         fs::rename(tmp, data().join("native.json"))
     }
+}
+
+fn recording_id(path: &Path) -> Option<String> {
+    let stem = path.file_stem()?.to_str()?;
+    if !matches!(path.extension()?.to_str()?, "mp3" | "m4a")
+        || !stem
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    {
+        return None;
+    }
+    match stem.split_once('-') {
+        Some((service @ ("sc" | "au" | "bc"), id)) if !id.is_empty() && id.len() <= 64 => {
+            Some(format!("{service}:{id}"))
+        }
+        _ if stem.len() == 11 => Some(format!("yt:{stem}")),
+        _ => None,
+    }
+}
+// Older versions kept successful alternate IDs only in Music/*.alt.
+pub fn saved_recordings(keys: Vec<String>) -> Vec<(String, String)> {
+    let music = data().join("Music");
+    let Ok(files) = fs::read_dir(&music) else {
+        return vec![];
+    };
+    let aliases: std::collections::HashSet<_> = files
+        .flatten()
+        .filter_map(|file| {
+            let name = file.file_name().into_string().ok()?;
+            name.ends_with(".alt").then_some(name)
+        })
+        .collect();
+    keys.into_iter()
+        .filter_map(|key| {
+            let (source, id) = key.split_once(':')?;
+            if !matches!(source, "yt" | "sc" | "bc" | "sp")
+                || !id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+            {
+                return None;
+            }
+            let alias = format!("{source}-{id}.alt");
+            if !aliases.contains(&alias) {
+                return None;
+            }
+            let name = fs::read_to_string(music.join(alias)).ok()?;
+            let path = Path::new(&name);
+            if path.file_name()?.to_str()? != name {
+                return None;
+            }
+            let target = recording_id(path)?;
+            (target != key).then_some((key, target))
+        })
+        .collect()
 }
 
 pub fn suggestions() -> Vec<Track> {
@@ -420,6 +520,10 @@ pub fn python() -> Command {
 pub fn explanation(code: &str) -> &'static str {
     match code {
         "OK" => "OK",
+        "direct" => "Без системного прокси",
+        "system" => "Системная сеть",
+        "manual-proxy" => "Прокси плеера",
+        "system-proxy" => "Обнаружен системный прокси",
         "login" => "YouTube требует входа для этой записи.",
         "tls" => "Сбой соединения TLS. Проверьте сеть и прокси.",
         "tls-reset" => "TLS: соединение оборвалось. Проверьте фильтрацию HTTPS и сеть.",
@@ -655,9 +759,9 @@ pub fn search(q: &str, source: usize) -> Res<Vec<Track>> {
 }
 #[cfg(test)]
 pub fn audio(t: &Track) -> Res<PathBuf> {
-    download(t, 0)
+    download(t, 0, "")
 }
-pub fn download(t: &Track, quality: u8) -> Res<PathBuf> {
+pub fn download(t: &Track, quality: u8, recording: &str) -> Res<PathBuf> {
     use std::{
         collections::HashMap,
         sync::{Arc, LazyLock, Mutex, OnceLock},
@@ -665,11 +769,11 @@ pub fn download(t: &Track, quality: u8) -> Res<PathBuf> {
     type Job = Arc<OnceLock<Res<PathBuf>>>;
     static JOBS: LazyLock<Mutex<HashMap<String, Job>>> = LazyLock::new(Default::default);
     if !matches!(t.source.as_str(), "yt" | "sp" | "sc" | "bc") {
-        return download_once(t, quality);
+        return download_once(t, quality, "");
     }
     // Queue preload, play and playlist caching can request the same song.
     let key = format!(
-        "{}:{}:{}:{}:{}",
+        "{}:{}:{}:{}:{}:{recording}",
         t.key(),
         quality,
         FALLBACK.load(Ordering::Relaxed),
@@ -677,14 +781,16 @@ pub fn download(t: &Track, quality: u8) -> Res<PathBuf> {
         DIRECT.load(Ordering::Relaxed)
     );
     let job = JOBS.lock().unwrap().entry(key.clone()).or_default().clone();
-    let result = job.get_or_init(|| download_once(t, quality)).clone();
+    let result = job
+        .get_or_init(|| download_once(t, quality, recording))
+        .clone();
     let mut jobs = JOBS.lock().unwrap();
     if jobs.get(&key).is_some_and(|j| Arc::ptr_eq(j, &job)) {
         jobs.remove(&key);
     }
     result
 }
-fn download_once(t: &Track, quality: u8) -> Res<PathBuf> {
+fn download_once(t: &Track, quality: u8, recording: &str) -> Res<PathBuf> {
     if let Some(p) = t.cached() {
         return if p.is_file() {
             Ok(p)
@@ -709,6 +815,7 @@ fn download_once(t: &Track, quality: u8) -> Res<PathBuf> {
             } else {
                 "only"
             },
+            recording,
         ])?));
         if !file.is_file() {
             return Err("Ошибка кэша".into());

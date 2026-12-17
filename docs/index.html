@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>KiZplayer — a pixel-art music player for Windows and Linux</title>
+  <meta name="description" content="Play local tracks, follow synced lyrics, turn album covers into pixel art and export a music visualizer as MP4. A native Rust desktop player.">
+  <link rel="canonical" href="https://kitrochii.github.io/KiZplayer/">
+  <meta property="og:title" content="KiZplayer — music in pixels">
+  <meta property="og:description" content="Cover art, synced lyrics and a live spectrum in a native player for Windows and Linux.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://kitrochii.github.io/KiZplayer/">
+  <meta property="og:image" content="https://kitrochii.github.io/KiZplayer/player.png">
+  <meta property="og:image:alt" content="KiZplayer with a pixel cover and synchronized lyrics">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="theme-color" content="#101016">
+  <style>
+    *{box-sizing:border-box}
+    body{margin:0 auto;padding:0 5vw;max-width:1510px;color:#f5f4ff;background:#101016;font:17px/1.6 system-ui,sans-serif}
+    a{color:#c3bdff;text-underline-offset:.25em}
+    a:hover{color:white}
+    header,nav,footer,.actions{display:flex;align-items:center;gap:1em;flex-wrap:wrap}
+    header,footer{justify-content:space-between;padding:1.6em 0}
+    header b{font-size:1.35em;letter-spacing:-.04em}
+    header span,h1 span{color:#bdb5ff}
+    main{display:grid;grid-template-columns:1fr 1.24fr;gap:5vw;align-items:center;padding:clamp(2rem,7vh,7rem) 0}
+    h1{font-size:clamp(3.2rem,6.1vw,6.5rem);line-height:1;letter-spacing:-.067em;margin:.27em 0}
+    p{color:#bebccf;max-width:32em}
+    .label,small,footer,nav{font:14px/1.6 ui-monospace,monospace}
+    .label{color:#c3bdff;letter-spacing:.13em}
+    .actions{margin:2em 0 1em;gap:.65em}
+    .actions a{border:1px solid #736d99;border-radius:10px;padding:.74em 1.15em;text-decoration:none;font-weight:650;font-size:16px}
+    .actions a:first-child{background:#bdb5ff;color:#13121b}
+    .actions a:hover{border-color:white;box-shadow:0 0 20px #bdb5ff22}
+    img{display:block;width:100%;height:auto;border-radius:16px;border:1px solid #39364e;box-shadow:0 16px 75px #8574ff1c}
+    footer{border-top:1px solid #302d41;color:#aaa6c1}
+    @media(max-width:850px){main{grid-template-columns:1fr;gap:3em;padding-top:1em}body{max-width:675px}}
+  </style>
+</head>
+<body>
+  <header><b><span>KiZ</span>player</b><nav><a href="https://github.com/kitrochii/KiZplayer">GitHub</a><a href="https://github.com/kitrochii/KiZplayer/blob/main/README.ru.md" lang="ru">Русский</a></nav></header>
+  <main>
+    <section>
+      <div class="label">[ DESKTOP MUSIC PLAYER ]</div>
+      <h1>Your music,<br><span>in pixels.</span></h1>
+      <p>Drop in a song. Watch its cover turn into pixel art and follow the lyrics as they type out in time. Click a line to jump back to your favorite verse.</p>
+      <p>Choose from seven cover styles, adjust the five-band EQ or export the whole terminal view as an MP4.</p>
+      <div class="actions">
+        <a href="https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-1.6.9-windows-x64.zip">↓ Windows ZIP</a>
+        <a href="https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-x86_64.AppImage">↓ Linux AppImage</a>
+      </div>
+      <small>64-bit · No account required · <a href="https://github.com/kitrochii/KiZplayer/releases/latest">Release notes &amp; checksums</a></small>
+    </section>
+    <a href="player.png"><img src="player.png" width="1124" height="1021" alt="KiZplayer playing greyrock — фобии, with a pixelated cover, lyrics, live spectrum and music library"></a>
+  </main>
+  <footer>
+    <span>Built with Rust &amp; egui · Inspired by <a href="https://player.zergon.win/">ZergonPlayer</a></span>
+    <nav><a href="https://github.com/kitrochii/KiZplayer#try-it-in-a-minute">Get started</a><a href="https://github.com/kitrochii/KiZplayer/discussions">Feedback</a></nav>
+  </footer>
+</body>
+</html>

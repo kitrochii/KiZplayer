@@ -55,7 +55,27 @@ fn snapshot(l: &Library) -> Value {
             tracks: online(&item.tracks),
         })
         .collect::<Vec<_>>();
-    json!({"liked":online(&l.liked),"lists":lists})
+    let mut doc = json!({"liked":online(&l.liked),"lists":lists});
+    if !l.replacements.is_empty() {
+        doc["replacements"] = json!(l.replacements);
+    }
+    let mut recordings = serde_json::Map::new();
+    for t in l
+        .liked
+        .iter()
+        .chain(l.lists.iter().flat_map(|list| &list.tracks))
+        .chain(l.replacements.values())
+    {
+        if matches!(t.source.as_str(), "yt" | "sc" | "bc" | "sp") {
+            if let Some(id) = l.recordings.get(&t.key()) {
+                recordings.insert(t.key(), json!(id));
+            }
+        }
+    }
+    if !recordings.is_empty() {
+        doc["recordings"] = Value::Object(recordings);
+    }
+    doc
 }
 fn restore_files(from: &[Track], to: &mut Vec<Track>) {
     for (i, t) in from.iter().enumerate().filter(|(_, t)| t.source == "file") {
@@ -89,11 +109,39 @@ fn apply(l: &mut Library, value: &Value) -> Res<()> {
             }
         }
     }
+    let replacements = serde_json::from_value(
+        value
+            .get("replacements")
+            .cloned()
+            .unwrap_or_else(|| json!({})),
+    )
+    .map_err(|_| "Ошибка синхронизации")?;
+    let mut recordings = l.recordings.clone();
+    for t in l
+        .liked
+        .iter()
+        .chain(l.lists.iter().flat_map(|list| &list.tracks))
+        .chain(l.replacements.values())
+    {
+        recordings.remove(&t.key());
+    }
+    if let Some(map) = value["recordings"].as_object() {
+        for (key, id) in map {
+            recordings.insert(
+                key.clone(),
+                id.as_str().ok_or("Ошибка синхронизации")?.into(),
+            );
+        }
+    }
+    let old_recordings = std::mem::replace(&mut l.recordings, recordings);
+    let old_replacements = std::mem::replace(&mut l.replacements, replacements);
     let old_lists = std::mem::replace(&mut l.lists, lists);
     let old_liked = std::mem::replace(&mut l.liked, liked);
     if l.save().is_err() {
         l.lists = old_lists;
         l.liked = old_liked;
+        l.replacements = old_replacements;
+        l.recordings = old_recordings;
         return Err("Не удалось сохранить медиатеку".into());
     }
     fs::write(data().join("telegram-base.json"), value.to_string())
@@ -551,7 +599,7 @@ impl App {
         ui.separator();
         ui.heading("Telegram Cloud");
         ui.small(tr(
-            "Только плейлисты и лайки. Локальные файлы остаются на устройстве.",
+            "Плейлисты, лайки и замены треков. Локальные файлы и сеанс остаются на устройстве.",
         ));
         let s = &mut self.services;
         if !s.linked || s.reauth || s.task.as_ref().is_some_and(|t| t.action == "link") {
@@ -643,6 +691,34 @@ impl App {
             ui.label(tr(&s.cloud_status));
         }
     }
+}
+
+#[test]
+fn replacements_survive_restart_and_sync_without_session_data() {
+    let mut l = Library::default();
+    let original = Track {
+        source: "sp".into(),
+        id: "first".into(),
+        ..Default::default()
+    };
+    let chosen = Track {
+        source: "sc".into(),
+        id: "123".into(),
+        ..Default::default()
+    };
+    l.liked.push(original.clone());
+    l.remember(&original, chosen.clone());
+    l.recordings.insert(chosen.key(), "yt:abc".into());
+    l.recordings.insert("yt:private".into(), "sc:321".into());
+    l.recent.push(Track::local("private.wav".into()));
+    let mut restored: Library = serde_json::from_slice(&serde_json::to_vec(&l).unwrap()).unwrap();
+    assert!(restored.selected(&original).same(&chosen));
+    let doc = snapshot(&restored);
+    assert_eq!(doc["replacements"]["sp:first"]["id"], "123");
+    assert_eq!(doc["recordings"], json!({"sc:123":"yt:abc"}));
+    assert!(!doc.to_string().contains("private"));
+    restored.remember(&original, original.clone());
+    assert!(snapshot(&restored).get("replacements").is_none());
 }
 
 #[test]

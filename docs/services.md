@@ -1,50 +1,57 @@
-# Подключения KiZplayer
+# KiZplayer integrations
+
+[README](../README.md) · [Русская версия](services.ru.md)
 
 ## Discord RPC
 
-1. Установите настольный Discord. В [Developer Portal](https://discord.com/developers/applications) создайте приложение с именем KiZplayer и скопируйте **Application ID**. Токен бота не нужен.
-2. В **Студия → Discord RPC** вставьте ID и включите показ трека. В Discord разрешите отображение текущей активности.
-3. Запустите песню. Плеер передаёт название, исполнителя и границы времени. При паузе в статусе фиксируется позиция. При перемотке таймер обновляется. При смене песни, паузе и продолжении плеер сразу отправляет новый статус, в том числе из трея. Если Discord не отвечает, плеер переподключается и отправляет последнее состояние.
+1. Install Discord desktop. Create an application called KiZplayer in the [Developer Portal](https://discord.com/developers/applications) and copy its **Application ID**. No bot token is required.
+2. Enter the ID under **Studio → Discord RPC**, enable **Show current song in Discord**, and allow activity sharing in Discord.
+3. Play a song. KiZplayer sends the title, artist and playback times. Pausing freezes the position; seeking updates the timer. Changes from the tray work too. If Discord stops responding, the player reconnects with the latest state.
 
-Для онлайн-треков название и кнопка **Открыть трек** ведут к записи, а подпись обложки и вторая кнопка — на GitHub проекта. При смене языка KiZplayer обновляет подписи кнопок и статус паузы. Заголовок «Слушает» переводит сам Discord. Видимость кнопок и поддержка клика по картинке зависят от версии Discord. Кнопки могут быть видны только другим пользователям. Миниатюра в нижней панели KiZplayer также открывает трек. Пути локальных файлов не передаются.
+For online music, the title and **Open track** button link to the recording. The artwork and second button link to GitHub. KiZplayer translates the buttons and pause state; Discord translates its own activity heading. Buttons may only be visible to others. Local file paths are never sent.
 
 ## Telegram Cloud
 
-В **Студия → Telegram Cloud** укажите номер с кодом страны (`+…`), нажмите «Войти в Telegram» и введите полученный код. Если включена двухэтапная проверка, потребуется пароль. На Linux нужен `secret-tool` из `libsecret-tools` и разблокированное хранилище ключей.
+KiZplayer syncs online playlists, favorites and manual track replacements. For saved tracks, it also sends the source and ID of successful automatic matches. With fallback enabled, another device tries that recording first and looks for alternatives if necessary. Use version 1.6.9 or later on both devices. Audio files, local paths, the playback queue, searches and position stay local.
 
-При первой синхронизации плеер ищет среди ваших диалогов закрытую группу **KiZplayer Cloud**, а если её нет — создаёт и архивирует. Каждое изменение сохраняется новой версией `playlists.json` с названиями плейлистов, лайками и метаданными онлайн-треков. Аудиофайлы и локальные пути не загружаются. Плеер проверяет обновления при запуске, после изменений и раз в три минуты. Есть ручная синхронизация.
+### One-time setup
 
-**Права доступа.** Это полноценный сеанс Telegram, а не бот с ограниченным доступом. KiZplayer работает напрямую через MTProto (Telethon). Номер, код и пароль не записываются в медиатеку. Ключ сеанса хранится с защитой Windows DPAPI или в системном хранилище Linux. Архив не обеспечивает сквозного шифрования. Не меняйте описание и не добавляйте участников: у них может появиться доступ к истории. При обнаружении других участников плеер останавливает синхронизацию.
-
-Кнопка **Отключить** завершает сеанс и удаляет локальный ключ. Также можно завершить сеанс KiZplayer в **Telegram → Настройки → Устройства**. Группа и её история сохраняются, пока вы сами их не удалите.
-
-### Однократная настройка приложения
-
-В публичной сборке нет зарегистрированных ключей приложения, поэтому до настройки ввод номера отключён. Для регистрации откройте [API development tools](https://my.telegram.org/apps). Сохраните `api_id` и `api_hash` в `telegram-api.json`, подставив свои значения:
+Public builds do not include Telegram application credentials. Register at [API development tools](https://my.telegram.org/apps) and create `telegram-api.json` with your own values:
 
 ```json
-{"api_id": 123456, "api_hash": "замените на 32 символа api_hash"}
+{"api_id": 123456, "api_hash": "your 32-character API hash"}
 ```
 
-* Без пересборки: `%LOCALAPPDATA%\KiZplayer\telegram-api.json` в Windows или `~/.local/share/KiZplayer/telegram-api.json` в Linux.
-* Для разработчика: `native/telegram-api.json` перед упаковкой. Файл попадёт в архив приложения и будет доступен получателям сборки. Не помещайте в него данные пользовательской сессии. В настроенной сборке пользователям нужны только номер, код и при необходимости пароль.
+Place it under `%LOCALAPPDATA%\KiZplayer` on Windows or `${XDG_DATA_HOME:-~/.local/share}/KiZplayer` on Linux. For a custom build, `native/telegram-api.json` is copied into the package and visible to recipients. Never put session data in that file.
 
-## Импорт
+In **Studio → Telegram Cloud**, enter your international phone number, sign in and enter the code. If two-step verification is enabled, enter your password. Linux requires `secret-tool` from `libsecret-tools` and an unlocked keyring.
 
-В предпросмотре нажмите **Заменить** для поиска той же песни в SoundCloud. Можно изменить запрос или источник. Выберите результат, чтобы вернуться в предпросмотр. **Пропустить** исключает строку из импорта. Замены можно делать в любом порядке. В сохранённом плейлисте для замены откройте контекстное меню песни.
+### How sync works
 
-В списке показаны только ненайденные песни. **Заменить все ненайденные** ищет в SoundCloud только для них, учитывая название, исполнителя и длительность. Найденные песни остаются на своих местах. После замены строка исчезает из списка, а счётчик «Будет добавлено» увеличивается. При отмене уже подобранные записи сохраняются. Если пропусков нет, кнопки замены не показываются.
+The first sync finds or creates a private archived group called **KiZplayer Cloud**. Changes are uploaded as new versions of `playlists.json`. KiZplayer checks on startup, after edits and every three minutes. You can also choose **Sync now**.
 
-В **Плейлисты → Импорт по ссылке** вставьте полную ссылку на публичный плейлист. Доступные записи YouTube Music сохраняются с исходными ID. Для других сервисов плеер ищет исполнителя и название в YouTube Music, учитывает длительность и версию песни, при сомнении проверяет SoundCloud. Для плейлиста SoundCloud запасной вариант — сама исходная запись.
+This is a full Telegram session over MTProto using Telethon. KiZplayer does not save the phone number, login code or password in the library. Windows DPAPI or the Linux keyring protects the session key. The group is not end-to-end encrypted. Keep it private and retain its description. Sync stops if it detects additional members.
 
-Поддерживаются `open.spotify.com/playlist/…`, `soundcloud.com/…/sets/…`, `music.yandex.ru/playlists/…`, старые ссылки Яндекса с `/users/…/playlists/…`, YouTube с `?list=…` и `vk.com/music/playlist/…`. Скопируйте ссылку VK целиком, включая ключ общего доступа.
+Disconnecting ends the session and removes the local key. You can also revoke access in **Telegram → Settings → Devices**. The group and history remain until you delete them.
 
-**Spotify** сохраняет названия, исполнителей, порядок и повторы без ожидания поиска звука. Если виджет вернул 100 строк или не открылся, плеер читает публичную страницу отдельным переносным движком и проверяет позиции по числу строк на странице. Вход и собственный сервер не нужны.
+## Importing playlists
 
-При первом таком импорте KiZplayer загружает Chrome Headless Shell с `storage.googleapis.com` (около 130 МБ), проверяет SHA-256 и сохраняет модуль в `spotify-engine` в папке данных. Установленные браузеры и старые настройки выбора браузера не используются. На Linux нужны библиотеки Chromium и работающая песочница.
+Open **Playlists → Import from link**. Paste a public Spotify playlist, SoundCloud set, YouTube `?list=…` URL, Yandex Music playlist or VK Music playlist. Include the VK sharing key. Pages that require a login may not return any tracks.
 
-Для закрытых списков выберите **Spotify · CSV / JSON**. JSON до 128 МБ читается без сети, Python и браузера (UTF-8 или UTF-16 с BOM). Поддерживаются выгрузка аккаунта Spotify (`playlists → items → track`), `tracks`, `tracks.items`, история прослушивания и массивы песен с названием и исполнителем. Если в JSON несколько списков, выберите нужный. Подходит также UTF-8 CSV с колонками `Track Name`, `Artist Name(s)` и необязательными `Track URI`, `Duration (ms)`.
+The preview shows **only missing tracks**. Select **Replace** to search SoundCloud, edit the query or switch catalog. **Skip** removes one entry. Bulk replacement considers only unresolved rows, checks artist, title and duration, and restores matches to their original positions. Cancelling leaves completed replacements intact.
 
-При запуске или кэшировании плеер ищет звук в SoundCloud и YouTube Music (при отключённом резервном поиске — только YouTube Music). Доступность записи зависит от источника и региона. Во время воспроизведения подготавливается следующая песня. При автоматическом переходе плеер пропускает до двух недоступных записей подряд.
+YouTube Music tracks keep their IDs. For other catalogs the player compares title, artist, duration and version, checking SoundCloud when needed. Uncertain matches remain unresolved.
 
-Если VK запрашивает вход или выдаёт пустую страницу, импорт не получает список. Неуверенные совпадения отображаются как пропущенные, результат можно просмотреть до сохранения.
+### Spotify
+
+Spotify imports preserve track names, artists, order and duplicates. Audio is matched separately at playback or cache time. If the public widget returns 100 entries or fails, a portable Chrome Headless Shell reads the playlist and checks its length. The first such import downloads about 130 MB from `storage.googleapis.com`, verifies SHA-256 and stores the engine in `spotify-engine`. No installed browser profile is used. Linux needs Chromium libraries and a working sandbox.
+
+For private playlists choose **Spotify · CSV / JSON**. JSON up to 128 MB is parsed offline in Rust (UTF-8 or UTF-16 with BOM). Supported formats include Spotify account exports, `tracks`, `tracks.items`, listening history and arrays containing artist and title fields. Select a playlist if multiple lists are present. UTF-8 CSV accepts `Track Name`, `Artist Name(s)` and optional `Track URI` and `Duration (ms)`.
+
+## Browser playback (beta)
+
+**Studio → Browser sign-in** opens the site in your default browser. KiZplayer does not create profiles or read browser cookies.
+
+1. Choose **Chrome / Edge / Brave** or **Firefox / Zen**. The player prepares the extension and copies its path. In Chromium, open Extensions, enable Developer mode, select **Load unpacked** and paste the folder path. In Firefox or Zen, open `about:debugging` → **This Firefox** → **Load Temporary Add-on** and paste the path to `manifest.json`. Temporary loading lasts until restart.
+2. Sign in on the site and choose **Play current track in a tab** for a supported YouTube or SoundCloud link. Automatic tab fallback is optional. If autoplay is blocked, press play on the site.
+3. The website plays the audio. A temporary bridge on `127.0.0.1` handles controls for the current song. SoundCloud may require seeking or changing volume on the website. Browser playback does not support native caching, equalization or MP4 export. To stop using it, turn off automatic tab fallback and stop the tab.

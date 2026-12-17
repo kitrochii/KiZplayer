@@ -1106,7 +1106,8 @@ impl App {
             .id_salt(("results", tab, self.search_id))
             .show_rows(&mut list, 51., tracks.len(), |ui, range| {
                 for i in range {
-                    let t = &tracks[i];
+                    let selected = self.library.selected(&tracks[i]).clone();
+                    let t = &selected;
                     let on = self.current.same(t);
                     let (row, _) = ui.allocate_exact_size(vec2(w - 5., 51.), Sense::hover());
                     let cy = row.center().y;
@@ -1157,10 +1158,16 @@ impl App {
                         if on && self.deck.active() {
                             self.toggle()
                         } else {
-                            self.start(t.clone())
+                            self.start_exact(t.clone())
                         }
                     }
                     button.context_menu(|ui| {
+                        if !t.same(&tracks[i]) && ui.button(tr("Вернуть оригинал")).clicked()
+                        {
+                            self.library.replacements.remove(&tracks[i].key());
+                            self.dirty();
+                            ui.close_menu();
+                        }
                         if matches!(self.page, Page::List(_) | Page::Queue | Page::Liked)
                             && ui.button(tr("Заменить трек…")).clicked()
                         {
@@ -1775,6 +1782,7 @@ impl App {
                 Dialog::Network=>{
                     ui.label(tr("Локальный HTTP-прокси VPN"));
                     ui.small(tr("Укажите порт HTTP или Mixed из приложения VPN. Оставьте пустым для системных настроек. Расширение браузера не меняет сеть плеера."));
+                    ui.small(tr("VPN в режиме TUN: порт не нужен. Если мешает системный прокси, включите «Напрямую». Маршрут задаёт VPN."));
                     if ui.checkbox(&mut self.library.direct,tr("Напрямую, без системного прокси")).changed(){
                         network(self.library.proxy_port,self.library.fallback,self.library.direct);
                         self.dirty();
@@ -1810,6 +1818,9 @@ impl App {
                     }
                 }
                 Dialog::Unavailable(t,reason)=>{
+                    if let Some(left)=self.skip_seconds(){
+                        ui.small(format!("{} {left} {}",tr("Следующий трек через"),tr("сек.")));
+                    }
                     ui.label(RichText::new(format!("{} — {}",t.artist,t.title)).strong());
                     ui.label(RichText::new(tr(reason)).color(GRAY));
                     if crate::browser::target(t).is_some() && ui.button(tr("Вход через браузер")).clicked(){

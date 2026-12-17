@@ -338,6 +338,12 @@ def resolve_online(track, quality, auto):
         recent_block = False
     if auto and original=="yt" and recent_block and artist and title:
         first = "sc"
+    preferred = track.get("recording","") if auto else ""
+    provider,_,saved_id=preferred.partition(":")
+    if provider in ("sc","yt","au","bc") and re.fullmatch(r"[\w-]{1,64}",saved_id,re.ASCII):
+        first=provider
+    else:
+        preferred=""
     done, fallback = threading.Event(), threading.Event()
     started = time.monotonic()
     errors = {}
@@ -380,7 +386,12 @@ def resolve_online(track, quality, auto):
                 if source==first:
                     fallback.set()
 
-        if source==original:
+        if preferred and source==provider and source!="bc":
+            result=attempt(dict(track,source=source,id=saved_id,url=""))
+            if result:
+                return result
+            fallback.set()
+        if source==original and track["id"] not in tried:
             result = attempt(track)
             if result or not auto:
                 return result
@@ -394,7 +405,7 @@ def resolve_online(track, quality, auto):
                 break
             items = searcher(source,query)
             ranked = sorted(((match_import(row,t),t) for t in items if t["source"]==source),
-                            key=lambda pair:pair[0],reverse=True)
+                            key=lambda pair:(source==provider and pair[1]["id"]==saved_id,pair[0]),reverse=True)
             for similarity,item in ranked:
                 if done.is_set() or len(tried)>=limit:
                     return
@@ -443,10 +454,16 @@ def resolve_online(track, quality, auto):
 
 
 def probe():
+    import os,urllib.request
+    port=os.getenv("KIZ_HTTP_PORT","0")
+    mode="direct" if port=="direct" else "manual-proxy" if port not in ("","0") else (
+        "system-proxy" if any(urllib.request.getproxies().get(k) for k in ("https","all")) else "system")
+    network={"HTTPS":mode}
     # This process handles only this request. Never count an existing cache hit as a network success.
     def check(source):
         try:
-            items = lookup(source,"Пилот Фобии" if source=="bc" else "greyrock фобии")
+            items = (soundcloud("sc-search","greyrock фобии",diagnostic=network) if source=="sc"
+                     else lookup(source,"Пилот Фобии" if source=="bc" else "greyrock фобии"))
             if not items:
                 return "empty",None
         except Exception as exc:
@@ -470,4 +487,5 @@ def probe():
             results[name]="OK"
         except (OSError,subprocess.SubprocessError):
             results[name]="missing"
+    results.update(network)
     return results

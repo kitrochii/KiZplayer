@@ -1,9 +1,14 @@
-# KiZplayer 1.6.8 · Ширина панелей и сетевые подключения
+# KiZplayer 1.6.9 · Track replacements, SoundCloud and idle skip
 
-* Потяните разделитель между обложкой и библиотекой. Пропорция сохраняется, в том числе при перестановке панелей. Двойной щелчок возвращает автоматическую ширину.
-* Поиск и загрузка аудио используют системную проверку сертификатов. Windows может получить недостающие промежуточные сертификаты. Диагностика отдельно показывает обрыв TLS и ошибку протокола прокси.
-* При первом отказе YouTube (403) с включённым автоподбором плеер может проверить другую публикацию той же песни параллельно с другими каталогами. Если все полные записи закрыты или недоступны, ошибка возможна и в этой версии.
+[Русский](https://github.com/kitrochii/KiZplayer/blob/v1.6.9/docs/release.ru.md) · [Setup guide](https://github.com/kitrochii/KiZplayer/blob/v1.6.9/README.md)
 
-**Windows 10/11 x64:** откройте **Студия → Проверить обновления → Установить обновления**. Для ручной установки распакуйте `KiZplayer-1.6.8-windows-x64.zip` целиком в новую папку и запустите `KiZplayer.exe`. Если окно не открылось, запустите `KiZplayer-DX12.cmd`.
+- Choose a recording from the spectrum or queue and keep that choice after restarting. Right-click the row and choose **Restore original** to undo it.
+- Telegram Cloud syncs manual replacements and the IDs of successful audio matches for saved tracks. Update both devices. Audio and the playback session stay local.
+- SoundCloud retries interrupted requests over IPv4 and caches successful searches locally. **Studio → Network and diagnostics** shows the proxy mode and retry result.
+- If playback fails to start, the player can advance after 30 seconds of inactivity. Pausing or repeating one song disables the timer. At most two unavailable tracks are skipped in a row.
 
-**Linux x86_64:** `chmod +x KiZplayer-x86_64.AppImage`, затем `./KiZplayer-x86_64.AppImage`. Нужны glibc 2.35+, X11 или XWayland, OpenGL и ALSA. Без FUSE добавьте `--appimage-extract-and-run`. Для Telegram нужен `secret-tool`.
+**Windows 10/11 x64:** extract `KiZplayer-1.6.9-windows-x64.zip` in full and run `KiZplayer.exe`. Try `KiZplayer-DX12.cmd` if the window does not open.
+
+**Linux x86_64:** run `chmod +x KiZplayer-x86_64.AppImage`, then `./KiZplayer-x86_64.AppImage`. Requires glibc 2.35+, X11 or XWayland, OpenGL and ALSA. Without FUSE, add `--appimage-extract-and-run`.
+
+Already installed? Open **Studio → Check for updates → Install updates**.

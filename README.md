@@ -1,107 +1,80 @@
 # KiZplayer
 
-**Музыкальный плеер для Windows и Linux с пиксельной обложкой и текстом в стиле терминала.** Строки печатаются в такт песне, а под ними — 48 полос спектра, рассчитанных по аудиосигналу.
+**English** · [Русский README](README.ru.md) · [Releases](https://github.com/kitrochii/KiZplayer/releases) · [Discussions](https://github.com/kitrochii/KiZplayer/discussions)
 
-[**Windows x64 · ZIP**](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-1.6.8-windows-x64.zip) · [**Linux x86_64 · AppImage**](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-x86_64.AppImage) · [Релизы](https://github.com/kitrochii/KiZplayer/releases)
+A native music player for **Windows and Linux**. Drop in a song and watch its cover turn into pixel art, the lyrics type themselves in time, and 48 spectrum bars move with the audio. Export the same view as an MP4.
 
-![KiZplayer — greyrock, фобии](docs/player.png)
+**[Download for Windows x64](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-1.6.9-windows-x64.zip)** · **[Download for Linux x86_64](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-x86_64.AppImage)** · [SHA-256 checksums](https://github.com/kitrochii/KiZplayer/releases/latest/download/SHA256SUMS.txt)
 
-Потяните разделитель между обложкой и библиотекой, чтобы изменить ширину панелей. Плеер запомнит пропорцию. Двойной щелчок по разделителю вернёт автоматический размер.
+![KiZplayer playing greyrock — фобии at 00:56, with a pixel cover, synchronized lyrics, spectrum and library](docs/player.png)
 
-## Запуск
+## Try it in a minute
 
-**Windows 10/11 x64:** распакуйте ZIP целиком в новую папку и откройте `KiZplayer.exe`. Устанавливать Visual C++ Redistributable или Python отдельно не нужно.
-
-Если окно не появилось, запустите `KiZplayer-DX12.cmd` из той же папки. Этот режим использует DirectX 12 вместо OpenGL. При сбое сохраните код выхода из консоли и содержимое `%LOCALAPPDATA%\KiZplayer\startup.log`, если он создан. Если Windows не смогла загрузить сам EXE, журнала может не быть.
-
-**Linux x86_64:** скачайте AppImage, откройте терминал в папке загрузки и выполните:
+1. **Windows 10/11:** extract the entire ZIP into a new folder and run `KiZplayer.exe`. **Linux:** make the AppImage executable and run it using the commands below.
+2. Press play on **First Light**, a demo synthesized locally, or drag an audio file into the window. No account or browser extension is needed. Use **EN / RU** at the bottom right to switch languages.
+3. Click the artwork to cycle through seven styles. Click **LYRICS** to load an LRC file or find synced lyrics. Click a timed line to jump to it.
+4. Drag the divider to give the artwork more space. Double-click to reset. Click the active **Player** or **Studio** tab again for focus mode.
 
 ```sh
 chmod +x KiZplayer-x86_64.AppImage
 ./KiZplayer-x86_64.AppImage
 ```
 
-Сборка рассчитана на системы с glibc 2.35 или новее, X11 или XWayland, OpenGL и ALSA. Если нет FUSE, запустите `./KiZplayer-x86_64.AppImage --appimage-extract-and-run`.
+Linux needs glibc 2.35+, X11 or XWayland, OpenGL and ALSA. Without FUSE, add `--appimage-extract-and-run`. On Windows, if the window fails to open, try `KiZplayer-DX12.cmd` in the same folder and check `%LOCALAPPDATA%\KiZplayer\startup.log`. The portable builds include the Python runtime and FFmpeg.
 
-**Крестик** прячет окно в системный трей. Воспроизведение и экспорт продолжаются. Левый щелчок по значку ▶ / ■ запускает трек или ставит на паузу. Чтобы вернуть окно, нажмите правой кнопкой → **Открыть KiZplayer**. В Linux нужен StatusNotifierItem (в GNOME — расширение AppIndicator). Если трей недоступен, крестик завершает работу.
+**Tray:** closing the window keeps playback and exports running if a tray is available. Left-click the icon to play or pause; right-click to reopen or quit. Linux needs StatusNotifierItem support, such as AppIndicator on GNOME.
 
-Первую запись **First Light** плеер синтезирует локально. Для прослушивания собственных файлов перетащите их в окно или нажмите `Ctrl+O`.
+## Find a recording and keep it
 
-### Обновления
+Choose **Multi-search**, enter an artist and song, and press `Enter`. Exact matches can appear while other catalogs are still loading. Paste a track link to open a specific recording.
 
-Windows ZIP и Linux AppImage проверяют GitHub при запуске и затем раз в 6 часов. После загрузки и проверки SHA-256 внизу появляется уведомление. В **Студии** нажмите **Установить обновления** для перезапуска или **Проверить обновления** для ручной проверки. Нужна запись в папку приложения. Сборка из исходников не перезаписывает рабочую папку.
-
-## Поиск и библиотека
-
-Выберите сервис слева от строки поиска, введите запрос и нажмите `Enter`. Сердечко рядом с песней и в панели управления сохраняет трек в **Плейлисты → Избранное**. Правая кнопка мыши открывает меню плейлистов и очереди.
-
-**Плейлисты → Импорт по ссылке** читает доступные публично треки из Spotify, SoundCloud, Яндекс Музыки, YouTube Music и VK Музыки. Проверьте найденные песни перед созданием плейлиста. Подробнее: [импорт, Discord RPC и Telegram](docs/services.md).
-
-Для Spotify не нужен установленный браузер. Ссылку на трек можно вставить прямо в поиск. Плейлисты из JSON читаются локально. Для длинного списка по ссылке плеер загружает переносной Chrome Headless Shell от Google (около 130 МБ) и повторно использует его. Звук подбирается при воспроизведении или кэшировании.
-
-После импорта из CSV или JSON плеер ищет недостающие обложки в фоне по ID Spotify, а если обложки нет — по исполнителю и названию в iTunes. Для ручного поиска текста нажмите заголовок **LYRICS**, введите название, при необходимости исполнителя и нажмите **Найти**. Выбранный вариант LRCLIB сохраняется локально для этой песни. **Автопоиск** проверяет другие варианты синхронизации в LRCLIB и YouTube Music.
-
-В **Плейлистах** выберите список и нажмите фиолетовую кнопку ▶ с перекрещёнными стрелками **слева от названия**. Воспроизведение начнётся со случайной песни и пройдёт список без повторов.
-
-При импорте **Заменить** открывает поиск песни в SoundCloud, **Пропустить** убирает строку. **Заменить на ближайшие схожие** подбирает сразу все пропуски в SoundCloud. Проверьте варианты перед сохранением. Замены занимают исходные места. Для сохранённой песни выберите **ПКМ → Заменить трек…**.
-
-При выходе `session.json` локально сохраняет вкладку, выбранный список, поиск, очередь и позицию. После запуска нажмите ▶ для продолжения. В Telegram этот файл не отправляется.
-
-**Кэшировать всё** загружает аудио выбранного списка в фоне. Кнопка показывает номер текущей записи. Нажмите ещё раз, чтобы остановиться после неё. Уже загруженные песни используются повторно. В окне ошибок можно повторить только неудачные загрузки. Локальные файлы остаются по исходным путям, для Deezer и iTunes сохраняются только превью.
-
-В широком окне повторный клик по активной вкладке «Плеер» или «Студия» оставляет по центру терминал с панелью воспроизведения. Нажмите вкладку ещё раз, чтобы вернуть панели. В узком окне переключайтесь между вкладками **Обложка**, **Музыка** и **Студия**. Кнопка **EN / RU** справа внизу меняет язык. `Ctrl` + колёсико или `Ctrl` + `+` / `−` меняют масштаб, `Ctrl+0` возвращает 100% с учётом системного DPI.
-
-Кнопка повтора переключает режимы: серые стрелки — остановка в конце очереди, цветные стрелки — повтор всей очереди, стрелки с «1» — повтор текущей песни. Перемешивание проходит всю очередь до начала нового круга.
-
-| Источник | Что доступно |
+| Source | What you can do |
 | --- | --- |
-| YouTube Music | Поиск песен, ссылки на треки и публичные плейлисты, синхронные тексты |
-| SoundCloud | Поиск и воспроизведение доступных публичных записей |
-| Bandcamp | Поиск и прослушивание открытых записей со страниц исполнителей |
-| Audius | Поиск и воспроизведение открытых треков |
-| Deezer, iTunes | Каталог и аудиопревью, а не полные записи |
-| Локальные файлы | MP3, WAV, FLAC, M4A, OGG, AAC |
+| Local files | Play MP3, WAV, FLAC, M4A, OGG and AAC |
+| YouTube Music, SoundCloud, Bandcamp | Search together or separately and play available recordings |
+| Audius | Search public tracks or use as an automatic fallback |
+| Spotify | Import track and playlist metadata; audio comes from other catalogs |
+| Deezer, iTunes | Browse the catalog and listen to previews |
 
-**Все каталоги** объединяет YouTube Music, SoundCloud и Bandcamp. Нажмите ▶: если источник медленный или недоступен, плеер параллельно проверит другие варианты, включая открытые записи Audius. Для Spotify звук подбирается по исполнителю, названию, версии и длительности. Плеер начинает воспроизведение с первого подходящего готового файла и заранее готовит следующую песню. Подбор можно отключить в **Сеть и диагностика**.
+If a source stalls or denies access, KiZplayer checks other recordings against the artist, title, version and duration. Availability depends on the service and region. Disable automatic matching in **Studio → Network and diagnostics**.
 
-**Студия → Вход через браузер** — дополнительный режим для прослушивания на сайте. Для обычного воспроизведения расширение и вход не нужны. KiZplayer не создаёт профили и не читает cookies. Старые профили `KiZplayer/accounts` больше не используются.
+- **Replace a track:** click the spectrum. KiZplayer remembers your choice for that online track. Right-click a replaced row and choose **Restore original** to undo it. Replacing a row from a playlist's own menu changes just that entry.
+- **Build a library:** click a heart to add a favorite, or right-click for playlist and queue actions. **Playlists → Import from link** supports public Spotify, SoundCloud, YouTube Music, Yandex Music and VK Music playlists. Spotify CSV and JSON exports also work. [Import guide](docs/services.md#importing-playlists)
+- **Listen offline:** choose **Cache all** to download available recordings in the background. Click again to stop after the current track. Retry only failed downloads from the report. Local files stay in place; preview services cache previews only.
+- **Queue:** the next song preloads during playback. If a track fails to start and you leave the player idle for 30 seconds, it can advance to the next song. Pausing, cancelling a download or repeating one song disables the timer. The player skips at most two unavailable tracks in a row.
 
-**Управление вкладкой (бета):**
+## Studio and controls
 
-1. В окне входа нажмите **Chrome / Edge / Brave** или **Firefox / Zen**. Плеер подготовит расширение, откроет папку и скопирует путь. В Chromium включите режим разработчика в расширениях → **Загрузить распакованное** → вставьте путь к папке. В Firefox и Zen откройте `about:debugging` → **Этот Firefox** → **Загрузить временное дополнение** и вставьте путь к `manifest.json` (до перезапуска браузера).
-2. Для записи YouTube Music или SoundCloud с прямой ссылкой нажмите **Слушать текущий трек во вкладке**. Чтобы пробовать этот способ автоматически, включите **Открывать вкладку при ошибке загрузки**. Если браузер блокирует автозапуск, нажмите ▶ на сайте.
-3. Звук играет в этой вкладке. Для управления плеер запускает временный локальный процесс на `127.0.0.1` на время трека. Вход не даёт плееру доступа к скачиванию, кэшу, эквалайзеру или экспорту звука вкладки. Управление зависит от интерфейса сайта; на SoundCloud перемотка и громкость могут быть доступны только на сайте. Чтобы отключить режим, снимите галочку и остановите вкладку.
+| Control | Action |
+| --- | --- |
+| `Space` · `←` / `→` | Play or pause · seek five seconds |
+| `Ctrl+O` · `Ctrl+F` · `Esc` | Open files · search · leave full screen |
+| `Ctrl` + wheel or `+` / `−` · `Ctrl+0` | Zoom · reset to 100% |
+| Volume percentage | Type a number or drag in 1% steps |
+| `− LRC` / `+ LRC` | Hide or show lyrics without affecting video exports |
+| Repeat · shuffle | Cycle off / all / one · play a full shuffled round before repeating |
 
-Если VPN работает только в браузере, включите системный режим или укажите в **Сеть и диагностика** порт HTTP/Mixed из приложения VPN на `127.0.0.1`. Если от выключенного VPN остался нерабочий прокси, выберите **Напрямую, без системного прокси**. Нажмите **Применить и проверить**. Проверка показывает поиск и загрузку аудио отдельно и временно скачивает по одной записи из каждого каталога. Успешная проверка не гарантирует доступ к каждой песне.
+**Artwork and lyrics.** Choose pixels, mosaic, colored characters, dots, hatching, sketch or the original image. Switch between character, word and line display. **Auto search** checks for another version of the lyrics. A matching `.lrc` beside a local track loads automatically. In narrow windows, switch between the cover, music and Studio tabs.
 
-## Студия
+**Audio.** Adjust 60, 250, 1,000, 4,000 and 12,000 Hz by ±12 dB during playback. Double-click a band to reset it. The equalizer does not alter cached files or exports. Choose the best compatible quality or AAC at 96/64 kbps for new YouTube Music and SoundCloud downloads.
 
-* **Эквалайзер**: 60, 250, 1000, 4000 и 12000 Гц, регулировка от −12 до +12 дБ во время прослушивания. Двойной щелчок обнуляет полосу. «Сброс» обнуляет все пять. Кэш и экспорт остаются с исходным звучанием.
-* **Качество загрузки**: лучшее доступное совместимое аудио либо AAC 96/64 кбит/с. Настройка действует на новые загрузки YouTube Music и SoundCloud, включая кэширование плейлистов.
-* Отключите подписи COVER и LYRICS, чтобы оставить непрерывные рамки в окне и на видео.
-* «Анимации интерфейса» включают плавное переключение вкладок, движение терминала и отклик сердечек.
-* Discord RPC и синхронизация через закрытую группу Telegram включаются отдельно. Для входа в Telegram нужна [настройка API приложения](docs/services.md#telegram-cloud).
+**Video.** Export a local file or a fully downloaded track as H.264/AAC at 24 fps. Choose the 720×1080 terminal view, 4:5, 9:16 or 1:1. Use the interface accent or colors from the artwork. LRC timestamps drive the timing; plain text lines are spaced evenly. Previews and browser audio cannot be exported.
 
-* Нажмите на обложку, чтобы сменить стиль. В Студии доступны пиксели, мозаика, цветные символы, точки, штриховка, эскиз и оригинал.
-* Выберите вывод по буквам, словам или строкам. Тексты загружаются из YouTube Music и LRCLIB. Можно открыть свой UTF-8 `LRC` или `TXT`. Одноимённый LRC рядом с локальным файлом подхватывается автоматически.
-* Если ник загрузчика не совпадает с исполнителем, плеер проверит обе расстановки имени и названия через тире. Поиск только по названию пропускает неоднозначные результаты. **Студия → Автопоиск** повторяет запрос без чтения кэша.
-* Нажмите на строку для перемотки, на заголовок **LYRICS** для просмотра полного текста или на спектр для замены текущего трека в очереди. Наведите курсор на значок площадки, чтобы увидеть её название.
-* Нажмите на процент рядом с ползунком громкости и введите число от 0 до 100 или перетяните его с шагом 1%.
-* Повторно нажмите активную вкладку **Плеер** или **Студия** для режима фокуса. Если хватает ширины, текст занимает отдельную колонку справа от обложки и спектра. Нажмите синхронизированную строку для перехода к ней.
-* **− LRC / + LRC** в рамке обложки скрывает и возвращает текст в плеере. Настройка сохраняется и не влияет на MP4.
-* **Экспорт видео** создаёт MP4 с обложкой, курсором, спектром и звуком. Форматы: терминал 720×1080, 4:5, 9:16, 1:1. Кодеки: H.264 и AAC, 24 кадра/с. Для точной синхронизации нужен текст с таймкодами. Для TXT время распределяется равномерно.
-* Рамки, текст и спектр в MP4 используют цвет интерфейса. **Адаптивные цвета по обложке** подбирают оттенок по изображению. Для чёрно-белых обложек сохраняется цвет интерфейса.
-* Экспорт работает с локальными файлами и полностью загруженными записями. Превью не экспортируются.
+## Network, sync and storage
 
-`Пробел` — пуск/пауза · `←` / `→` — 5 секунд · `Ctrl+F` — поиск · `Esc` — выйти из полноэкранного режима.
+Search and playback run on your computer. There is no KiZplayer streaming backend. **Network and diagnostics → Apply and test** checks search and audio separately, bypassing the search cache. A TUN VPN normally needs no port. If an unwanted system proxy is detected, try direct mode. For an explicit local HTTP/Mixed proxy, enter its port.
 
-Плейлисты и настройки находятся в `native.json`, кэш аудио — в подпапке `Music`. Каталог данных: `%LOCALAPPDATA%\KiZplayer` в Windows, `${XDG_DATA_HOME:-~/.local/share}/KiZplayer` в Linux.
+[Discord Rich Presence](docs/services.md#discord-rpc), [Telegram Cloud](docs/services.md#telegram-cloud) and [browser playback](docs/services.md#browser-playback-beta) are optional. Telegram can sync online playlists, favorites and recording choices. The queue, current song, position and search session stay local.
 
-## Сборка
+Settings and playlists live in `native.json`, the session in `session.json`, and audio in `Music` under `%LOCALAPPDATA%\KiZplayer` or `${XDG_DATA_HOME:-~/.local/share}/KiZplayer`.
 
-### Linux
+Portable builds check GitHub Releases on startup and every six hours, verify SHA-256 and offer installation in **Studio**. Updates need write access to the application folder. Source checkouts are protected.
 
-Установите Rust stable через rustup. Для Ubuntu 22.04 и новее:
+## Build from source
+
+The UI, playback, spectrum and frame renderer live in `native/src/` (Rust, egui, rodio and rustfft). Python adapters run on demand. See [third-party components](packaging/NOTICE.txt).
+
+**Linux:** install stable Rust through rustup. On Ubuntu 22.04 or newer:
 
 ```sh
 sudo apt install build-essential pkg-config libasound2-dev libgl1-mesa-dev fonts-dejavu-core python3-pip python3-venv imagemagick curl
@@ -109,25 +82,18 @@ cargo test --locked --release --manifest-path native/Cargo.toml
 bash packaging/linux.sh
 ```
 
-Результат — `dist/KiZplayer-x86_64.AppImage`. Внутри находятся Python, адаптеры, FFmpeg и шрифты. [GitHub Actions](https://github.com/kitrochii/KiZplayer/actions/workflows/linux.yml) собирает AppImage и проверяет запуск окна в Xvfb.
+[CI](https://github.com/kitrochii/KiZplayer/actions/workflows/linux.yml) builds `dist/KiZplayer-x86_64.AppImage` and tests startup under Xvfb. For development, install FFmpeg, activate a Python 3.12 virtual environment, run `pip install -r packaging/requirements.txt`, then `cargo run --release --manifest-path native/Cargo.toml`.
 
-Для запуска из исходников без упаковки: установите FFmpeg, создайте виртуальное окружение Python 3.12, активируйте его, выполните `pip install -r packaging/requirements.txt` и `cargo run --release --manifest-path native/Cargo.toml`.
-
-### Windows
-
-Windows x64, Rust stable MSVC, Visual Studio Build Tools с C++ и Windows SDK, Python 3.12 x64. Выполните из корня проекта в PowerShell:
+**Windows:** install stable Rust MSVC, Visual Studio Build Tools with C++ and the Windows SDK, and Python 3.12 x64. From the project root in PowerShell:
 
 ```powershell
 .\native\build.ps1
 python .\packaging\portable.py
+.\native\build.ps1 -CargoArgs @('test','--locked','--release')
 ```
 
-Готовая сборка: `dist\KiZplayer\KiZplayer.exe`, архив — рядом с папкой. Для упаковки нужен интернет. Скрипт скачивает CPython Embedded, зависимости и FFmpeg, проверяет контрольные суммы бинарных компонентов. При изменении только исходников повторите сборку и используйте `python .\packaging\portable.py --reuse`.
+Packaging fetches the embedded runtime and dependencies. The executable is `dist\KiZplayer\KiZplayer.exe`. If only source files changed, rebuild and use `python .\packaging\portable.py --reuse`.
 
-```powershell
-.\native\build.ps1 -CargoArgs @('test','--release')
-```
+## Credits
 
-`native/src/` — интерфейс egui, звук rodio, FFT, каталог, хранение и рендер кадров. `native/youtube.py`, `live.py` и `music_cache.py` — вызываемые по запросу адаптеры. Нативное приложение не запускает HTTP-сервер. [Сторонние компоненты](packaging/NOTICE.txt).
-
-Визуальная идея — [ZergonPlayer](https://player.zergon.win/) от [@NaixZergon](https://t.me/NaixZergon). На скриншоте играет **greyrock — фобии**. Аудиозапись в дистрибутив не входит.
+Visual inspiration: [ZergonPlayer](https://player.zergon.win/) by [@NaixZergon](https://t.me/NaixZergon). The screenshot shows **greyrock — фобии** playing in KiZplayer. The recording is not bundled.

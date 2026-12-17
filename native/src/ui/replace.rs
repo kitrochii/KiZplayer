@@ -193,18 +193,33 @@ impl Picker {
                 if app.current.key() != *original {
                     return;
                 }
-                if let Some(slot) = app
+                let source = app
                     .cursor
-                    .and_then(|i| app.queue.get_mut(i))
-                    .filter(|track| track.key() == *original)
-                {
-                    *slot = t.clone()
+                    .and_then(|i| app.queue.get(i))
+                    .filter(|track| app.library.selected(track).same(&app.current))
+                    .unwrap_or(&app.current)
+                    .clone();
+                app.library.remember(&source, t.clone());
+                if matches!(source.source.as_str(), "file" | "win" | "demo") {
+                    if let Some(slot) = app
+                        .cursor
+                        .and_then(|i| app.queue.get_mut(i))
+                        .filter(|q| q.same(&source))
+                    {
+                        *slot = t.clone();
+                    }
                 }
-                app.start(t);
+                app.dirty();
+                app.start_exact(t);
             }
             Target::Row(page, index) => {
                 let rows = match page {
-                    Page::List(n) => &mut app.library.lists[n].tracks,
+                    Page::List(n) => {
+                        let Some(list) = app.library.lists.get_mut(n) else {
+                            return;
+                        };
+                        &mut list.tracks
+                    }
                     Page::Liked => &mut app.library.liked,
                     Page::Queue => &mut app.queue,
                     _ => return,
@@ -212,12 +227,22 @@ impl Picker {
                 let Some(slot) = rows.get_mut(index) else {
                     return;
                 };
-                let old = std::mem::replace(slot, t.clone());
-                if let Some(queued) = app.queue.get_mut(index).filter(|q| q.same(&old)) {
-                    *queued = t.clone()
+                let old = slot.clone();
+                if page == Page::Queue && !matches!(old.source.as_str(), "file" | "win" | "demo") {
+                    app.library.remember(&old, t.clone());
+                } else {
+                    *slot = t.clone();
                 }
-                if app.current.same(&old) && app.cursor == Some(index) {
-                    app.start(t)
+                app.dirty();
+                let active =
+                    app.current.same(&old) || app.library.selected(&old).same(&app.current);
+                if let Some(queued) = app.queue.get_mut(index).filter(|q| q.same(&old)) {
+                    if page != Page::Queue {
+                        *queued = t.clone()
+                    }
+                }
+                if (active || page == Page::Queue) && app.cursor == Some(index) {
+                    app.start_exact(t)
                 }
             }
         }

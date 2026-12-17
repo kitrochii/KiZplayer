@@ -1,5 +1,7 @@
 """Short-lived YouTube adapter. No HTTP server or browser is launched."""
 import json
+import hashlib
+import time
 import os
 import tempfile
 import re
@@ -54,21 +56,68 @@ def tls_reason(error):
         return "tls"
 
 
-def soundcloud(action, key, limit=22, quality="best", url="", expected=0):
+def transient(error):
+    code=tls_reason(error)
+    if code:
+        return code in ("tls","tls-reset")
+    text=str(error).lower()
+    return isinstance(error,(TimeoutError,ConnectionError)) or any(s in text for s in (
+        "timed out","timeout","connection reset","connection aborted","remote end closed",
+        "getaddrinfo","name resolution","network is unreachable","winerror 10054","unable to extract client id",
+        "winerror 10060","http error 502","http error 503","http error 504"))
+
+
+def soundcloud(action, key, limit=22, quality="best", url="", expected=0, *, diagnostic=None):
+    # Bounded local search cache. Do not retain links or cache diagnostics.
+    cache=stale=None
+    if action=="sc-search" and diagnostic is None and "://" not in key and os.getenv("KIZ_DATA"):
+        token=hashlib.sha256(json.dumps([os.getenv("KIZ_HTTP_PORT"),key,limit]).encode()).hexdigest()
+        cache=Path(os.environ["KIZ_DATA"])/"sc-search"/(token[:2]+".json")
+        try:
+            age=time.time()-cache.stat().st_mtime
+            entry=json.loads(cache.read_bytes())
+            if 0<=age<86400 and entry["key"]==token and isinstance(entry["rows"],list) and entry["rows"]:
+                stale=entry["rows"]
+                if age<120:
+                    return stale
+        except (OSError,ValueError,TypeError,KeyError):
+            pass
     args = action,key,limit,quality,url,expected
     try:
-        return _soundcloud(*args,compat=())
+        result=_soundcloud(*args,compat=())
     except Exception as exc:
         code = tls_reason(exc)
-        if code not in ("tls-trust","tls","tls-reset"):
+        if stale and "http error 429" in str(exc).lower():
+            return stale
+        if code!="tls-trust" and not transient(exc):
             raise
-    # Keep certificate and host verification enabled on both transports.
-    # Some Windows HTTPS filters have a root only in the system store.
-    compat = ("no-certifi",) if code=="tls-trust" else ("prefer-legacy-http-handler",)
-    return _soundcloud(*args,compat=compat)
+        # TUN may route IPv4 while IPv6 handshakes stall. Preserve proxies.
+        ipv4=code!="tls-trust"
+        compat=("prefer-legacy-http-handler",) if ipv4 else ("no-certifi",)
+        if diagnostic is not None:
+            from sources import reason
+            diagnostic["SoundCloud · 1"]=reason(exc)
+        try:
+            result=_soundcloud(*args,compat=compat,ipv4=ipv4)
+        except Exception as retry:
+            if stale and transient(retry):
+                return stale
+            raise
+        if diagnostic is not None:
+            diagnostic["SoundCloud · IPv4" if ipv4 else "SoundCloud · CA"]="OK"
+    if cache and result:
+        try:
+            cache.parent.mkdir(parents=True,exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=cache.parent) as tmp:
+                new=Path(tmp)/"result"
+                new.write_text(json.dumps(dict(key=token,rows=result)),encoding="utf8")
+                new.replace(cache)
+        except OSError:
+            pass
+    return result
 
 
-def _soundcloud(action, key, limit, quality, url, expected, compat):
+def _soundcloud(action, key, limit, quality, url, expected, compat, ipv4=False):
     from music_cache import CACHE, ENCODER, store_audio
     from yt_dlp import YoutubeDL
     from yt_dlp.extractor.soundcloud import SoundcloudIE, SoundcloudSearchIE
@@ -83,10 +132,15 @@ def _soundcloud(action, key, limit, quality, url, expected, compat):
         return ydl
     opts = {"compat_opts":compat, "quiet":True, "noprogress":True, "no_warnings":True, "socket_timeout":8, "retries":1, "extractor_retries":1, "noplaylist":True,
              "ffmpeg_location":str(ENCODER) if ENCODER.exists() else None}
-    if os.getenv("KIZ_HTTP_PORT")=="direct":
+    port=os.getenv("KIZ_HTTP_PORT","")
+    if port=="direct":
         opts["proxy"]=""
+    elif port.isdecimal() and 0<int(port)<65536:
+        opts["proxy"]="http://127.0.0.1:"+port
+    if ipv4:
+        opts["source_address"]="0.0.0.0"
     if action == "sc-search":
-        opts.update(extract_flat=True, playlistend=limit)
+        opts.update(extract_flat=True, playlistend=limit,socket_timeout=5,extractor_retries=0)
         with client(opts) as ydl:
             query=f"scsearch{limit}:"+key
             link = re.fullmatch(r"https?://(?:(?:www|m)\.)?soundcloud\.com/([\w-]+/[\w-]+)/?(?:[?#].*)?",key)
@@ -98,13 +152,9 @@ def _soundcloud(action, key, limit, quality, url, expected, compat):
                                     link[1],headers=ie._HEADERS)
                 entries = [ie._extract_info_dict(info,extract_flat=True)] if info.get("kind")=="track" else []
             else:
-                try:
-                    entries=ydl.extract_info(query,download=False)["entries"]
-                except Exception as exc:
-                    if not any(s in str(exc) for s in ("401","403","client_id")):
-                        raise
-                    with client(dict(opts,cachedir=False)) as fresh:
-                        entries=list(fresh.extract_info(query,download=False)["entries"])
+                # The bundled extractor already refreshes client_id on 401/403.
+                # Repeating it with caching disabled doubles the requests on VPNs.
+                entries=ydl.extract_info(query,download=False)["entries"]
             tracks = []
             for item in entries:
                 if not item or not str(item.get("id","")).isdigit():
@@ -170,7 +220,10 @@ def run():
         if action=="probe":
             return sources.probe()
         if action=="resolve":
-            return sources.resolve(json.loads(key),quality,sys.argv[4]=="auto")
+            track=json.loads(key)
+            if len(sys.argv)>5:
+                track["recording"]=sys.argv[5]
+            return sources.resolve(track,quality,sys.argv[4]=="auto")
         return sources.search(key) if action=="combined" else sources.bandcamp(key)
     if action in ("sc-search","sc-audio"):
         return soundcloud(action,key,quality=quality)

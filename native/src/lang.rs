@@ -238,9 +238,12 @@ pub fn tr(text: &str) -> &str {
         "Архив не шифрует данные. Не добавляйте участников в группу."=>"Archiving adds no encryption. Do not add members to the group.",
         "Настройка" => "Setup",
         "Синхронизировать" => "Sync now",
-        "Только плейлисты и лайки. Локальные файлы остаются на устройстве." => {
-            "Only playlists and likes. Local files stay on this device."
+        "Плейлисты, лайки и замены треков. Локальные файлы и сеанс остаются на устройстве." => {
+            "Playlists, likes and track replacements. Local files and session stay on this device."
         }
+        "Вернуть оригинал"=>"Restore original",
+        "Следующий трек через"=>"Next track in",
+        "сек."=>"sec.",
         "Публичный плейлист · Spotify, SoundCloud, Яндекс Музыка, YouTube Music, VK Музыка" => {
             "Public playlist · Spotify, SoundCloud, Yandex Music, YouTube Music, VK Music"
         }
@@ -272,6 +275,11 @@ pub fn tr(text: &str) -> &str {
         "Загрузка модуля Spotify (≈130 МБ)"=>"Downloading Spotify helper (~130 MB)",
         "Не удалось загрузить модуль Spotify. Проверьте сеть и место на диске или откройте JSON."=>"Could not download Spotify helper. Check the network and disk space or open JSON.",
         "Напрямую, без системного прокси"=>"Connect directly without a system proxy",
+        "Без системного прокси"=>"No system proxy",
+        "Системная сеть"=>"System network",
+        "Прокси плеера"=>"Player proxy",
+        "Обнаружен системный прокси"=>"System proxy detected",
+        "VPN в режиме TUN: порт не нужен. Если мешает системный прокси, включите «Напрямую». Маршрут задаёт VPN."=>"TUN VPN: no port needed. If a system proxy interferes, enable direct mode. The VPN controls routing.",
         "Не удалось запустить модуль поиска. Проверьте папку runtime."=>"Cannot launch the search component. Check the runtime folder.",
         "Не хватает компонентов поиска. Распакуйте сборку целиком."=>"Missing search components. Extract the entire release archive.",
         "Аудио"=>"Audio",

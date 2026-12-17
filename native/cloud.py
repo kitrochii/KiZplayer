@@ -88,11 +88,28 @@ def merge(base, local, remote):
         else:
             tracks = merge_tracks(old.get(k,[]),left.get(k,[]),right.get(k,[]))
         lists.append(dict(name=k[0],tracks=tracks))
-    return dict(lists=lists,liked=merge_tracks(base["liked"],local["liked"],remote["liked"]))
+    result = dict(lists=lists,liked=merge_tracks(base["liked"],local["liked"],remote["liked"]))
+    # Merge each original ID separately, including a return to the original.
+    for field in ("replacements","recordings"):
+        old,left,right = (doc.get(field,{}) for doc in (base,local,remote))
+        choices = {}
+        for key in left.keys() | right.keys():
+            choice = right.get(key) if left.get(key)==old.get(key) else left.get(key)
+            if choice is not None:
+                choices[key]=choice
+        if choices:
+            result[field]=choices
+    return result
 
 
 def validate(doc):
-    for group in [doc["liked"]]+[item["tracks"] for item in doc["lists"]]:
+    for key,target in doc.get("recordings",{}).items():
+        if not re.fullmatch(r"(?:yt|sc|bc|sp):[\w-]{1,100}",key,re.ASCII) or not re.fullmatch(r"(?:yt|sc|bc|au):[\w-]{1,64}",target,re.ASCII):
+            raise ValueError("recording")
+    choices=doc.get("replacements",{})
+    if not isinstance(choices,dict) or any(not re.fullmatch(r"(?:yt|sc|bc|sp|au|it|dz):[\w-]{1,100}",k,re.ASCII) for k in choices):
+        raise ValueError("replacement")
+    for group in [doc["liked"],choices.values()]+[item["tracks"] for item in doc["lists"]]:
         for t in group:
             if t["source"] not in ("sc","yt","bc","sp","au","it","dz","demo") or not re.fullmatch(r"[\w-]{1,100}",t["id"],re.ASCII):
                 raise ValueError("track")
@@ -191,7 +208,7 @@ async def run(action, data):
     api_id, api_hash = credentials()
     state = {} if action == "link" else vault("lookup")
     client = TelegramClient(StringSession(state.get("session")), api_id, api_hash,
-                            device_model="KiZplayer", app_version="1.6.8",
+                            device_model="KiZplayer", app_version="1.6.9",
                             receive_updates=False, flood_sleep_threshold=0, connection_retries=2)
     try:
         await client.connect()

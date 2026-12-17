@@ -52,6 +52,7 @@ pub struct LyricFinder {
     pub pending: bool,
 }
 enum Event {
+    SavedRecordings(Vec<(String, String)>),
     Choices(u64, Res<Vec<LyricChoice>>),
     Probe(Res<Vec<(String, String)>>),
     Cached(Track, Res<PathBuf>),
@@ -65,6 +66,7 @@ pub struct App {
     upcoming: Option<Upcoming>,
     automatic: bool,
     skipped: usize,
+    idle_since: Option<Instant>,
     pub updates: crate::updates::Updates,
     resume: f64,
     pub proxy_input: String,
@@ -142,6 +144,7 @@ impl App {
             upcoming: None,
             automatic: false,
             skipped: 0,
+            idle_since: None,
             updates: Default::default(),
             resume: 0.,
             proxy_input: if library.proxy_port == 0 {
@@ -218,6 +221,19 @@ impl App {
             app.resume = session.position.clamp(0., app.current.duration as f64);
         }
         let current = app.current.clone();
+        if app.library.recordings.is_empty() {
+            let keys: Vec<_> = app
+                .library
+                .liked
+                .iter()
+                .chain(app.library.lists.iter().flat_map(|l| &l.tracks))
+                .filter(|t| matches!(t.source.as_str(), "sp" | "yt" | "bc" | "sc"))
+                .map(Track::key)
+                .collect();
+            if !keys.is_empty() {
+                app.job(move || Event::SavedRecordings(catalog::saved_recordings(keys)));
+            }
+        }
         app.deck.spectrum.eq.set(app.library.eq);
         app.deck.duration = current.duration as f64;
         app.request_cover(&current);
@@ -343,11 +359,17 @@ impl App {
         self.job(|| Event::Probe(catalog::probe()))
     }
     pub fn liked(&self, t: &Track) -> bool {
-        self.library.liked.iter().any(|x| x.same(t))
+        self.library
+            .liked
+            .iter()
+            .any(|x| x.same(t) || self.library.selected(x).same(t))
     }
     pub fn like(&mut self, t: Track) {
         if self.liked(&t) {
-            self.library.liked.retain(|x| !x.same(&t))
+            let choices = &self.library.replacements;
+            self.library
+                .liked
+                .retain(|x| !x.same(&t) && !choices.get(&x.key()).is_some_and(|v| v.same(&t)))
         } else {
             self.library.liked.insert(0, t)
         }
@@ -527,6 +549,11 @@ impl App {
         self.start(t)
     }
     pub fn start(&mut self, t: Track) {
+        let selected = self.library.selected(&t).clone();
+        self.start_exact(selected)
+    }
+    pub fn start_exact(&mut self, t: Track) {
+        self.idle_since = None;
         self.automatic = false;
         self.skipped = 0;
         self.resume = 0.;
@@ -544,10 +571,11 @@ impl App {
             .upcoming
             .take()
             .filter(|p| p.track.same(&t) && quality == p.quality);
+        let recording = self.library.recording(&t);
         self.job(move || {
             let result = prepared
                 .and_then(|p| p.job.join().ok())
-                .unwrap_or_else(|| catalog::download(&t, quality));
+                .unwrap_or_else(|| catalog::download(&t, quality, &recording));
             Event::Audio(id, result)
         })
     }
@@ -573,17 +601,18 @@ impl App {
         ) else {
             return;
         };
-        let track = self.queue[index].clone();
+        let track = self.library.selected(&self.queue[index]).clone();
         if !matches!(track.source.as_str(), "sp" | "yt" | "sc" | "bc") {
             return;
         }
         let quality = self.library.quality;
         let next = track.clone();
+        let recording = self.library.recording(&next);
         self.upcoming = Some(Upcoming {
             index,
             track,
             quality,
-            job: thread::spawn(move || catalog::download(&next, quality)),
+            job: thread::spawn(move || catalog::download(&next, quality, &recording)),
         });
     }
     pub fn playing(&self) -> bool {
@@ -641,7 +670,7 @@ impl App {
     }
     fn advance(&mut self, by: isize, automatic: bool) {
         if automatic && self.library.repeat == Repeat::One {
-            self.start(self.current.clone());
+            self.start_exact(self.current.clone());
             return;
         }
         let cursor = self
@@ -662,7 +691,10 @@ impl App {
                     by == 1
                         && self.library.shuffle
                         && !self.shuffled.contains(&p.index)
-                        && self.queue.get(p.index).is_some_and(|t| t.same(&p.track))
+                        && self
+                            .queue
+                            .get(p.index)
+                            .is_some_and(|t| self.library.selected(t).same(&p.track))
                 })
                 .map_or(index, |p| p.index);
             self.cursor = Some(index);
@@ -695,7 +727,10 @@ impl App {
         }
         self.cache = Some(CacheJob {
             total: tracks.len(),
-            pending: tracks.into(),
+            pending: tracks
+                .iter()
+                .map(|t| self.library.selected(t).clone())
+                .collect(),
             failed: vec![],
             quality: self.library.quality,
             cancel: false,
@@ -708,8 +743,9 @@ impl App {
         if !job.cancel {
             if let Some(t) = job.pending.pop_front() {
                 let quality = job.quality;
+                let recording = self.library.recording(&t);
                 self.job(move || {
-                    let result = catalog::download(&t, quality);
+                    let result = catalog::download(&t, quality, &recording);
                     Event::Cached(t, result)
                 });
                 return;
@@ -788,16 +824,89 @@ impl App {
             }
         }
     }
+    fn can_skip(&self) -> bool {
+        self.library.repeat != Repeat::One
+            && self.skipped < 2
+            && self.queue.len() > self.skipped + 1
+            && self.cursor.is_some_and(|i| {
+                i < self.queue.len()
+                    && (self.library.repeat == Repeat::All
+                        || if self.library.shuffle {
+                            self.shuffled.len() + 1 < self.queue.len()
+                        } else {
+                            i + 1 < self.queue.len()
+                        })
+            })
+    }
+    pub fn skip_seconds(&self) -> Option<u64> {
+        self.idle_since
+            .map(|since| 30u64.saturating_sub(since.elapsed().as_secs()))
+    }
+    fn check_idle(&mut self) {
+        let waiting = match &self.dialog {
+            Some(Dialog::Unavailable(t, _)) => t.same(&self.current),
+            None => self.busy && self.deck.tab.is_none(),
+            _ => false,
+        };
+        if !waiting || !self.can_skip() || self.deck.sink.is_some() {
+            self.idle_since = None;
+            return;
+        }
+        let active = self.ctx.input(|i| {
+            i.pointer.any_down()
+                || i.events.iter().any(|e| {
+                    matches!(
+                        e,
+                        egui::Event::PointerMoved(_)
+                            | egui::Event::PointerButton { .. }
+                            | egui::Event::MouseWheel { .. }
+                            | egui::Event::Key { .. }
+                            | egui::Event::Text(_)
+                    )
+                })
+        });
+        if active || self.idle_since.is_none() {
+            self.idle_since = Some(Instant::now());
+        }
+        if self.skip_seconds() == Some(0) {
+            self.dialog = None;
+            self.skip_failed();
+        } else {
+            self.ctx.request_repaint_after(Duration::from_secs(1));
+        }
+    }
+    fn skip_failed(&mut self) {
+        self.notify(format!(
+            "{}: {}",
+            crate::lang::tr("Пропущено"),
+            self.current.title
+        ));
+        self.skipped += 1;
+        self.advance(1, true);
+    }
     pub fn update(&mut self) {
         self.poll_tab();
         self.updates.poll(&self.ctx, self.library.auto_update);
         while let Ok(event) = self.rx.try_recv() {
             match event {
+                Event::SavedRecordings(rows) => {
+                    if !rows.is_empty() {
+                        for (k, v) in rows {
+                            self.library.recordings.entry(k).or_insert(v);
+                        }
+                        self.dirty();
+                    }
+                }
                 Event::Probe(result) => {
                     self.checking = false;
                     self.report = result.unwrap_or_else(|e| vec![("Python".into(), e)]);
                 }
                 Event::Cached(t, result) => {
+                    if let Ok(path) = &result {
+                        if self.library.remember_audio(&t, path) {
+                            self.dirty();
+                        }
+                    }
                     if let (Some(job), Err(reason)) = (&mut self.cache, result) {
                         job.failed.push((t, reason))
                     }
@@ -815,11 +924,15 @@ impl App {
                 }
                 Event::Audio(id, result) if id == self.audio_id => {
                     self.busy = false;
-                    let origin = result.as_ref().ok().map(|p| audio_origin(p));
+                    let file = result.as_ref().ok().cloned();
+                    let origin = file.as_deref().map(audio_origin);
                     match result
                         .and_then(|path| self.deck.open(&path, self.library.volume, self.resume))
                     {
                         Ok(()) => {
+                            if let Some(path) = file {
+                                self.library.remember_audio(&self.current, &path);
+                            }
                             self.skipped = 0;
                             self.presence.invalidate();
                             self.resume = 0.;
@@ -868,7 +981,7 @@ impl App {
                             }
                             if self.automatic
                                 && matches!(self.current.source.as_str(), "sp" | "yt" | "sc" | "bc")
-                                && self.skipped < 2
+                                && self.can_skip()
                                 && ![
                                     explanation("disk"),
                                     explanation("proxy"),
@@ -882,23 +995,9 @@ impl App {
                                     explanation("tls-trust"),
                                 ]
                                 .contains(&msg.as_str())
-                                && self.library.repeat != Repeat::One
-                                && self.queue.len() > self.skipped + 1
-                                && (self.library.repeat == Repeat::All
-                                    || if self.library.shuffle {
-                                        self.shuffled.len() + 1 < self.queue.len()
-                                    } else {
-                                        self.cursor.is_some_and(|i| i + 1 < self.queue.len())
-                                    })
                                 && msg != "Нет устройства воспроизведения"
                             {
-                                self.notify(format!(
-                                    "{}: {}",
-                                    crate::lang::tr("Пропущено"),
-                                    self.current.title
-                                ));
-                                self.skipped += 1;
-                                self.advance(1, true);
+                                self.skip_failed();
                                 continue;
                             }
                             self.error = msg.clone();
@@ -972,20 +1071,24 @@ impl App {
                 _ => {}
             }
         }
+        self.check_idle();
         self.prepare_next();
         if self.deck.sink.as_ref().is_some_and(|s| s.empty()) {
             self.deck.stop();
             self.advance(1, true)
         }
-        if self
-            .pending_save
-            .is_some_and(|i| i.elapsed() > Duration::from_millis(300))
-        {
-            self.pending_save = None;
-            if self.library.save().is_err() {
-                self.notify("Не удалось сохранить медиатеку")
+        if let Some(changed) = self.pending_save {
+            let remaining = Duration::from_millis(300).saturating_sub(changed.elapsed());
+            if remaining.is_zero() {
+                self.pending_save = None;
+                if self.library.save().is_err() {
+                    self.notify("Не удалось сохранить медиатеку")
+                } else {
+                    self.services.library_saved(&self.library);
+                }
             } else {
-                self.services.library_saved(&self.library);
+                // Early frames (e.g. cover loads) can consume a delayed repaint.
+                self.ctx.request_repaint_after(remaining);
             }
         }
         if self

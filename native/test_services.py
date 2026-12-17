@@ -14,6 +14,38 @@ import cloud
 
 
 class ServiceTests(unittest.TestCase):
+    def test_sc_tun_retry_cache_and_diagnostics(self):
+        import youtube,time
+        rows=[dict(id="123",artist="Singer",title="Song",source="sc")]
+        with tempfile.TemporaryDirectory() as tmp,patch.dict(os.environ,KIZ_DATA=tmp,KIZ_HTTP_PORT="direct"):
+            with patch.object(youtube,"_soundcloud",side_effect=[TimeoutError(),rows]) as run:
+                self.assertEqual(youtube.soundcloud("sc-search","song"),rows)
+                self.assertTrue(run.call_args.kwargs["ipv4"])
+                self.assertEqual(youtube.soundcloud("sc-search","song"),rows)
+                self.assertEqual(run.call_count,2)
+            path=next((Path(tmp)/"sc-search").glob("*.json"))
+            os.utime(path,(time.time()-3600,)*2)
+            with patch.object(youtube,"_soundcloud",side_effect=TimeoutError()):
+                self.assertEqual(youtube.soundcloud("sc-search","song"),rows)
+                with self.assertRaises(TimeoutError):
+                    youtube.soundcloud("sc-search","song",diagnostic={})
+                with self.assertRaises(TimeoutError):
+                    youtube.soundcloud("sc-search","other")
+            with patch.object(youtube,"_soundcloud",side_effect=Exception("certificate has expired")):
+                with self.assertRaisesRegex(Exception,"expired"):
+                    youtube.soundcloud("sc-search","song")
+
+    def test_cloud_recording_first_and_fallback_if_gone(self):
+        import sources
+        t=dict(source="sp",id="original",artist="Singer",title="Song",duration=180,recording="sc:123")
+        with tempfile.TemporaryDirectory() as tmp,patch.object(sources.music_cache,"CACHE",Path(tmp)), \
+                patch.object(sources,"lookup",return_value=[dict(t,source="sc",id="456")]), \
+                patch.object(sources,"youtube_uploads",return_value=[]), \
+                patch.object(sources,"fetch",side_effect=["saved.m4a",ValueError("403"),"other.m4a"]) as fetch:
+            self.assertEqual(sources.resolve(t,"best",True),"saved.m4a")
+            self.assertEqual(sources.resolve(t,"best",True),"other.m4a")
+            self.assertEqual([x.args[0]["id"] for x in fetch.call_args_list],["123","123","456"])
+
     def test_denied_upload_uses_different_verified_recording(self):
         import sources
         original=dict(source="yt",id="first",artist="Singer",title="Song",duration=180)
@@ -36,7 +68,7 @@ class ServiceTests(unittest.TestCase):
         import youtube, sources
         prefix="[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: "
         with patch.object(youtube,"_soundcloud",side_effect=[Exception(prefix+"unable to get local issuer certificate"),["ok"]]) as run:
-            self.assertEqual(youtube.soundcloud("sc-search","song"),["ok"])
+            self.assertEqual(youtube.soundcloud("sc-search","song",diagnostic={}),["ok"])
             self.assertEqual([x.kwargs["compat"] for x in run.call_args_list],[(),("no-certifi",)])
         for text,code in [("hostname mismatch","tls-host"),("certificate has expired","tls-date"),
                           ("certificate is not yet valid","tls-date")]:
@@ -339,6 +371,19 @@ class ServiceTests(unittest.TestCase):
             return dict(liked=items,lists=[dict(name="Mix",tracks=items)])
         self.assertEqual(cloud.merge(doc([a,b]),doc([a,c]),doc([b,d])),doc([d,c]))
 
+    def test_replacements_merge_per_id_and_reset(self):
+        empty=dict(lists=[],liked=[])
+        a,b,c=[dict(source="sc",id=str(i)) for i in range(3)]
+        base=dict(empty,replacements={"yt:first":a,"yt:second":b})
+        local=dict(empty,replacements={"yt:second":b,"sp:third":a})
+        remote=dict(empty,replacements={"yt:first":a,"yt:second":c})
+        self.assertEqual(cloud.merge(base,local,remote)["replacements"],{"yt:second":c,"sp:third":a})
+        for doc in [dict(empty,replacements={"file:private":a}),
+                    dict(empty,replacements={"yt:first":dict(source="file",id="path")}),
+                    dict(empty,recordings={"sp:first":"sc:../private"})]:
+            with self.assertRaises(ValueError):
+                cloud.validate(doc)
+
     def test_local_files_rejected(self):
         with self.assertRaises(ValueError):
             cloud.validate(dict(liked=[dict(source="file",id="/private/song")],lists=[]))
@@ -418,7 +463,9 @@ class TelegramTests(unittest.IsolatedAsyncioTestCase):
         client.side_effect=[Mock(chats=[group]),full,full]
         self.assertIs(await cloud.find_group(client),group)
         self.assertTrue(client.await_args_list[0].args[0].megagroup)
-        doc=dict(lists=[],liked=[dict(source="yt",id="A")])
+        doc=dict(lists=[],liked=[dict(source="yt",id="A")],
+                 replacements={"yt:A":dict(source="sc",id="123",artist="Singer",title="Song")},
+                 recordings={"sc:123":"yt:other"})
         await cloud.sync(client,group,doc)
         client.edit_folder.assert_awaited_with(group,1)
         media=client.send_file.await_args.args[1]
