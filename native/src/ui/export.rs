@@ -36,6 +36,7 @@ struct Palette {
 
 impl Palette {
     fn new(theme: C, art: Option<&image::RgbaImage>) -> Self {
+        let theme = export_ink(theme);
         let mut accent = [theme.r(), theme.g(), theme.b()];
         if let Some(art) = art {
             // Vote by hue so light and dark shades of one color reinforce each other.
@@ -143,7 +144,7 @@ impl App {
             if ui
                 .add_enabled(
                     disabled.is_empty(),
-                    Button::new(RichText::new(tr("Сохранить MP4")).color(BG))
+                    Button::new(RichText::new(tr("Сохранить MP4")).color(bg(ui)))
                         .fill(self.accent())
                         .corner_radius(15),
                 )

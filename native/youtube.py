@@ -225,14 +225,14 @@ def run():
                 track["recording"]=sys.argv[5]
             return sources.resolve(track,quality,sys.argv[4]=="auto")
         return sources.search(key) if action=="combined" else sources.bandcamp(key)
-    if action in ("sc-search","sc-audio"):
+    if action=="sc-audio":
         return soundcloud(action,key,quality=quality)
     if action == "audio":
         from music_cache import download
         return str(download(key, quality))
-    if action == "search":
+    if action in ("search","sc-search"):
         from sources import lookup
-        return lookup("yt", key)
+        return lookup("sc" if action=="sc-search" else "yt", key, interactive=True)
     if action == "lyrics":
         from live import lyrics
         return lyrics(key, sys.argv[3], sys.argv[4], int(sys.argv[5]),extended=True,

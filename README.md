@@ -4,7 +4,7 @@
 
 A native music player for **Windows and Linux**. Drop in a song and watch its cover turn into pixel art, the lyrics type themselves in time, and 48 spectrum bars move with the audio. Export the same view as an MP4.
 
-**[Download for Windows x64](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-1.6.9-windows-x64.zip)** · **[Download for Linux x86_64](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-x86_64.AppImage)** · [SHA-256 checksums](https://github.com/kitrochii/KiZplayer/releases/latest/download/SHA256SUMS.txt)
+**[Download for Windows x64](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-1.7.0-windows-x64.zip)** · **[Download for Linux x86_64](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-x86_64.AppImage)** · [SHA-256 checksums](https://github.com/kitrochii/KiZplayer/releases/latest/download/SHA256SUMS.txt)
 
 ![KiZplayer playing greyrock — фобии at 00:56, with a pixel cover, synchronized lyrics, spectrum and library](docs/player.png)
 
@@ -45,12 +45,15 @@ Choose **Multi-search**, enter an artist and song, and press `Enter`. Exact matc
 
 If a source stalls or denies access, KiZplayer checks other recordings against the artist, title, version and duration. Availability depends on the service and region. Disable automatic matching in **Studio → Network and diagnostics**.
 
-- **Replace a track:** click the spectrum. KiZplayer remembers your choice for that online track. Right-click a replaced row and choose **Restore original** to undo it. Replacing a row from a playlist's own menu changes just that entry.
+- **Replace a track:** click the spectrum or right-click a row in a playlist, favorites or the queue. KiZplayer saves the choice immediately for that original online ID everywhere. Picking another version updates the same choice. Right-click a replaced row and choose **Restore original** to undo it.
+- **Search:** keyword searches request up to 200 SoundCloud tracks and 100 YouTube Music songs. Combined search keeps the first strong hit in place while other catalogs load. The result count appears under the search bar.
 - **Build a library:** click a heart to add a favorite, or right-click for playlist and queue actions. **Playlists → Import from link** supports public Spotify, SoundCloud, YouTube Music, Yandex Music and VK Music playlists. Spotify CSV and JSON exports also work. [Import guide](docs/services.md#importing-playlists)
 - **Listen offline:** choose **Cache all** to download available recordings in the background. Click again to stop after the current track. Retry only failed downloads from the report. Local files stay in place; preview services cache previews only.
 - **Queue:** the next song preloads during playback. If a track fails to start and you leave the player idle for 30 seconds, it can advance to the next song. Pausing, cancelling a download or repeating one song disables the timer. The player skips at most two unavailable tracks in a row.
 
 ## Studio and controls
+
+**Themes.** Choose **Terminal**, **Porcelain** or **Linen** in **Studio → Themes**. Select **New theme** to copy the current colors, name your palette and adjust background, text and accent. Check the preview and save. Select a custom theme to edit or delete it. Themes stay on this device.
 
 | Control | Action |
 | --- | --- |

@@ -717,6 +717,18 @@ fn replacements_survive_restart_and_sync_without_session_data() {
     assert_eq!(doc["replacements"]["sp:first"]["id"], "123");
     assert_eq!(doc["recordings"], json!({"sc:123":"yt:abc"}));
     assert!(!doc.to_string().contains("private"));
+    let next = Track {
+        id: "456".into(),
+        ..chosen.clone()
+    };
+    restored.remember(&original, next.clone());
+    restored.recordings.insert(next.key(), "yt:stale".into());
+    let restored_json = serde_json::to_vec(&restored).unwrap();
+    let mut restored: Library = serde_json::from_slice(&restored_json).unwrap();
+    assert!(restored.selected(&restored.liked[0]).same(&next));
+    assert_eq!(restored.recording(&next), next.key());
+    assert_eq!(restored.replacements.len(), 1);
+    assert_eq!(snapshot(&restored)["replacements"]["sp:first"]["id"], "456");
     restored.remember(&original, original.clone());
     assert!(snapshot(&restored).get("replacements").is_none());
 }

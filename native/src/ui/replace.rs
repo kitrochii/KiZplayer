@@ -91,18 +91,18 @@ impl Picker {
                 .on_hover_cursor(CursorIcon::PointingHand)
                 .on_hover_text(tr(SOURCES[i]));
             let selected = self.source == i;
-            fill(ui, r, 12, if selected { accent } else { SOFT });
+            fill(ui, r, 12, if selected { accent } else { soft(ui) });
             symbols::service(
                 ui,
                 p,
                 24.,
                 i,
                 if selected {
-                    BG
+                    bg(ui)
                 } else if b.hovered() || b.has_focus() {
                     accent
                 } else {
-                    WHITE
+                    fg(ui)
                 },
             );
             if b.clicked() && !selected {
@@ -113,7 +113,7 @@ impl Picker {
         ui.horizontal(|ui| {
             let field = ui.add(
                 TextEdit::singleline(&mut self.query)
-                    .text_color(C::WHITE)
+                    .text_color(fg(ui))
                     .font(face(14., true))
                     .margin(vec2(12., 7.))
                     .desired_width(ui.available_width() - 108.),
@@ -132,20 +132,11 @@ impl Picker {
             .min_scrolled_height(240.)
             .max_height(260.)
             .id_salt("replacement")
-            .show(ui, |ui| {
-                for t in &self.results {
+            .show_rows(ui, 43., self.results.len(), |ui, range| {
+                for t in &self.results[range] {
                     let (r, b) = ui
                         .allocate_exact_size(vec2(ui.available_width() - 5., 43.), Sense::click());
-                    fill(
-                        ui,
-                        r,
-                        12,
-                        if b.hovered() {
-                            C::from_rgb(54, 52, 75)
-                        } else {
-                            SOFT
-                        },
-                    );
+                    fill(ui, r, 12, if b.hovered() { hover(ui) } else { soft(ui) });
                     let index = SOURCES
                         .iter()
                         .position(|name| t.origin().starts_with(name))
@@ -158,7 +149,7 @@ impl Picker {
                         &t.title,
                         13.,
                         true,
-                        WHITE,
+                        fg(ui),
                     );
                     label(
                         ui,
@@ -167,14 +158,14 @@ impl Picker {
                         &t.artist,
                         12.,
                         false,
-                        GRAY,
+                        muted(ui),
                     );
                     center(
                         ui,
                         r.right_center() - vec2(36., 0.),
                         &clock(t.duration as f64),
                         12.,
-                        GRAY,
+                        muted(ui),
                     );
                     if b.on_hover_cursor(CursorIcon::PointingHand)
                         .on_hover_text(tr(t.origin()))
@@ -193,12 +184,7 @@ impl Picker {
                 if app.current.key() != *original {
                     return;
                 }
-                let source = app
-                    .cursor
-                    .and_then(|i| app.queue.get(i))
-                    .filter(|track| app.library.selected(track).same(&app.current))
-                    .unwrap_or(&app.current)
-                    .clone();
+                let source = app.original().clone();
                 app.library.remember(&source, t.clone());
                 if matches!(source.source.as_str(), "file" | "win" | "demo") {
                     if let Some(slot) = app
@@ -209,8 +195,8 @@ impl Picker {
                         *slot = t.clone();
                     }
                 }
-                app.dirty();
                 app.start_exact(t);
+                app.save_choice();
             }
             Target::Row(page, index) => {
                 let rows = match page {
@@ -228,22 +214,24 @@ impl Picker {
                     return;
                 };
                 let old = slot.clone();
-                if page == Page::Queue && !matches!(old.source.as_str(), "file" | "win" | "demo") {
-                    app.library.remember(&old, t.clone());
-                } else {
+                let local = matches!(old.source.as_str(), "file" | "win" | "demo");
+                if local {
                     *slot = t.clone();
                 }
-                app.dirty();
-                let active =
-                    app.current.same(&old) || app.library.selected(&old).same(&app.current);
-                if let Some(queued) = app.queue.get_mut(index).filter(|q| q.same(&old)) {
-                    if page != Page::Queue {
-                        *queued = t.clone()
+                let active = if local {
+                    if let Some(q) = app.queue.get_mut(index).filter(|q| q.same(&old)) {
+                        *q = t.clone();
                     }
-                }
-                if (active || page == Page::Queue) && app.cursor == Some(index) {
+                    app.cursor == Some(index) && app.current.same(&old)
+                } else {
+                    let active = app.original().same(&old);
+                    app.library.remember(&old, t.clone());
+                    active
+                };
+                if active {
                     app.start_exact(t)
                 }
+                app.save_choice();
             }
         }
     }

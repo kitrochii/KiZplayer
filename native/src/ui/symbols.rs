@@ -100,8 +100,8 @@ pub(super) fn actions(ui: &mut Ui, accent: C) -> Option<usize> {
             .on_hover_cursor(CursorIcon::PointingHand)
             .on_hover_text(tr(name));
         let hot = response.hovered() || response.has_focus();
-        fill(ui, r, 13, if hot { accent } else { SOFT });
-        let b = Pen(ui.painter(), p, 1., if hot { BG } else { accent });
+        fill(ui, r, 13, if hot { accent } else { soft(ui) });
+        let b = Pen(ui.painter(), p, 1., if hot { bg(ui) } else { accent });
         match i {
             0 => {
                 b.0.circle_stroke(p, 9., Stroke::new(1.7_f32, b.3));

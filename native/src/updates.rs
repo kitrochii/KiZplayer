@@ -85,12 +85,11 @@ impl Updates {
     pub fn panel(&mut self, ui: &mut Ui, auto: &mut bool, accent: egui::Color32) -> bool {
         ui.heading(concat!("KiZplayer ", env!("CARGO_PKG_VERSION")));
         let changed = ui.checkbox(auto, tr("Автообновление с GitHub")).changed();
+        let foreground = ui.visuals().panel_fill;
         let button = |label| {
-            egui::Button::new(
-                egui::RichText::new(tr(label)).color(egui::Color32::from_rgb(15, 16, 20)),
-            )
-            .fill(accent)
-            .corner_radius(15)
+            egui::Button::new(egui::RichText::new(tr(label)).color(foreground))
+                .fill(accent)
+                .corner_radius(15)
         };
         if ui
             .add_enabled(

@@ -125,12 +125,12 @@ def audius_audio(track,quality):
         return music_cache.store_audio(path,"au-"+key,quality,track["duration"])
 
 
-def lookup(source, query):
+def lookup(source, query, *, interactive=False):
     if source=="au":
         return audius_matches(query)
     if source=="yt":
         try:
-            rows=yt_search("yt",query)
+            rows=yt_search("yt",query,100 if interactive else 20)
             if rows or query.startswith(("https://","http://")):
                 return rows
         except Exception as exc:
@@ -142,7 +142,7 @@ def lookup(source, query):
                 raise exc
         return video_search(query)
     if source=="sc":
-        return soundcloud("sc-search",query)
+        return soundcloud("sc-search",query,200 if interactive and "://" not in query else 22)
     return bandcamp(query)
 
 
@@ -217,7 +217,7 @@ def search(query, partial=None, exclude=None):
                 yield t
     errors, items, pinned = [], {}, []
     with ThreadPoolExecutor(3) as pool:
-        jobs = [pool.submit(lookup,s,query) for s in NAMES if s!=exclude]
+        jobs = [pool.submit(lookup,s,query,interactive=True) for s in NAMES if s!=exclude]
         for index,job in enumerate(as_completed(jobs)):
             try:
                 rows = job.result()
@@ -235,7 +235,7 @@ def search(query, partial=None, exclude=None):
                     partial(pinned)
     if not items and errors:
         raise next((e for e in errors if reason(e).startswith("tls")),errors[0])
-    return list(distinct(pinned+sorted(items.values(),key=relevance,reverse=True)))[:80]
+    return list(distinct(pinned+sorted(items.values(),key=relevance,reverse=True)))
 
 
 def fetch(track, quality):
@@ -302,7 +302,7 @@ def resolve(track, quality, auto):
     identity = [track["artist"].strip().casefold(),track["title"].strip().casefold(),track["duration"]]
     key = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
     alias = cache/("match-"+key+".alt")
-    if track["source"]=="sp":
+    if track["source"]=="sp" and not track.get("recording"):
         try:
             name = alias.read_text("ascii")
             if re.fullmatch(r"[\w-]{1,68}\.(mp3|m4a)",name,re.ASCII):
@@ -347,6 +347,18 @@ def resolve_online(track, quality, auto):
     done, fallback = threading.Event(), threading.Event()
     started = time.monotonic()
     errors = {}
+    # A user-picked upload is not a suggestion: only race alternatives
+    # after that exact ID fails. Preserve the URL for Bandcamp.
+    manual = preferred == f"{original}:{track['id']}"
+    if manual:
+        try:
+            return str(fetch(track,quality))
+        except Exception as exc:
+            if reason(exc) in ("disk","proxy","ffmpeg"):
+                raise
+            errors[original]=exc
+            preferred=""
+            fallback.set()
     # A failed primary wakes the next lane immediately. A merely slow one
     # gets a head start; the user needn't wait for its network timeout.
     def lane(source, delay):
@@ -354,7 +366,7 @@ def resolve_online(track, quality, auto):
             fallback.wait(delay)
         if done.is_set():
             return
-        tried = set()
+        tried = {track["id"]} if manual and source==original else set()
         limit = (3 if source=="sc" else 2) if auto else 1
 
         def attempt(item):

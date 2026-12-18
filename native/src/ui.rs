@@ -7,16 +7,8 @@ pub(crate) mod replace;
 mod symbols;
 mod terminal;
 
-const BG: C = C::from_rgb(15, 16, 20);
-const PANEL: C = C::from_rgb(23, 24, 30);
-const SOFT: C = C::from_rgb(34, 35, 43);
-const WHITE: C = C::from_rgb(240, 240, 251);
-const GRAY: C = C::from_rgb(171, 172, 195);
-fn shade(a: C, base: u8, strength: f32) -> C {
-    let low = a.r().min(a.g()).min(a.b());
-    let channel = |v: u8| base.saturating_add(((v - low) as f32 * strength).round() as u8);
-    C::from_rgb(channel(a.r()), channel(a.g()), channel(a.b()))
-}
+mod colors;
+use colors::*;
 const ACCENTS: [C; 6] = [
     C::from_rgb(189, 183, 255),
     C::from_rgb(250, 142, 156),
@@ -72,33 +64,6 @@ pub fn theme(ctx: &Context) {
         f.families.insert(family, fonts);
     }
     ctx.set_fonts(f);
-    let mut v = Visuals::dark();
-    v.window_fill = PANEL;
-    v.panel_fill = BG;
-    v.extreme_bg_color = SOFT;
-    v.override_text_color = Some(WHITE);
-    v.selection.bg_fill = C::from_rgb(69, 65, 103);
-    v.selection.stroke = Stroke::new(1.5_f32, C::WHITE);
-    v.text_cursor.stroke = v.selection.stroke;
-    v.hyperlink_color = ACCENTS[0];
-    v.widgets.inactive.bg_fill = SOFT;
-    v.widgets.inactive.weak_bg_fill = SOFT;
-    v.menu_corner_radius = 14.into();
-    v.window_corner_radius = 16.into();
-    v.window_stroke = Stroke::new(1_f32, C::from_rgb(50, 50, 66));
-    for widget in [
-        &mut v.widgets.inactive,
-        &mut v.widgets.hovered,
-        &mut v.widgets.active,
-        &mut v.widgets.open,
-    ] {
-        widget.corner_radius = 15.into();
-        widget.bg_stroke = Stroke::NONE;
-    }
-    v.widgets.hovered.weak_bg_fill = C::from_rgb(53, 51, 72);
-    v.widgets.active.weak_bg_fill = C::from_rgb(70, 65, 101);
-    v.widgets.open.weak_bg_fill = C::from_rgb(53, 51, 72);
-    ctx.set_visuals(v);
     ctx.style_mut(|s| {
         s.spacing.item_spacing = vec2(7., 6.);
         s.spacing.button_padding = vec2(11., 7.);
@@ -203,19 +168,19 @@ fn hit(ui: &mut Ui, r: Rect) -> Response {
 fn tool(ui: &mut Ui, p: Pos2, s: &str, tip: &str, c: C) -> bool {
     let b = hit(ui, at(p, 30., 30.)).on_hover_text(tr(tip));
     if b.hovered() {
-        fill(ui, b.rect, 15, SOFT)
+        fill(ui, b.rect, 15, soft(ui))
     }
-    icon(ui, p, s, 15., if b.hovered() { WHITE } else { c });
+    icon(ui, p, s, 15., if b.hovered() { fg(ui) } else { c });
     b.clicked()
 }
 fn pill(ui: &mut Ui, r: Rect, text: &str, c: C) -> bool {
     let b = hit(ui, r);
-    fill(ui, r, 18, if b.hovered() { C::from_gray(53) } else { SOFT });
+    fill(ui, r, 18, if b.hovered() { hover(ui) } else { soft(ui) });
     center(ui, r.center(), tr(text), 13., c);
     b.clicked()
 }
 fn tabs(ui: &mut Ui, r: Rect, names: &[&str], selected: usize, tint: C) -> Option<usize> {
-    fill(ui, r, 20, SOFT);
+    fill(ui, r, 20, soft(ui));
     let mut clicked = None;
     let w = (r.width() - 6.) / names.len() as f32;
     if selected < names.len() {
@@ -253,9 +218,9 @@ fn tabs(ui: &mut Ui, r: Rect, names: &[&str], selected: usize, tint: C) -> Optio
             tr(name),
             12.7,
             if selected == i || b.hovered() {
-                WHITE
+                fg(ui)
             } else {
-                GRAY
+                muted(ui)
             },
         );
         if b.clicked() {
@@ -287,14 +252,14 @@ fn slider(ui: &mut Ui, r: Rect, value: f32, a: C, thick: bool) -> Option<f32> {
     let x = r.left() + v.unwrap_or(value).clamp(0., 1.) * r.width();
     let y = r.center().y;
     let h = if thick { 5. } else { 2. };
-    fill(ui, at(r.center(), r.width(), h), 3, C::from_rgb(62, 60, 86));
+    fill(ui, at(r.center(), r.width(), h), 3, rail(ui));
     fill(
         ui,
         rect(r.left(), y - h / 2., (x - r.left() - 4.).max(0.), h),
         3,
         a,
     );
-    fill(ui, at(pos2(x, y), 9., h + 2.), 0, PANEL);
+    fill(ui, at(pos2(x, y), 9., h + 2.), 0, panel_color(ui));
     fill(
         ui,
         at(pos2(x, y), 3., if b.hovered() { 23. } else { 19. }),
@@ -442,6 +407,7 @@ fn responsive_bounds() {
 }
 impl eframe::App for App {
     fn update(&mut self, ctx: &Context, frame: &mut eframe::Frame) {
+        self.colors().apply(ctx);
         App::update(self);
         let motion = if self.library.animations { 0.18 } else { 0. };
         if ctx.style().animation_time != motion {
@@ -561,7 +527,7 @@ impl eframe::App for App {
             }
         }
         CentralPanel::default()
-            .frame(Frame::NONE.fill(shade(self.accent(), 14, 0.10)))
+            .frame(Frame::NONE.fill(self.colors().background))
             .show(ctx, |ui| {
                 let win = ui.max_rect();
                 let LayoutSize {
@@ -604,7 +570,7 @@ impl eframe::App for App {
                             if hot { 64. } else { 36. },
                         ),
                         2,
-                        if hot { self.accent() } else { C::from_gray(85) },
+                        if hot { self.accent() } else { rail(ui) },
                     );
                 }
                 let display_w = width(self.library.cover_share);
@@ -648,7 +614,7 @@ impl eframe::App for App {
                     let mut pane = child(ui, browser, "pane");
                     pane.multiply_opacity(1. - focus);
                     let ui = &mut pane;
-                    fill(ui, browser, 16, shade(self.accent(), 23, 0.115));
+                    fill(ui, browser, 16, panel_color(ui));
                     let mut sub = child(ui, browser, "browser");
                     if self.studio {
                         self.studio_panel(&mut sub, browser.shrink(18.))
@@ -682,7 +648,7 @@ impl eframe::App for App {
                         38.,
                     );
                     fill(ui, bar, 14, self.accent());
-                    center(ui, bar.center(), tr(msg), 13., BG);
+                    center(ui, bar.center(), tr(msg), 13., bg(ui));
                 } else if self.updates.ready() && !self.studio {
                     let bar = at(
                         pos2(win.center().x, controls.top() - 32.),
@@ -695,7 +661,7 @@ impl eframe::App for App {
                         bar.center(),
                         tr("Обновление готово · Нужен перезапуск"),
                         13.,
-                        BG,
+                        bg(ui),
                     );
                     if hit(ui, bar).clicked() {
                         self.narrow_cover = false;
@@ -719,7 +685,7 @@ impl App {
         let c = if liked || b.hovered() {
             self.accent()
         } else {
-            GRAY
+            muted(ui)
         };
         let scale = if self.library.animations {
             let amount = ui.ctx().animate_bool(b.id.with("liked"), liked);
@@ -755,18 +721,17 @@ impl App {
         }
     }
     fn accent(&self) -> C {
-        ACCENTS[self.library.tint % ACCENTS.len()]
+        self.colors().accent
     }
     fn tint(&self) -> C {
-        let a = self.accent();
-        C::from_rgb(18 + a.r() / 5, 17 + a.g() / 5, 28 + a.b() / 5)
+        self.colors().selection()
     }
     fn thumb(&mut self, ui: &Ui, t: &Track, r: Rect) {
         if let Some(tex) = self.covers.get(&t.key()) {
             Image::from_texture(tex).corner_radius(7).paint_at(ui, r)
         } else {
             self.request_cover(t);
-            fill(ui, r, 7, SOFT);
+            fill(ui, r, 7, soft(ui));
             icon(ui, r.center(), MUSIC, r.width() * 0.39, self.accent())
         }
     }
@@ -784,7 +749,7 @@ impl App {
             Align2::LEFT_CENTER,
             "player",
             face(22., true),
-            WHITE,
+            fg(ui),
         );
         if hit(ui, rect(p.x, p.y - 17., 98., 34.))
             .on_hover_text(concat!("KiZplayer ", env!("CARGO_PKG_VERSION")))
@@ -833,7 +798,7 @@ impl App {
                 end - vec2(15., 0.),
                 "\u{e8a1}",
                 "Поменять панели местами",
-                GRAY,
+                muted(ui),
             )
         {
             self.library.flip = !self.library.flip;
@@ -890,15 +855,15 @@ impl App {
                 }
             }
             let query = rect(x + 119., y - 17., w - 161., 34.);
-            fill(ui, query, 17, SOFT);
+            fill(ui, query, 17, soft(ui));
             let input = ui.put(
                 query.shrink2(vec2(11., 5.)),
                 TextEdit::singleline(&mut self.query)
                     .font(face(14., true))
-                    .text_color(C::WHITE)
+                    .text_color(fg(ui))
                     .hint_text(
                         RichText::new(tr("Трек или ссылка…"))
-                            .color(C::from_rgb(212, 213, 231))
+                            .color(muted(ui))
                             .size(13.),
                     )
                     .margin(vec2(0., 3.))
@@ -911,33 +876,37 @@ impl App {
             let p = pos2(r.right() - 17., y);
             let b = hit(ui, at(p, 34., 34.));
             ui.painter()
-                .circle_filled(p, 17., if b.hovered() { WHITE } else { a });
-            icon(ui, p, SEARCH, 15., BG);
+                .circle_filled(p, 17., if b.hovered() { fg(ui) } else { a });
+            icon(ui, p, SEARCH, 15., bg(ui));
             if b.clicked() || input.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                 self.search();
                 if self.query.trim().is_empty() {
                     self.go(Page::Home)
                 }
             }
+            let count;
             label(
                 ui,
                 pos2(x + 3., y + 36.),
                 w - 40.,
                 if self.searching {
                     tr("Ищем музыку…")
+                } else if self.page == Page::Search && !self.results.is_empty() {
+                    count = format!("{}: {}", tr("Найдено"), self.results.len());
+                    &count
                 } else {
                     tr("Лайк → Плейлисты → Избранное")
                 },
                 11.7,
                 false,
-                GRAY,
+                muted(ui),
             );
             if tool(
                 ui,
                 pos2(r.right() - 16., y + 36.),
                 "\u{e838}",
                 "Открыть аудиофайлы · Ctrl+O",
-                GRAY,
+                muted(ui),
             ) {
                 self.file_dialog()
             }
@@ -1003,7 +972,7 @@ impl App {
                     pos2(r.right() - 84., y),
                     "\u{e70f}",
                     "Переименовать",
-                    GRAY,
+                    muted(ui),
                 ) {
                     self.name = self.library.lists[i].name.clone();
                     self.dialog = Some(Dialog::Rename(i))
@@ -1013,7 +982,7 @@ impl App {
                     pos2(r.right() - 50., y),
                     "\u{e74d}",
                     "Удалить плейлист",
-                    GRAY,
+                    muted(ui),
                 ) {
                     self.dialog = Some(Dialog::Delete(i))
                 }
@@ -1022,7 +991,7 @@ impl App {
                 pos2(r.right() - 50., y),
                 "\u{e8b7}",
                 "Открыть файлы",
-                GRAY,
+                muted(ui),
             ) {
                 self.file_dialog()
             }
@@ -1032,16 +1001,16 @@ impl App {
             }
             let button = rect(x, y - 17., 68., 34.);
             let play = hit(ui, button).on_hover_text(tr("Слушать вперемешку"));
-            fill(ui, button, 17, if play.hovered() { WHITE } else { a });
+            fill(ui, button, 17, if play.hovered() { fg(ui) } else { a });
             let p = button.center() - vec2(13., 0.);
             ui.painter().add(Shape::convex_polygon(
                 vec![p + vec2(-4., -7.), p + vec2(7., 0.), p + vec2(-4., 7.)],
-                BG,
+                bg(ui),
                 Stroke::NONE,
             ));
             // Draw the crossed arrows explicitly: the Linux icon fallback is ⇆.
             let c = button.center() + vec2(11., 0.);
-            let stroke = Stroke::new(1.9_f32, BG);
+            let stroke = Stroke::new(1.9_f32, bg(ui));
             for sign in [-1_f32, 1.] {
                 let point = |dx, dy: f32| c + vec2(dx, sign * dy);
                 ui.painter().add(Shape::line(
@@ -1086,7 +1055,13 @@ impl App {
                 self.cache_tracks(self.tracks());
             }
         }
-        let tracks = self.tracks();
+        // Avoid cloning hundreds of strings on every spectrum frame.
+        let search_page = self.page == Page::Search;
+        let tracks = if search_page {
+            std::mem::take(&mut self.results)
+        } else {
+            self.tracks()
+        };
         let top = y + if tab == 1 { 65. } else { 53. };
         let mut list = child(ui, rect(x, top, w, r.bottom() - top), "results");
         list.spacing_mut().item_spacing.y = 0.;
@@ -1098,7 +1073,7 @@ impl App {
             } else {
                 "Ничего не найдено"
             };
-            center(&list, list.max_rect().center(), msg, 14., GRAY);
+            center(&list, list.max_rect().center(), msg, 14., muted(ui));
             return;
         }
         let mut remove = None;
@@ -1123,7 +1098,7 @@ impl App {
                         .interact(main, ui.id().with(("play", i)), Sense::click())
                         .on_hover_cursor(CursorIcon::PointingHand);
                     if on || button.hovered() {
-                        fill(ui, main, 10, if on { self.tint() } else { SOFT })
+                        fill(ui, main, 10, if on { self.tint() } else { soft(ui) })
                     }
                     self.thumb(ui, t, rect(x + 6., cy - 17., 34., 34.));
                     label(
@@ -1133,7 +1108,7 @@ impl App {
                         &t.title,
                         13.4,
                         true,
-                        WHITE,
+                        fg(ui),
                     );
                     label(
                         ui,
@@ -1142,7 +1117,7 @@ impl App {
                         &format!("{} · {}", t.artist, tr(t.origin())),
                         11.7,
                         false,
-                        GRAY,
+                        muted(ui),
                     );
                     if t.duration > 0 {
                         center(
@@ -1150,7 +1125,7 @@ impl App {
                             pos2(main.right() - 26., cy),
                             &clock(t.duration as f64),
                             11.4,
-                            GRAY,
+                            muted(ui),
                         )
                     }
                     if button.clicked() {
@@ -1164,8 +1139,12 @@ impl App {
                     button.context_menu(|ui| {
                         if !t.same(&tracks[i]) && ui.button(tr("Вернуть оригинал")).clicked()
                         {
+                            let active = self.original().same(&tracks[i]);
                             self.library.replacements.remove(&tracks[i].key());
-                            self.dirty();
+                            if active {
+                                self.start_exact(tracks[i].clone());
+                            }
+                            self.save_choice();
                             ui.close_menu();
                         }
                         if matches!(self.page, Page::List(_) | Page::Queue | Page::Liked)
@@ -1175,32 +1154,40 @@ impl App {
                             ui.close_menu()
                         }
                         if ui.button(tr("В плейлист…")).clicked() {
-                            self.dialog = Some(Dialog::Add(t.clone()));
+                            self.dialog = Some(Dialog::Add(tracks[i].clone()));
                             ui.close_menu()
                         }
                         if ui.button(tr("В очередь")).clicked() {
-                            self.queue.push(t.clone());
+                            self.queue.push(tracks[i].clone());
                             ui.close_menu()
                         }
                         if ui
-                            .button(tr(if self.liked(t) {
+                            .button(tr(if self.liked(&tracks[i]) {
                                 "Убрать из избранного"
                             } else {
                                 "В избранное"
                             }))
                             .clicked()
                         {
-                            self.like(t.clone());
+                            self.like(tracks[i].clone());
                             ui.close_menu()
                         }
                     });
                     let p = pos2(edge - 14., cy);
-                    self.heart(ui, if removable { p - vec2(31., 0.) } else { p }, t);
-                    if removable && tool(ui, p, CLOSE, "Убрать из списка", GRAY) {
+                    self.heart(
+                        ui,
+                        if removable { p - vec2(31., 0.) } else { p },
+                        &tracks[i],
+                    );
+                    if removable && tool(ui, p, CLOSE, "Убрать из списка", muted(ui))
+                    {
                         remove = Some(i)
                     }
                 }
             });
+        if search_page {
+            self.results = tracks;
+        }
         if let Some(i) = remove {
             match self.page {
                 Page::List(n) => {
@@ -1209,9 +1196,15 @@ impl App {
                 Page::Queue => {
                     self.queue.remove(i);
                     self.shuffled.clear();
-                    self.cursor =
-                        self.cursor
-                            .and_then(|j| if j >= i { j.checked_sub(1) } else { Some(j) });
+                    self.cursor = self.cursor.and_then(|j| {
+                        if j == i {
+                            None
+                        } else if j > i {
+                            Some(j - 1)
+                        } else {
+                            Some(j)
+                        }
+                    });
                 }
                 Page::Files => {
                     self.library.files.remove(i);
@@ -1225,7 +1218,7 @@ impl App {
         }
     }
     fn transport(&mut self, ui: &mut Ui, r: Rect, narrow: bool) {
-        fill(ui, r, 16, shade(self.accent(), 23, 0.115));
+        fill(ui, r, 16, panel_color(ui));
         let a = self.accent();
         let t = self.current.clone();
         let y = r.top() + 36.;
@@ -1254,7 +1247,7 @@ impl App {
         };
         let width = |text: &str, size, bold| {
             ui.painter()
-                .layout_no_wrap(text.into(), face(size, bold), WHITE)
+                .layout_no_wrap(text.into(), face(size, bold), fg(ui))
                 .size()
                 .x
         };
@@ -1266,7 +1259,7 @@ impl App {
                 (cx - x - 270.).max(1.)
             });
         let heart_x = x + 59. + text_width.ceil() + 24.;
-        self.heart(ui, pos2(heart_x, y), &t);
+        self.heart(ui, pos2(heart_x, y), &self.original().clone());
         label(
             ui,
             pos2(x + 59., y - 10.),
@@ -1274,7 +1267,7 @@ impl App {
             &t.title,
             15.5,
             true,
-            WHITE,
+            fg(ui),
         );
         label(
             ui,
@@ -1283,20 +1276,20 @@ impl App {
             artist,
             12.8,
             false,
-            GRAY,
+            muted(ui),
         );
         if tool(
             ui,
             pos2(heart_x + 32., y),
             PLUS,
             "Добавить в плейлист",
-            GRAY,
+            muted(ui),
         ) {
-            self.dialog = Some(Dialog::Add(t))
+            self.dialog = Some(Dialog::Add(self.original().clone()))
         }
         let meta_y = y;
         let y = if narrow { r.top() + 84. } else { y };
-        if tool(ui, pos2(cx - 101., y), "\u{e892}", "Предыдущий", GRAY) {
+        if tool(ui, pos2(cx - 101., y), "\u{e892}", "Предыдущий", muted(ui)) {
             self.step(-1)
         }
         for sign in [-1., 1.] {
@@ -1306,7 +1299,7 @@ impl App {
             } else {
                 "Вперёд на 5 секунд"
             }));
-            skip_icon(ui, p, sign, if b.hovered() { WHITE } else { GRAY });
+            skip_icon(ui, p, sign, if b.hovered() { fg(ui) } else { muted(ui) });
             if b.clicked() {
                 self.seek(self.pos() + sign as f64 * 5.)
             }
@@ -1321,17 +1314,13 @@ impl App {
             ui,
             play,
             16,
-            if b.hovered() {
-                C::from_rgb(79, 75, 109)
-            } else {
-                self.tint()
-            },
+            if b.hovered() { hover(ui) } else { self.tint() },
         );
         if self.busy {
-            icon(ui, play.center(), CLOSE, 15., WHITE)
+            icon(ui, play.center(), CLOSE, 15., fg(ui))
         } else if self.playing() {
             for off in [-4., 4.] {
-                fill(ui, at(pos2(cx + off, y), 4., 15.), 1, WHITE)
+                fill(ui, at(pos2(cx + off, y), 4., 15.), 1, fg(ui))
             }
         } else {
             ui.painter().add(Shape::convex_polygon(
@@ -1340,14 +1329,14 @@ impl App {
                     pos2(cx - 5., y + 8.),
                     pos2(cx + 8., y),
                 ],
-                WHITE,
+                fg(ui),
                 Stroke::NONE,
             ));
         }
         if b.clicked() {
             self.toggle()
         }
-        if tool(ui, pos2(cx + 101., y), "\u{e893}", "Следующий", GRAY) {
+        if tool(ui, pos2(cx + 101., y), "\u{e893}", "Следующий", muted(ui)) {
             self.step(1)
         }
         if tool(
@@ -1355,7 +1344,7 @@ impl App {
             pos2(if narrow { cx - 153. } else { end - 223. }, y),
             "\u{e8b1}",
             "Перемешать",
-            if self.library.shuffle { a } else { GRAY },
+            if self.library.shuffle { a } else { muted(ui) },
         ) {
             self.library.shuffle = !self.library.shuffle;
             self.shuffled.clear();
@@ -1369,14 +1358,14 @@ impl App {
         };
         let repeat = hit(ui, at(p, 30., 30.)).on_hover_text(tr(tip));
         if repeat.hovered() {
-            fill(ui, repeat.rect, 15, SOFT)
+            fill(ui, repeat.rect, 15, soft(ui))
         }
         let color = if self.library.repeat != Repeat::Off {
             a
         } else if repeat.hovered() {
-            WHITE
+            fg(ui)
         } else {
-            GRAY
+            muted(ui)
         };
         let stroke = Stroke::new(1.45_f32, color);
         for sign in [-1., 1.] {
@@ -1415,7 +1404,7 @@ impl App {
                     "\u{e767}"
                 },
                 "Звук",
-                GRAY,
+                muted(ui),
             ) {
                 if self.library.volume == 0. {
                     self.volume(self.stored_volume)
@@ -1441,7 +1430,7 @@ impl App {
             let idle = &mut field.visuals_mut().widgets.inactive;
             idle.weak_bg_fill = C::TRANSPARENT;
             idle.bg_stroke = Stroke::NONE;
-            idle.fg_stroke.color = if percent == 0 { GRAY } else { a };
+            idle.fg_stroke.color = if percent == 0 { muted(ui) } else { a };
             let value = field
                 .put(
                     bounds,
@@ -1460,7 +1449,7 @@ impl App {
             pos2(end - 10., y),
             if self.focus { "\u{e73f}" } else { "\u{e740}" },
             "Полный экран · Esc",
-            GRAY,
+            muted(ui),
         ) {
             self.focus = !self.focus;
             self.ctx
@@ -1475,7 +1464,7 @@ impl App {
                 Align2::CENTER_CENTER,
                 clock(time),
                 FontId::monospace(12.5),
-                GRAY,
+                muted(ui),
             );
         }
         if let Some(v) = slider(
@@ -1495,7 +1484,7 @@ impl App {
             Align2::RIGHT_CENTER,
             tr("Обложка выглядит не так?"),
             face(11.8, false),
-            GRAY,
+            muted(ui),
         );
         let link = ui.painter().text(
             part.right_center() + vec2(6., 0.),
@@ -1517,7 +1506,7 @@ impl App {
                 pos2(x, y + 18.),
                 &format!("{} · {}", tr("Текст предоставлен"), tr(source)),
                 11.4,
-                GRAY,
+                muted(ui),
             )
         }
         let project = ui.painter().text(
@@ -1570,13 +1559,17 @@ impl App {
                                 *gain = ((c.y - p.y) * 12. / 39.).round().clamp(-12., 12.) as i8;
                             }
                             let dy = -(*gain as f32) * 39. / 12.;
-                            fill(ui, at(c, 5., 83.), 3, C::from_rgb(57, 56, 74));
+                            fill(ui, at(c, 5., 83.), 3, rail(ui));
                             fill(ui, at(c + vec2(0., dy / 2.), 5., dy.abs() + 1.), 3, a);
                             fill(
                                 ui,
                                 at(c + vec2(0., dy), 24., 9.),
                                 5,
-                                if b.hovered() || b.dragged() { WHITE } else { a },
+                                if b.hovered() || b.dragged() {
+                                    fg(ui)
+                                } else {
+                                    a
+                                },
                             );
                             center(ui, c - vec2(0., 57.), &format!("{gain:+} dB"), 12., a);
                             let freq = if hz < 1000 {
@@ -1584,7 +1577,7 @@ impl App {
                             } else {
                                 format!("{} kHz", hz / 1000)
                             };
-                            center(ui, c + vec2(0., 57.), &freq, 12., GRAY);
+                            center(ui, c + vec2(0., 57.), &freq, 12., muted(ui));
                         },
                     );
                 }
@@ -1699,24 +1692,7 @@ impl App {
                 }
             });
             ui.separator();
-            ui.heading(tr("Цвет интерфейса"));
-            ui.horizontal_wrapped(|ui| {
-                for (i, color) in ACCENTS.iter().enumerate() {
-                    if ui
-                        .add(
-                            Button::new(
-                                RichText::new(if a == *color { "•" } else { " " }).color(BG),
-                            )
-                            .min_size(vec2(32., 32.))
-                            .corner_radius(16)
-                            .fill(*color),
-                        )
-                        .clicked()
-                    {
-                        self.library.tint = i
-                    }
-                }
-            });
+            self.theme_settings(ui);
         });
         if ui.input(|i| i.pointer.any_released() || i.key_pressed(Key::Enter)) {
             self.dirty()
@@ -1753,15 +1729,15 @@ impl App {
             let heading=tr(title);
             let font=face(18.,true);
             if let (Some(url),Some((prefix,word)))=(url,heading.rsplit_once(' ')){
-                let width=ui.painter().layout_no_wrap(heading.into(),font.clone(),WHITE).size().x;
+                let width=ui.painter().layout_no_wrap(heading.into(),font.clone(),fg(ui)).size().x;
                 let start=header.center()-vec2(width/2.,0.);
-                let text=ui.painter().text(start,Align2::LEFT_CENTER,format!("{prefix} "),font.clone(),WHITE);
+                let text=ui.painter().text(start,Align2::LEFT_CENTER,format!("{prefix} "),font.clone(),fg(ui));
                 let link=ui.painter().text(text.right_center(),Align2::LEFT_CENTER,word,font,self.accent());
                 let b=hit(ui,link.expand(3.)).on_hover_text(tr("Открыть трек"));
-                ui.painter().line_segment([link.left_bottom(),link.right_bottom()],Stroke::new(1_f32,if b.hovered(){WHITE}else{self.accent()}));
+                ui.painter().line_segment([link.left_bottom(),link.right_bottom()],Stroke::new(1_f32,if b.hovered(){fg(ui)}else{self.accent()}));
                 if b.clicked(){ctx.open_url(OpenUrl::new_tab(url));}
             }else{
-                ui.painter().text(header.center(),Align2::CENTER_CENTER,heading,font,WHITE);
+                ui.painter().text(header.center(),Align2::CENTER_CENTER,heading,font,fg(ui));
             }
             if ui.put(at(header.right_center()-vec2(15.,0.),30.,30.),Button::new("×")).clicked(){close=true;}
             ui.separator();
@@ -1822,14 +1798,14 @@ impl App {
                         ui.small(format!("{} {left} {}",tr("Следующий трек через"),tr("сек.")));
                     }
                     ui.label(RichText::new(format!("{} — {}",t.artist,t.title)).strong());
-                    ui.label(RichText::new(tr(reason)).color(GRAY));
+                    ui.label(RichText::new(tr(reason)).color(muted(ui)));
                     if crate::browser::target(t).is_some() && ui.button(tr("Вход через браузер")).clicked(){
                         next=Some(Dialog::Accounts);close=true;
                     }
                     if let Some(action)=symbols::actions(ui,self.accent()){
                         match action{
                             0=>next=Some(Dialog::Network),
-                            1=>self.start(t.clone()),
+                            1=>self.start_exact(t.clone()),
                             2=>next=Some(replace::Picker::alternate(t,&self.ctx)),
                             _=>if self.queue.len()>1{self.step(1)},
                         }

@@ -38,7 +38,7 @@ def track(t):
 
 
 @lru_cache(60)
-def search(source, query):
+def search(source, query, limit=20):
     url = urlsplit(query)
     if url.hostname in ("youtu.be", "youtube.com", "www.youtube.com", "music.youtube.com", "m.youtube.com"):
         params = parse_qs(url.query)
@@ -53,7 +53,7 @@ def search(source, query):
                     if t.get("videoId") and t.get("artists")]
         return []
     if source == "yt":
-        return [track(t) for t in youtube().search(query, filter="songs", limit=20)
+        return [track(t) for t in youtube().search(query, filter="songs", limit=limit)
                  if t and t.get("videoId") and t.get("title") and t.get("artists") and t.get("isAvailable", True)]
     response = requests.get("https://api.audius.co/v1/tracks/search", params={"query":query, "limit":25}, timeout=12)
     response.raise_for_status()
@@ -124,7 +124,7 @@ def lyric_rows(title, artist, broad=False):
     if artist and not broad:
         params["artist_name"] = artist
     response = requests.get("https://lrclib.net/api/search", params=params,
-                            headers={"User-Agent":"KiZplayer/1.6.9 (local player)"}, timeout=(4, 7))
+                            headers={"User-Agent":"KiZplayer/1.7.0 (local player)"}, timeout=(4, 7))
     response.raise_for_status()
     return [row for row in response.json() if isinstance(row,dict)]
 

@@ -279,9 +279,18 @@ impl Repeat {
         }
     }
 }
+#[derive(Clone, Serialize, Deserialize)]
+pub struct CustomTheme {
+    pub name: String,
+    pub background: [u8; 3],
+    pub text: [u8; 3],
+    pub accent: [u8; 3],
+}
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
 pub struct Library {
+    pub theme: usize,
+    pub themes: Vec<CustomTheme>,
     pub auto_update: bool,
     pub proxy_port: u16,
     pub direct: bool,
@@ -357,6 +366,8 @@ impl Default for Library {
             shuffle: false,
             repeat: Repeat::Off,
             tint: 0,
+            theme: 0,
+            themes: vec![],
             scale: 1.0,
             custom_text: Default::default(),
             custom_art: Default::default(),
@@ -365,6 +376,13 @@ impl Default for Library {
 }
 impl Library {
     pub fn recording(&self, t: &Track) -> String {
+        // A manual target must get the first attempt, even if an automatic
+        // match for that target already exists on this device.
+        if matches!(t.source.as_str(), "yt" | "sc" | "bc")
+            && self.replacements.values().any(|chosen| chosen.same(t))
+        {
+            return t.key();
+        }
         self.recordings.get(&t.key()).cloned().unwrap_or_default()
     }
     pub fn remember_audio(&mut self, t: &Track, path: &Path) -> bool {
@@ -688,7 +706,7 @@ pub fn search(q: &str, source: usize) -> Res<Vec<Track>> {
             get("https://api.deezer.com/search").query("q", q)
         };
         let v: Value = req
-            .query("limit", "30")
+            .query("limit", "100")
             .call()
             .map_err(|_| "Каталог недоступен")?
             .into_json()
@@ -791,7 +809,12 @@ pub fn download(t: &Track, quality: u8, recording: &str) -> Res<PathBuf> {
     result
 }
 fn download_once(t: &Track, quality: u8, recording: &str) -> Res<PathBuf> {
-    if let Some(p) = t.cached() {
+    let cached = t.cached();
+    let exact = !recording.is_empty() && recording == t.key();
+    if let Some(p) = cached
+        .clone()
+        .filter(|p| !exact || recording_id(p).as_deref() == Some(recording))
+    {
         return if p.is_file() {
             Ok(p)
         } else {
@@ -802,7 +825,7 @@ fn download_once(t: &Track, quality: u8, recording: &str) -> Res<PathBuf> {
         return crate::demo::audio();
     }
     if matches!(t.source.as_str(), "yt" | "sc" | "bc" | "sp") {
-        let file = PathBuf::from(val(&yt(&[
+        let response = yt(&[
             "resolve",
             &serde_json::to_string(t).map_err(|_| "Ошибка кэша")?,
             match quality {
@@ -816,7 +839,13 @@ fn download_once(t: &Track, quality: u8, recording: &str) -> Res<PathBuf> {
                 "only"
             },
             recording,
-        ])?));
+        ]);
+        if response.is_err() && exact {
+            if let Some(p) = cached {
+                return Ok(p);
+            }
+        }
+        let file = PathBuf::from(val(&response?));
         if !file.is_file() {
             return Err("Ошибка кэша".into());
         }

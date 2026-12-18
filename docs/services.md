@@ -12,7 +12,7 @@ For online music, the title and **Open track** button link to the recording. The
 
 ## Telegram Cloud
 
-KiZplayer syncs online playlists, favorites and manual track replacements. For saved tracks, it also sends the source and ID of successful automatic matches. With fallback enabled, another device tries that recording first and looks for alternatives if necessary. Use version 1.6.9 or later on both devices. Audio files, local paths, the playback queue, searches and position stay local.
+KiZplayer syncs online playlists, favorites and replacements made through the spectrum, queue, playlists or favorites. For saved tracks, it also sends the source and ID of successful automatic matches. Manual choices take priority. With fallback enabled, the player looks for alternatives if necessary. Update both devices to 1.7.0 for consistent behavior. Audio files, local paths, themes, the playback queue, searches and position stay local.
 
 ### One-time setup
 

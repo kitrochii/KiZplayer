@@ -92,7 +92,8 @@ class ServiceTests(unittest.TestCase):
         import sources,threading
         released=threading.Event()
         hit=dict(source="yt",id="id",artist="Singer",title="Song")
-        def lookup(source,query):
+        def lookup(source,query,*,interactive):
+            self.assertTrue(interactive)
             if source=="yt":
                 return [hit,hit,dict(hit,id="duplicate-release")]
             self.assertTrue(released.wait(2))
@@ -111,6 +112,24 @@ class ServiceTests(unittest.TestCase):
         with patch.object(sources,"lookup",return_value=[]) as search:
             sources.search(url)
             search.assert_called_once_with("sc",url)
+
+    def test_large_search_is_only_for_interactive_queries(self):
+        import sources
+        rows=[dict(source="sc",id=str(i),artist="тёмный принц",title=str(i)) for i in range(200)]
+        with patch.object(sources,"soundcloud",return_value=rows) as sc, \
+             patch.object(sources,"yt_search",return_value=[rows[0]]),patch.object(sources,"bandcamp",return_value=[]):
+            self.assertEqual(len(sources.search("тёмный принц")),200)
+            sc.assert_called_once_with("sc-search","тёмный принц",200)
+            sources.lookup("sc","song")
+            sc.assert_called_with("sc-search","song",22)
+
+    def test_manual_choice_precedes_fallback_even_with_youtube_backoff(self):
+        import sources
+        track=dict(source="yt",id="chosen",recording="yt:chosen",artist="Singer",title="Song",duration=180)
+        with patch.object(sources,"fetch",return_value="chosen.m4a") as fetch, \
+             patch.object(sources,"lookup",side_effect=AssertionError):
+            self.assertEqual(sources.resolve_online(track,"best",True),"chosen.m4a")
+            fetch.assert_called_once_with(track,"best")
 
     def test_slow_catalog_does_not_hold_playback(self):
         import sources, threading

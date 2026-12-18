@@ -23,9 +23,8 @@ pub(super) fn panel_width(limit: f32, h: f32, hidden: bool) -> f32 {
     };
     (width + 2. * PAD).min(limit)
 }
-fn ink(a: C, k: f32) -> C {
-    let f = |v: u8| (v as f32 * k + 255. * (1. - k)) as u8;
-    C::from_rgb(f(a.r()), f(a.g()), f(a.b()))
+fn ink(ui: &Ui, a: C, k: f32) -> C {
+    mix(fg(ui), a, k)
 }
 fn mono(size: f32, strong: bool) -> FontId {
     if strong {
@@ -47,14 +46,14 @@ fn frame(ui: &Ui, r: Rect, name: &str, size: f32, a: C) {
             ui,
             at(p, name.len() as f32 * size * 0.56 + 14., size + 1.),
             0,
-            shade(a, 3, 0.064),
+            terminal_color(ui),
         );
         ui.painter().text(
             p,
             Align2::CENTER_CENTER,
             name,
             mono(size, true),
-            ink(a, 0.72),
+            ink(ui, a, 0.72),
         );
     }
 }
@@ -156,7 +155,7 @@ impl App {
         let key = track.key();
         let style = self.library.art % ART.len();
         let n = self.library.density.clamp(22, 94);
-        let tag = (self.library.tint % ACCENTS.len()) * 10000 + style * 1000 + n as usize;
+        let tag = style * 1000 + n as usize;
         if let Some(img) = self.art_data.get(&key) {
             if !self
                 .big_art
@@ -165,7 +164,7 @@ impl App {
             {
                 let mut pixels = raster(img, style, n);
                 if style == 4 {
-                    let color = ink(self.accent(), 0.72);
+                    let color = export_ink(self.accent());
                     for pixel in &mut pixels.pixels {
                         if *pixel == ICE {
                             *pixel = color;
@@ -206,13 +205,13 @@ impl App {
     pub(super) fn terminal(&mut self, ui: &mut Ui, panel: Rect, focused: bool) {
         let a = self.accent();
         if !self.solo {
-            fill(ui, panel, 16, shade(a, 23, 0.115));
+            fill(ui, panel, 16, panel_color(ui));
         }
         let h = panel.height();
         let compact = compact(h);
         let info_h = info_height(h);
         let screen = panel.shrink(RIM);
-        fill(ui, screen, 0, shade(a, 3, 0.064));
+        fill(ui, screen, 0, terminal_color(ui));
         let outer = screen.shrink(INSET);
         let width = outer.width();
         let text_size = (width * 0.036).clamp(12.5, 14.);
@@ -323,13 +322,13 @@ impl App {
         } else {
             "Скрыть текст в плеере"
         }));
-        fill(ui, toggle, 0, shade(a, 3, 0.064));
+        fill(ui, toggle, 0, terminal_color(ui));
         ui.painter().text(
             toggle.center(),
             Align2::CENTER_CENTER,
             if hidden { "+ LRC" } else { "− LRC" },
             mono(11., true),
-            if button.hovered() { WHITE } else { a },
+            if button.hovered() { fg(ui) } else { a },
         );
         if button.clicked() {
             self.library.hide_lyrics = !hidden;
@@ -346,7 +345,7 @@ impl App {
             Align2::CENTER_CENTER,
             title,
             mono(title_size, true),
-            ink(a, 0.28),
+            ink(ui, a, 0.28),
         );
         let bars = rect(
             info.left() + width * 0.09,
@@ -375,7 +374,7 @@ impl App {
             Align2::CENTER_CENTER,
             times,
             mono(ts, true),
-            ink(a, 0.65),
+            ink(ui, a, 0.65),
         );
         ui.painter().text(
             info.center_bottom() - vec2(0., ts * 0.8),
@@ -390,7 +389,7 @@ impl App {
     }
     fn terminal_lines(&mut self, ui: &mut Ui, r: Rect, size: f32, focused: bool) {
         let a = self.accent();
-        let past = ink(a, 0.66).gamma_multiply(0.72);
+        let past = ink(ui, a, 0.66).gamma_multiply(0.80);
         let pos = self.pos();
         let size = (size * self.library.scale).clamp(9., 18.);
         let pitch = size * 1.14;
@@ -421,7 +420,7 @@ impl App {
                             ui.label(
                                 RichText::new(line)
                                     .font(mono(size, false))
-                                    .color(ink(a, 0.55)),
+                                    .color(ink(ui, a, 0.55)),
                             );
                         }
                     });
@@ -510,7 +509,7 @@ impl App {
                     part,
                     mono(size, selected),
                     if selected || b.hovered() {
-                        ink(a, 0.34)
+                        ink(ui, a, 0.34)
                     } else {
                         past
                     },

@@ -217,8 +217,15 @@ impl App {
                 .into_iter()
                 .filter(|&i| i < app.queue.len())
                 .collect();
-            app.current = session.current;
-            app.resume = session.position.clamp(0., app.current.duration as f64);
+            app.current = app
+                .cursor
+                .and_then(|i| app.queue.get(i))
+                .map(|raw| app.library.selected(raw).clone())
+                .unwrap_or_else(|| session.current.clone());
+            if app.current.same(&session.current) {
+                app.current = session.current;
+                app.resume = session.position.clamp(0., app.current.duration as f64);
+            }
         }
         let current = app.current.clone();
         if app.library.recordings.is_empty() {
@@ -272,6 +279,21 @@ impl App {
     pub fn dirty(&mut self) {
         self.pending_save = Some(Instant::now());
         self.ctx.request_repaint_after(Duration::from_millis(400))
+    }
+    pub fn save_choice(&mut self) {
+        self.pending_save = None;
+        if self.library.save().is_err() {
+            self.notify("Не удалось сохранить медиатеку");
+            self.dirty();
+        } else {
+            self.services.library_saved(&self.library);
+        }
+    }
+    pub fn original(&self) -> &Track {
+        self.cursor
+            .and_then(|i| self.queue.get(i))
+            .filter(|t| self.library.selected(t).same(&self.current))
+            .unwrap_or(&self.current)
     }
     pub fn notify(&mut self, text: impl Into<String>) {
         self.toast = Some((text.into(), Instant::now()));
@@ -650,8 +672,18 @@ impl App {
                 s.pause()
             }
         } else {
-            let resume = self.resume;
-            self.start(self.current.clone());
+            let selected = self
+                .cursor
+                .and_then(|i| self.queue.get(i))
+                .map(|raw| self.library.selected(raw))
+                .unwrap_or(&self.current)
+                .clone();
+            let resume = if selected.same(&self.current) {
+                self.resume
+            } else {
+                0.
+            };
+            self.start_exact(selected);
             self.resume = resume;
         }
     }
@@ -966,8 +998,11 @@ impl App {
                                 }
                             }
                             self.library.last = self.current.clone();
-                            self.library.recent.retain(|x| !x.same(&self.current));
-                            self.library.recent.insert(0, self.current.clone());
+                            let original = self.original().clone();
+                            self.library
+                                .recent
+                                .retain(|x| !x.same(&original) && !x.same(&self.current));
+                            self.library.recent.insert(0, original);
                             self.library.recent.truncate(30);
                             self.dirty()
                         }
