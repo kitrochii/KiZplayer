@@ -124,7 +124,7 @@ def lyric_rows(title, artist, broad=False):
     if artist and not broad:
         params["artist_name"] = artist
     response = requests.get("https://lrclib.net/api/search", params=params,
-                            headers={"User-Agent":"KiZplayer/1.7.2 (local player)"}, timeout=(4, 7))
+                            headers={"User-Agent":"KiZplayer/1.7.3 (local player)"}, timeout=(4, 7))
     response.raise_for_status()
     return [row for row in response.json() if isinstance(row,dict)]
 

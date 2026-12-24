@@ -8,6 +8,18 @@ pub fn tr(text: &str) -> &str {
         return text;
     }
     match text {
+        "Нейтральный" => "Flat",
+        "Больше баса" => "Bass boost",
+        "Вокал" => "Vocals",
+        "Речь" => "Speech",
+        "Рок" => "Rock",
+        "Электроника" => "Electronic",
+        "Акустика" => "Acoustic",
+        "Ночной" => "Night",
+        "Вручную" => "Manual",
+        "Сохранить как…" => "Save as…",
+        "Перезаписать" => "Overwrite",
+        "Цвет текста по обложке" => "Match lyrics to cover art",
         "Вид" => "Style",
         "Видео" => "Video",
         "Сервисы" => "Services",

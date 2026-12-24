@@ -297,6 +297,7 @@ impl App {
         let size = (cover.height() - 13.).min(cover.width() - 13.);
         self.artwork(ui, at(cover.center(), size, size));
         if !self.library.hide_lyrics {
+            let a = self.lyric_accent(terminal_color(ui));
             frame(
                 ui,
                 lyric,
@@ -311,7 +312,7 @@ impl App {
             {
                 self.dialog = Some(Dialog::Lyrics);
             }
-            self.terminal_lines(ui, lyric.shrink2(vec2(8., 6.)), text_size, focused);
+            self.terminal_lines(ui, lyric.shrink2(vec2(8., 6.)), text_size, focused, a);
         }
         let anchor = if cover.width() < 150. {
             cover.center_bottom()
@@ -390,8 +391,30 @@ impl App {
             self.dialog = Some(replace::Picker::alternate(&self.current, &self.ctx))
         }
     }
-    fn terminal_lines(&mut self, ui: &mut Ui, r: Rect, size: f32, focused: bool) {
-        let a = self.accent();
+    pub(super) fn lyric_accent(&mut self, background: C) -> C {
+        let theme = self.accent();
+        if !self.library.adaptive_lyrics {
+            return theme;
+        }
+        let key = self.current.key();
+        let Some(art) = self.art_data.get(&key) else {
+            return theme;
+        };
+        if let Some((id, base, tint)) = &self.lyric_tint {
+            if *id == key && *base == theme {
+                return readable_tint(*tint, background);
+            }
+        }
+        let tint = export::artwork_accent(art).unwrap_or(theme);
+        self.lyric_tint = Some((key, theme, tint));
+        readable_tint(tint, background)
+    }
+    fn terminal_lines(&mut self, ui: &mut Ui, r: Rect, size: f32, focused: bool, a: C) {
+        let active_ink = if self.library.adaptive_lyrics {
+            a
+        } else {
+            ink(ui, a, 0.34)
+        };
         let past = ink(ui, a, 0.66).gamma_multiply(0.80);
         let pos = self.pos();
         let size = (size * self.library.scale).clamp(9., 18.);
@@ -512,7 +535,7 @@ impl App {
                     part,
                     mono(size, selected),
                     if selected || b.hovered() {
-                        ink(ui, a, 0.34)
+                        active_ink
                     } else {
                         past
                     },

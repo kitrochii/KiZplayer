@@ -28,6 +28,28 @@ fn contrast(a: C, b: C) -> f32 {
     let (a, b) = (luminance(a), luminance(b));
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
+pub(super) fn readable_tint(tint: C, background: C) -> C {
+    let target = if luminance(background) > 0.179 {
+        C::BLACK
+    } else {
+        C::WHITE
+    };
+    for step in 0..=20 {
+        let c = mix(tint, target, step as f32 / 20.);
+        if contrast(c, background) >= 4.5 {
+            return c;
+        }
+    }
+    target
+}
+#[test]
+fn lyric_contrast_on_both_themes() {
+    for bg in [C::WHITE, C::BLACK, C::from_gray(116)] {
+        for color in [C::RED, C::YELLOW, C::BLUE] {
+            assert!(contrast(readable_tint(color, bg), bg) >= 4.5);
+        }
+    }
+}
 pub(super) fn export_ink(c: C) -> C {
     if luminance(c) < 0.35 {
         mix(c, C::WHITE, 0.55)

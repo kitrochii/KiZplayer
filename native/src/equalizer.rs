@@ -4,6 +4,27 @@ use std::sync::{
 };
 
 pub const HZ: [u32; 5] = [60, 250, 1000, 4000, 12000];
+pub const PRESETS: &[(&str, [i8; 5])] = &[
+    ("Нейтральный", [0; 5]),
+    ("kitrochii preset", [2, -1, 0, 1, 1]),
+    ("Больше баса", [5, 2, 0, -1, 0]),
+    ("Вокал", [-2, -1, 2, 3, 1]),
+    ("Речь", [-5, -2, 2, 3, -2]),
+    ("Рок", [3, 1, -1, 2, 3]),
+    ("Электроника", [4, 0, -2, 1, 4]),
+    ("Акустика", [0, 1, 2, 1, 2]),
+    ("Ночной", [-5, -2, 0, -1, -4]),
+];
+
+#[test]
+fn factory_presets() {
+    let mut names = std::collections::HashSet::new();
+    for (name, gains) in PRESETS {
+        assert!(names.insert(name));
+        assert!(gains.iter().all(|v| (-12..=12).contains(v)));
+    }
+    assert!(PRESETS.contains(&("kitrochii preset", [2, -1, 0, 1, 1])));
+}
 #[derive(Clone, Default)]
 pub struct Settings(Arc<AtomicU64>);
 impl Settings {

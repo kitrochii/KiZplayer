@@ -27,6 +27,8 @@ struct LocalSession {
     queue: Vec<Track>,
     cursor: Option<usize>,
     shuffled: HashSet<usize>,
+    #[serde(default)]
+    history: ShuffleHistory,
     current: Track,
     position: f64,
 }
@@ -94,6 +96,7 @@ pub struct App {
     pub busy: bool,
     pub cursor: Option<usize>,
     pub shuffled: HashSet<usize>,
+    history: ShuffleHistory,
     pub lyrics: Lyrics,
     pub finder: LyricFinder,
     finder_id: u64,
@@ -107,6 +110,8 @@ pub struct App {
     pub focus: bool,
     pub studio: bool,
     pub studio_tab: usize,
+    pub preset_name: Option<String>,
+    pub lyric_tint: Option<(String, egui::Color32, egui::Color32)>,
     tx: Sender<Event>,
     rx: Receiver<Event>,
     art_tx: Sender<(Track, Option<PathBuf>)>,
@@ -178,6 +183,7 @@ impl App {
             busy: false,
             cursor: None,
             shuffled: HashSet::new(),
+            history: Default::default(),
             lyrics: Default::default(),
             finder: Default::default(),
             finder_id: 0,
@@ -191,6 +197,8 @@ impl App {
             focus: false,
             studio: false,
             studio_tab: 0,
+            preset_name: None,
+            lyric_tint: None,
             tx,
             rx,
             art_tx,
@@ -216,6 +224,9 @@ impl App {
             app.results = session.results;
             app.queue = session.queue;
             app.cursor = session.cursor.filter(|&i| i < app.queue.len());
+            app.history = session.history;
+            app.history.back.retain(|&i| i < app.queue.len());
+            app.history.forward.retain(|&i| i < app.queue.len());
             app.shuffled = session
                 .shuffled
                 .into_iter()
@@ -261,6 +272,7 @@ impl App {
             queue: self.queue.clone(),
             cursor: self.cursor,
             shuffled: self.shuffled.clone(),
+            history: self.history.clone(),
             current: self.current.clone(),
             position: self.pos(),
         };
@@ -433,6 +445,7 @@ impl App {
         }
         self.covers.remove(&key);
         self.art_data.remove(&key);
+        self.lyric_tint = None;
         self.requested.remove(&key);
         self.failed_art.remove(&key);
         self.big_art = None;
@@ -561,15 +574,36 @@ impl App {
             self.files(paths)
         }
     }
+    pub fn reset_shuffle(&mut self) {
+        self.history = Default::default();
+        self.shuffled.clear();
+        self.upcoming = None;
+    }
     pub fn select_queue(&mut self, queue: Vec<Track>, index: usize) {
+        let same_queue = self.library.shuffle
+            && self.queue.len() == queue.len()
+            && self.queue.iter().zip(&queue).all(|(a, b)| a.same(b));
+        if same_queue {
+            if self.cursor != Some(index) {
+                self.history.forward.clear();
+                self.history
+                    .visit(self.cursor, 1, !self.busy && self.error.is_empty());
+                self.shuffled.extend(self.cursor);
+                self.shuffled.remove(&index);
+                self.upcoming = None;
+            }
+        } else {
+            self.reset_shuffle();
+        }
         self.queue = queue;
         self.cursor = Some(index);
-        self.shuffled.clear();
     }
     pub fn shuffle_play(&mut self) {
         let tracks = self.tracks();
         if let Some(index) = next_index(tracks.len(), None, 1, true, Some(&mut HashSet::new())) {
             self.library.shuffle = true;
+            self.reset_shuffle();
+            self.cursor = None;
             if self.library.repeat == Repeat::One {
                 self.library.repeat = Repeat::Off;
             }
@@ -583,7 +617,7 @@ impl App {
     pub fn play(&mut self, t: Track, queue: Vec<Track>) {
         self.cursor = queue.iter().position(|item| item.same(&t));
         self.queue = queue;
-        self.shuffled.clear();
+        self.reset_shuffle();
         self.start(t)
     }
     pub fn start(&mut self, t: Track) {
@@ -631,13 +665,20 @@ impl App {
         }
         let Some(cursor) = self.cursor else { return };
         let mut seen = self.shuffled.clone();
-        let Some(index) = next_index(
-            self.queue.len(),
-            Some(cursor),
-            1,
-            self.library.repeat == Repeat::All,
-            self.library.shuffle.then_some(&mut seen),
-        ) else {
+        let replay = self
+            .library
+            .shuffle
+            .then(|| self.history.forward.last().copied())
+            .flatten();
+        let Some(index) = replay.or_else(|| {
+            next_index(
+                self.queue.len(),
+                Some(cursor),
+                1,
+                self.library.repeat == Repeat::All,
+                self.library.shuffle.then_some(&mut seen),
+            )
+        }) else {
             return;
         };
         let track = self.library.selected(&self.queue[index]).clone();
@@ -722,6 +763,9 @@ impl App {
         self.advance(by, false)
     }
     fn advance(&mut self, by: isize, automatic: bool) {
+        self.advance_from(by, automatic, self.error.is_empty() && !self.busy)
+    }
+    fn advance_from(&mut self, by: isize, automatic: bool, played: bool) {
         if automatic && self.library.repeat == Repeat::One {
             self.start_exact(self.current.clone());
             return;
@@ -729,19 +773,28 @@ impl App {
         let cursor = self
             .cursor
             .or_else(|| self.queue.iter().position(|t| t.same(&self.current)));
-        let shuffle = self.library.shuffle.then_some(&mut self.shuffled);
-        if let Some(index) = next_index(
-            self.queue.len(),
-            cursor,
-            by,
-            !automatic || self.library.repeat == Repeat::All,
-            shuffle,
-        ) {
+        let random = self.library.shuffle;
+        let visited = if random {
+            self.history.visit(cursor, by, played)
+        } else {
+            None
+        };
+        let shuffle = (random && by > 0).then_some(&mut self.shuffled);
+        if let Some(index) = visited.or_else(|| {
+            next_index(
+                self.queue.len(),
+                cursor,
+                by,
+                !automatic || self.library.repeat == Repeat::All,
+                shuffle,
+            )
+        }) {
             let index = self
                 .upcoming
                 .as_ref()
                 .filter(|p| {
-                    by == 1
+                    visited.is_none()
+                        && by == 1
                         && self.library.shuffle
                         && !self.shuffled.contains(&p.index)
                         && self
@@ -885,7 +938,8 @@ impl App {
                 i < self.queue.len()
                     && (self.library.repeat == Repeat::All
                         || if self.library.shuffle {
-                            self.shuffled.len() + 1 < self.queue.len()
+                            !self.history.forward.is_empty()
+                                || self.shuffled.len() + 1 < self.queue.len()
                         } else {
                             i + 1 < self.queue.len()
                         })
@@ -935,7 +989,7 @@ impl App {
             self.current.title
         ));
         self.skipped += 1;
-        self.advance(1, true);
+        self.advance_from(1, true, false);
     }
     pub fn update(&mut self) {
         self.poll_tab();
@@ -1123,6 +1177,9 @@ impl App {
                     self.failed_art.insert(key, Instant::now());
                 }
                 Event::Cover(key, Some(img)) => {
+                    if self.lyric_tint.as_ref().is_some_and(|(k, _, _)| k == &key) {
+                        self.lyric_tint = None;
+                    }
                     if self.covers.len() >= 40 {
                         let keep = self.current.key();
                         self.art_data.retain(|k, _| k == &keep);
@@ -1237,6 +1294,56 @@ impl Drop for App {
     }
 }
 
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
+struct ShuffleHistory {
+    back: Vec<usize>,
+    forward: Vec<usize>,
+}
+
+impl ShuffleHistory {
+    fn visit(&mut self, current: Option<usize>, by: isize, played: bool) -> Option<usize> {
+        let (from, to) = if by < 0 {
+            (&mut self.back, &mut self.forward)
+        } else {
+            (&mut self.forward, &mut self.back)
+        };
+        // A stopped queue may still have the final row at the top of history.
+        if current.is_some() && from.last().copied() == current {
+            from.pop();
+        }
+        let previous = from.pop();
+        if let Some(i) = current.filter(|_| played) {
+            if to.last() != Some(&i) {
+                if to.len() >= 512 {
+                    to.remove(0);
+                }
+                to.push(i);
+            }
+        }
+        previous
+    }
+}
+
+#[test]
+fn shuffle_retraces_played_rows_in_both_directions() {
+    let mut history = ShuffleHistory::default();
+    assert_eq!(history.visit(Some(3), 1, true), None);
+    assert_eq!(history.visit(Some(8), 1, false), None);
+    assert_eq!(history.visit(Some(5), 1, true), None);
+    assert_eq!(history.visit(Some(1), -1, true), Some(5));
+    let mut history: ShuffleHistory =
+        serde_json::from_slice(&serde_json::to_vec(&history).unwrap()).unwrap();
+    assert_eq!(history.visit(Some(5), -1, true), Some(3));
+    assert_eq!(history.visit(Some(3), 1, true), Some(5));
+    assert_eq!(history.visit(Some(5), 1, true), Some(1));
+    assert_eq!(history.visit(Some(1), 1, true), None);
+    assert_eq!(history.visit(Some(1), -1, true), Some(5));
+    assert_eq!(
+        next_index(6, Some(3), -1, true, Some(&mut HashSet::new())),
+        Some(2)
+    );
+}
+
 fn next_index(
     n: usize,
     current: Option<usize>,
@@ -1247,7 +1354,7 @@ fn next_index(
     if n == 0 {
         return None;
     }
-    if let Some(seen) = shuffled {
+    if let Some(seen) = shuffled.filter(|_| by > 0) {
         if let Some(i) = current {
             seen.insert(i);
         }
@@ -1269,7 +1376,10 @@ fn next_index(
             .filter(|i| !seen.contains(i))
             .nth(seed % (n - seen.len()));
     }
-    let target = current.map(|i| i as isize).unwrap_or(-1) + by;
+    let target = current
+        .map(|i| i as isize)
+        .unwrap_or(if by < 0 { 0 } else { -1 })
+        + by;
     if !wrap && target >= n as isize {
         return None;
     }

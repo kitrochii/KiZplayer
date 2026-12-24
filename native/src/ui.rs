@@ -1230,7 +1230,7 @@ impl App {
                 }
                 Page::Queue => {
                     self.queue.remove(i);
-                    self.shuffled.clear();
+                    self.reset_shuffle();
                     self.cursor = self.cursor.and_then(|j| {
                         if j == i {
                             None
@@ -1382,7 +1382,7 @@ impl App {
             if self.library.shuffle { a } else { muted(ui) },
         ) {
             self.library.shuffle = !self.library.shuffle;
-            self.shuffled.clear();
+            self.reset_shuffle();
             self.dirty()
         }
         let p = pos2(if narrow { cx + 153. } else { end - 190. }, y);
@@ -1560,6 +1560,91 @@ impl App {
         self.library.art = (self.library.art + 1) % ART.len();
         self.dirty()
     }
+    fn eq_presets(&mut self, ui: &mut Ui) {
+        use crate::equalizer::PRESETS;
+        let eq = self.library.eq;
+        let custom = self
+            .library
+            .active_preset
+            .clone()
+            .filter(|name| self.library.eq_presets.get(name) == Some(&eq));
+        let title = custom.as_deref().unwrap_or_else(|| {
+            PRESETS
+                .iter()
+                .find(|(_, gains)| *gains == eq)
+                .map_or(tr("Вручную"), |(name, _)| tr(name))
+        });
+        ui.horizontal_wrapped(|ui| {
+            ComboBox::from_id_salt("eq-presets")
+                .width((ui.available_width() - 140.).clamp(130., 240.))
+                .height(350.)
+                .selected_text(title)
+                .show_ui(ui, |ui| {
+                    for &(name, gains) in PRESETS {
+                        if ui
+                            .selectable_label(custom.is_none() && eq == gains, tr(name))
+                            .clicked()
+                        {
+                            self.library.eq = gains;
+                            self.library.active_preset = None;
+                        }
+                    }
+                    if !self.library.eq_presets.is_empty() {
+                        ui.separator();
+                        for (name, gains) in &self.library.eq_presets {
+                            if ui
+                                .selectable_label(custom.as_ref() == Some(name), name.as_str())
+                                .clicked()
+                            {
+                                self.library.eq = *gains;
+                                self.library.active_preset = Some(name.clone());
+                            }
+                        }
+                    }
+                });
+            if ui.button(tr("Сохранить как…")).clicked() {
+                self.preset_name = Some(String::new());
+            }
+            if let Some(name) = &custom {
+                if ui.button(tr("Удалить")).clicked() {
+                    self.library.eq_presets.remove(name);
+                    self.library.active_preset = None;
+                    self.dirty();
+                }
+            }
+        });
+        if let Some(mut name) = self.preset_name.take() {
+            let mut close = false;
+            ui.horizontal_wrapped(|ui| {
+                ui.add(
+                    TextEdit::singleline(&mut name)
+                        .desired_width(135.)
+                        .char_limit(26)
+                        .hint_text(tr("Название")),
+                );
+                let key = name.trim();
+                let allowed = !key.is_empty()
+                    && !PRESETS.iter().any(|(n, _)| {
+                        n.eq_ignore_ascii_case(key) || tr(n).eq_ignore_ascii_case(key)
+                    });
+                let label = if self.library.eq_presets.contains_key(key) {
+                    "Перезаписать"
+                } else {
+                    "Сохранить"
+                };
+                if ui.add_enabled(allowed, Button::new(tr(label))).clicked() {
+                    self.library.eq_presets.insert(key.into(), self.library.eq);
+                    self.library.active_preset = Some(key.into());
+                    self.dirty();
+                    close = true;
+                }
+                close |= ui.button(tr("Отменить")).clicked();
+            });
+            if !close {
+                self.preset_name = Some(name);
+            }
+        }
+    }
     fn studio_panel(&mut self, ui: &mut Ui, r: Rect) {
         let mut area = child(ui, r, "studio");
         let a = self.accent();
@@ -1591,10 +1676,12 @@ impl App {
                             ui.heading(tr("Эквалайзер"));
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 if ui.button(tr("Сброс")).clicked() {
+                                    self.library.active_preset = None;
                                     self.library.eq = [0; 5]
                                 }
                             });
                         });
+                        self.eq_presets(ui);
                         ui.horizontal(|ui| {
                             let w = (ui.available_width() - 32.) / 5.;
                             for (i, hz) in crate::equalizer::HZ.into_iter().enumerate() {
@@ -1754,6 +1841,15 @@ impl App {
                     }
                     _ => {
                         ui.heading(tr("Текст"));
+                        if ui
+                            .checkbox(
+                                &mut self.library.adaptive_lyrics,
+                                tr("Цвет текста по обложке"),
+                            )
+                            .changed()
+                        {
+                            self.dirty();
+                        }
                         if ui
                             .checkbox(&mut self.library.hide_lyrics, tr("Скрыть текст в плеере"))
                             .changed()
@@ -1955,6 +2051,7 @@ impl App {
                         return;
                     }
                     let pos = self.pos();
+                    let tint = self.lyric_accent(ui.visuals().window_fill);
                     let mut jump = None;
                     let active = self
                         .lyrics
@@ -1967,12 +2064,17 @@ impl App {
                                 if ui
                                     .selectable_label(
                                         active == i,
-                                        format!("{}   {}", clock(*time), line),
+                                        {
+                                            let label = RichText::new(format!("{}   {}", clock(*time), line));
+                                            if self.library.adaptive_lyrics && active==i { label.color(tint) } else { label }
+                                        },
                                     )
                                     .clicked()
                                 {
                                     jump = Some(*time)
                                 }
+                            } else if self.library.adaptive_lyrics {
+                                ui.colored_label(tint,line);
                             } else {
                                 ui.label(line);
                             }

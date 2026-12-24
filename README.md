@@ -4,7 +4,7 @@
 
 A native music player for **Windows and Linux**. Drop in a song and watch its cover turn into pixel art, the lyrics type themselves in time, and 48 spectrum bars move with the audio. Export the same view as an MP4.
 
-**[Download for Windows x64](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-1.7.2-windows-x64.zip)** · **[Download for Linux x86_64](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-x86_64.AppImage)** · [SHA-256 checksums](https://github.com/kitrochii/KiZplayer/releases/latest/download/SHA256SUMS.txt)
+**[Download for Windows x64](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-1.7.3-windows-x64.zip)** · **[Download for Linux x86_64](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-x86_64.AppImage)** · [SHA-256 checksums](https://github.com/kitrochii/KiZplayer/releases/latest/download/SHA256SUMS.txt)
 
 ![KiZplayer playing greyrock — фобии at 00:56, with a pixel cover, synchronized lyrics, spectrum and library](docs/player.png)
 
@@ -53,6 +53,10 @@ If a source stalls or denies access, KiZplayer checks other recordings against t
 
 ## Studio and controls
 
+**EQ presets.** Choose Flat, Bass boost, Vocals, Speech, Rock, Electronic, Acoustic, Night or `kitrochii preset` (+2, −1, 0, +1, +1 dB). Use **Save as…** to store your settings locally. Enter an existing name to overwrite it.
+
+**Lyrics → Match lyrics to cover art.** The player adjusts the cover hue for readability. With full video color matching off, this option also tints just the lyrics in MP4 exports.
+
 **Panel layout.** Drag the divider to see the ratio or choose a preset under **Studio → System → Panels**. A wide player pane can place lyrics beside the cover. Network diagnostics and account settings are under **Services**.
 
 **Preview a replacement.** Open **Replace track** and select **Cached** or **Files**. Play previews up to 15 seconds without changing the queue. Click the row to apply the choice. An arrow opens the provider’s page for an uncached result. Local file overrides stay on this device.
@@ -66,7 +70,7 @@ If a source stalls or denies access, KiZplayer checks other recordings against t
 | `Ctrl` + wheel or `+` / `−` · `Ctrl+0` | Zoom · reset to 100% |
 | Volume percentage | Type a number or drag in 1% steps |
 | `− LRC` / `+ LRC` | Hide or show lyrics without affecting video exports |
-| Repeat · shuffle | Cycle off / all / one · play a full shuffled round before repeating |
+| Repeat · shuffle | Cycle off / all / one · Previous retraces playback history, Next follows it forward before shuffling again |
 
 **Artwork and lyrics.** Choose pixels, mosaic, colored characters, dots, hatching, sketch or the original image. Switch between character, word and line display. **Auto search** checks for another version of the lyrics. A matching `.lrc` beside a local track loads automatically. In narrow windows, switch between the cover, music and Studio tabs.
 

@@ -34,32 +34,36 @@ struct Palette {
     text: [u8; 3],
 }
 
+pub(super) fn artwork_accent(art: &image::RgbaImage) -> Option<C> {
+    // Vote by hue so light and dark shades of one color reinforce each other.
+    let mut bins = [[0f32; 4]; 24];
+    for pixel in art.pixels().step_by((art.len() / 4 / 12000).max(1)) {
+        let [r, g, b, a] = pixel.0;
+        let hsv = egui::ecolor::Hsva::from_rgb([r, g, b].map(|v| v as f32 / 255.));
+        let weight = hsv.s * hsv.v * a as f32 / 255.;
+        if weight < 0.1 {
+            continue;
+        }
+        let bin = &mut bins[((hsv.h * 24.).round() as usize) % 24];
+        bin[0] += weight;
+        for (sum, v) in bin[1..].iter_mut().zip([r, g, b]) {
+            *sum += weight * v as f32;
+        }
+    }
+    let best = bins.iter().max_by(|a, b| a[0].total_cmp(&b[0])).unwrap();
+    if best[0] > 0. {
+        let peak = best[1..].iter().copied().fold(0., f32::max);
+        let [r, g, b] = std::array::from_fn(|i| (115. + 140. * best[i + 1] / peak) as u8);
+        return Some(C::from_rgb(r, g, b));
+    }
+    None
+}
 impl Palette {
     fn new(theme: C, art: Option<&image::RgbaImage>) -> Self {
-        let theme = export_ink(theme);
-        let mut accent = [theme.r(), theme.g(), theme.b()];
-        if let Some(art) = art {
-            // Vote by hue so light and dark shades of one color reinforce each other.
-            let mut bins = [[0f32; 4]; 24];
-            for pixel in art.pixels().step_by((art.len() / 4 / 12000).max(1)) {
-                let [r, g, b, a] = pixel.0;
-                let hsv = egui::ecolor::Hsva::from_rgb([r, g, b].map(|v| v as f32 / 255.));
-                let weight = hsv.s * hsv.v * a as f32 / 255.;
-                if weight < 0.1 {
-                    continue;
-                }
-                let bin = &mut bins[((hsv.h * 24.).round() as usize) % 24];
-                bin[0] += weight;
-                for (sum, v) in bin[1..].iter_mut().zip([r, g, b]) {
-                    *sum += weight * v as f32;
-                }
-            }
-            let best = bins.iter().max_by(|a, b| a[0].total_cmp(&b[0])).unwrap();
-            if best[0] > 0. {
-                let peak = best[1..].iter().copied().fold(0., f32::max);
-                accent = std::array::from_fn(|i| (115. + 140. * best[i + 1] / peak) as u8);
-            }
-        }
+        let tint = art
+            .and_then(artwork_accent)
+            .unwrap_or_else(|| export_ink(theme));
+        let accent = [tint.r(), tint.g(), tint.b()];
         Self {
             accent,
             edge: accent.map(|v| (v as f32 * 0.52) as u8),
@@ -169,6 +173,11 @@ impl App {
                     self.export.progress.store(0, Ordering::Relaxed);
                     self.export.running = Some(rx);
                     let job = Job {
+                        lyric_colors: (self.library.adaptive_lyrics
+                            && !self.library.adaptive_export)
+                            .then(|| {
+                                Palette::new(self.accent(), Some(&self.art_data[&track.key()]))
+                            }),
                         colors: Palette::new(
                             self.accent(),
                             self.library
@@ -232,6 +241,7 @@ mod tests {
         let t = Library::read().last;
         let path = std::env::temp_dir().join("opencode/kiz-check.mp4");
         let job = Job {
+            lyric_colors: None,
             colors: Palette::new(ACCENTS[1], None),
             audio: audio(&t).unwrap(),
             out: path.clone(),
@@ -254,6 +264,7 @@ mod tests {
 }
 
 struct Job {
+    lyric_colors: Option<Palette>,
     colors: Palette,
     audio: PathBuf,
     out: PathBuf,
@@ -527,6 +538,7 @@ impl Job {
         sz: f32,
     ) {
         let rows = &self.words.lines;
+        let colors = self.lyric_colors.as_ref().unwrap_or(&self.colors);
         if rows.is_empty() {
             return;
         }
@@ -572,9 +584,9 @@ impl Job {
                     y,
                     sz,
                     if i == current {
-                        self.colors.text
+                        colors.text
                     } else {
-                        self.colors.dim
+                        colors.dim
                     },
                 );
                 if i == current && k == 0 && t.fract() < 0.74 {
@@ -584,7 +596,7 @@ impl Job {
                         (y - sz * 0.5) as u32,
                         (sz * 0.42) as u32,
                         sz as u32,
-                        self.colors.accent,
+                        colors.accent,
                     )
                 }
                 y -= sz * 1.14;
