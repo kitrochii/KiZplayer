@@ -37,8 +37,6 @@ def tls_reason(error):
     text = str(error).lower()
     if "wrong_version_number" in text or "wrong version number" in text:
         return "tls-protocol"
-    if "unexpected_eof" in text or "eof occurred in violation" in text or "tlsv1 alert" in text:
-        return "tls-reset"
     if "сертификат" in text or "certificateverifyerror" in text:
         if "срок" in text:
             return "tls-date"
@@ -52,6 +50,10 @@ def tls_reason(error):
                                "self-signed certificate","unable to get local issuer","certificate bundle",
                                "certificateverifyerror","sslcertverificationerror","сертификат")):
         return "tls-trust"
+    if any(s in text for s in ("unexpected_eof","eof occurred in violation","tlsv1 alert",
+                               "ssl_error_syscall","handshake operation timed out","connection reset by peer",
+                               "winerror 10054")):
+        return "tls-reset"
     if "certificate" in text or "tls" in text or "ssl:" in text or "sslerror" in text:
         return "tls"
 
@@ -93,7 +95,7 @@ def soundcloud(action, key, limit=22, quality="best", url="", expected=0, *, dia
             raise
         # TUN may route IPv4 while IPv6 handshakes stall. Preserve proxies.
         ipv4=code!="tls-trust"
-        compat=("prefer-legacy-http-handler",) if ipv4 else ("no-certifi",)
+        compat=("prefer-legacy-http-handler","no-certifi") if ipv4 else ("no-certifi",)
         if diagnostic is not None:
             from sources import reason
             diagnostic["SoundCloud · 1"]=reason(exc)
@@ -165,7 +167,8 @@ def _soundcloud(action, key, limit, quality, url, expected, compat, ipv4=False):
                     title = title[len(artist)+3:]
                 images = item.get("thumbnails") or []
                 urls=[i["url"] for i in images if i and i.get("url")]
-                image = next((url for url in urls if "t500x500" in url), urls[-1] if urls else "")
+                image = next((url for url in urls if "t500x500" in url),
+                             item.get("thumbnail") or (urls[-1] if urls else ""))
                 tracks.append(dict(source="sc", id=str(item["id"]),title=title,artist=artist,
                                    image=image,url=item.get("webpage_url") or "",duration=round(item.get("duration") or 0)))
             return tracks
@@ -175,7 +178,7 @@ def _soundcloud(action, key, limit, quality, url, expected, compat, ipv4=False):
     cache.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(dir=cache) as tmp:
         opts.update(format="bestaudio[ext=m4a][format_id!*=preview]/bestaudio[ext=mp3][format_id!*=preview]/bestaudio[format_id!*=preview]",max_filesize=120_000_000,
-                    concurrent_fragment_downloads=10,skip_unavailable_fragments=False,fragment_retries=2,
+                    concurrent_fragment_downloads=1 if compat else 4,skip_unavailable_fragments=False,fragment_retries=2,
                     outtmpl=str(Path(tmp)/"track.%(ext)s"))
         if quality in ("64","96"):
             opts["format_sort"]=["abr:"+quality]
@@ -191,7 +194,8 @@ def _soundcloud(action, key, limit, quality, url, expected, compat, ipv4=False):
                     ydl.process_info(info)
                     break
                 except Exception as error:
-                    if idx+1==len(links) or "drm" in str(error).lower() or tls_reason(error):
+                    if (idx+1==len(links) or "drm" in str(error).lower() or tls_reason(error)
+                            or transient(error) or "HTTP Error 429" in str(error)):
                         raise
         for ext in ["m4a","mp3","opus","ogg","webm"]:
             p=Path(tmp)/("track."+ext)
@@ -200,10 +204,48 @@ def _soundcloud(action, key, limit, quality, url, expected, compat, ipv4=False):
     raise ValueError("SoundCloud: нет доступной аудиодорожки")
 
 
+def sc_cover(key, image):
+    """Fetch only public artwork; old playlists may have just a numeric ID."""
+    import requests
+    if not re.fullmatch(r"[0-9]{1,20}",key):
+        raise ValueError("track")
+    seen=set()
+    with requests.Session() as session:
+        def fetch(url):
+            url=re.sub(r"^(?:http:)?//","https://",url or "")
+            if not re.fullmatch(r"https://[ia][0-9]+\.sndcdn\.com/[\w./%-]+(?:\?[^\s]*)?",url):
+                return
+            for candidate in (url,url.replace("-t500x500.","-large.")):
+                if candidate in seen:
+                    continue
+                seen.add(candidate)
+                try:
+                    with session.get(candidate,timeout=(3,5),stream=True,allow_redirects=False) as r:
+                        if r.status_code==200 and r.headers.get("Content-Type","").startswith("image/"):
+                            data=r.raw.read(6_000_001,decode_content=True)
+                            if 0<len(data)<=6_000_000:
+                                return data
+                except requests.exceptions.SSLError as exc:
+                    if not transient(exc):
+                        raise
+                except (requests.RequestException,OSError):
+                    continue
+        data=fetch(image)
+        if data:
+            return data
+        r=session.get("https://soundcloud.com/oembed",timeout=(3,5),allow_redirects=False,
+                      params={"format":"json","url":"https://api.soundcloud.com/tracks/"+key})
+        r.raise_for_status()
+        return fetch(r.json().get("thumbnail_url"))
+
+
 def run():
     configure_proxy()
     action, key = sys.argv[1:3]
     quality=sys.argv[3] if len(sys.argv)>3 else "best"
+    if action=="sc-cover":
+        sys.stdout.buffer.write(sc_cover(key,quality) or b"")
+        raise SystemExit(0)
     if action=="spotify-track":
         from playlists import spotify_track
         t=spotify_track(key)

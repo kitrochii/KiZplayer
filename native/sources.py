@@ -2,6 +2,7 @@
 import html
 import hashlib
 import json
+import os
 import re
 import subprocess
 import tempfile
@@ -15,7 +16,7 @@ import requests
 import music_cache
 from live import search as yt_search
 from playlists import norm, score, song
-from youtube import soundcloud, tls_reason
+from youtube import soundcloud, tls_reason, transient
 
 BC_SEARCH = "https://bandcamp.com/api/bcsearch_public_api/1/autocomplete_elastic"
 BC_LINK = re.compile(r"https://[a-z0-9-]+\.bandcamp\.com/track/[\w-]+/?")
@@ -134,7 +135,7 @@ def lookup(source, query, *, interactive=False):
             if rows or query.startswith(("https://","http://")):
                 return rows
         except Exception as exc:
-            if reason(exc).startswith(("proxy","tls")) or query.startswith(("https://","http://")):
+            if (reason(exc).startswith(("proxy","tls")) and not transient(exc)) or query.startswith(("https://","http://")):
                 raise
             try:
                 return video_search(query)
@@ -159,8 +160,11 @@ def video_search(query):
 def youtube_uploads(query):
     """Search public videos, not the Music songs index, for alternate uploads."""
     from yt_dlp import YoutubeDL
-    with YoutubeDL(dict(quiet=True, no_warnings=True, extract_flat=True, socket_timeout=6,
-                        retries=0, extractor_retries=0)) as ydl:
+    opts=dict(quiet=True, no_warnings=True, extract_flat=True, socket_timeout=6,
+              retries=0, extractor_retries=0)
+    if os.getenv("KIZ_HTTP_PORT")=="direct":
+        opts["proxy"]=""
+    with YoutubeDL(opts) as ydl:
         rows = ydl.extract_info("ytsearch8:"+query, download=False)["entries"]
         tracks = []
         for item in rows:
@@ -354,7 +358,7 @@ def resolve_online(track, quality, auto):
         try:
             return str(fetch(track,quality))
         except Exception as exc:
-            if reason(exc) in ("disk","proxy","ffmpeg"):
+            if reason(exc) in ("disk","ffmpeg"):
                 raise
             errors[original]=exc
             preferred=""
@@ -381,9 +385,10 @@ def resolve_online(track, quality, auto):
                 return result
             except Exception as exc:
                 errors.setdefault(source,exc)
-                if reason(exc) in ("disk","proxy","ffmpeg"):
+                code=reason(exc)
+                if code in ("disk","proxy","ffmpeg","tls-date","tls-host","tls-trust","tls-protocol") or (code=="429" and source!="yt"):
                     raise
-                if source=="yt" and reason(exc) in ("login","403","429"):
+                if source=="yt" and code in ("login","403","429"):
                     try:
                         restricted.touch()
                     except OSError:
@@ -391,9 +396,9 @@ def resolve_online(track, quality, auto):
                     # A forbidden media URL may be specific to this upload.
                     # Wake other providers immediately and allow one distinct
                     # matched recording, but don't retry login/rate limits.
-                    if reason(exc)!="403" or recent_block or not auto:
+                    if code!="403" or recent_block or not auto:
                         raise
-                if source=="yt" and reason(exc)=="timeout":
+                if source=="yt" and code=="timeout":
                     raise
                 if source==first:
                     fallback.set()
@@ -445,7 +450,7 @@ def resolve_online(track, quality, auto):
             try:
                 result = job.result()
             except Exception as exc:
-                if reason(exc) in ("disk","proxy","ffmpeg"):
+                if reason(exc) in ("disk","ffmpeg"):
                     raise
                 errors.setdefault(source,exc)
             else:
@@ -453,8 +458,10 @@ def resolve_online(track, quality, auto):
                     return result
             if source==first:
                 fallback.set()
-        # A certificate error in the alternate catalog used to be hidden
-        # behind the original video's 403, even when both were necessary.
+        # A secondary provider's TLS error says nothing about the requested ID.
+        primary=errors.get(original) or errors.get(first)
+        if primary and reason(primary)!="unavailable":
+            raise primary
         for error in errors.values():
             if reason(error).startswith("tls"):
                 raise error

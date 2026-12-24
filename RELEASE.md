@@ -1,13 +1,13 @@
-# KiZplayer 1.7.0 · Light themes, persistent replacements and larger searches
+# KiZplayer 1.7.1 · Connection recovery and SoundCloud covers
 
-[Русский](https://github.com/kitrochii/KiZplayer/blob/v1.7.0/docs/release.ru.md) · [Setup guide](https://github.com/kitrochii/KiZplayer/blob/v1.7.0/README.md)
+[Русский](https://github.com/kitrochii/KiZplayer/blob/v1.7.1/docs/release.ru.md) · [Setup guide](https://github.com/kitrochii/KiZplayer/blob/v1.7.1/README.md)
 
-- **Studio → Themes** adds two light palettes: cool Porcelain and warm Linen. Keep Terminal or create a named theme with your own background, text and accent. Preview, save, edit or delete it on this device.
-- **Track replacements** now work the same from playlists, favorites, the queue and the spectrum. Your choice is saved immediately against the original online ID. Changing it again updates that choice across the library. Right-click → **Restore original** to undo.
-- **Search** requests up to 200 SoundCloud tracks (previously 22) and 100 YouTube Music songs. Combined search no longer stops at 80. The player displays the result count and renders only visible rows.
+- **Unstable connections:** SoundCloud and YouTube now request fewer fragments at once. After a connection reset, the player can retry over IPv4 with one fragment at a time. Your proxy settings and certificate checks stay in effect.
+- **SoundCloud covers** follow the player’s network settings. Missing links can be restored by track ID, and damaged cache entries are replaced after a successful decode.
+- **Diagnostics:** a TLS failure in a backup catalog no longer hides a 403 from the selected recording. A proxy error in one catalog leaves other searches running.
 
 Already installed? Open **Studio → Check for updates → Install updates**.
 
-**Windows 10/11 x64:** extract `KiZplayer-1.7.0-windows-x64.zip` in full and run `KiZplayer.exe`. Try `KiZplayer-DX12.cmd` if the window does not open.
+**Windows 10/11 x64:** extract `KiZplayer-1.7.1-windows-x64.zip` in full and run `KiZplayer.exe`. Try `KiZplayer-DX12.cmd` if the window does not open.
 
 **Linux x86_64:** run `chmod +x KiZplayer-x86_64.AppImage`, then `./KiZplayer-x86_64.AppImage`. Requires glibc 2.35+, X11 or XWayland, OpenGL and ALSA. Without FUSE, add `--appimage-extract-and-run`.

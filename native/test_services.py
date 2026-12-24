@@ -14,6 +14,53 @@ import cloud
 
 
 class ServiceTests(unittest.TestCase):
+    def test_downloader_retries_keep_route_and_validate_tls(self):
+        import music_cache
+        args=["python","-B","-c","native trust","-N","4","url"]
+        for error,retry in [(b"SSL: UNEXPECTED_EOF_WHILE_READING",True),
+                            (b"WinError 10054",True),(b"certificate verify failed",True),
+                            (b"certificate has expired",False),(b"hostname mismatch",False),
+                            (b"HTTP Error 429",False),(b"HTTP Error 403",False)]:
+            with self.subTest(error=error), patch.object(music_cache.subprocess,"run",
+                    side_effect=[Mock(returncode=1,stderr=error),Mock(returncode=0)]) as run:
+                result=music_cache.run_downloader(args.copy(),".",{"KIZ_HTTP_PORT":"8888"})
+                self.assertEqual(result.returncode,0 if retry else 1)
+                self.assertEqual(run.call_count,1+retry)
+                for call in run.call_args_list:
+                    command=call.args[0]
+                    self.assertEqual(command[command.index("--proxy")+1],"http://127.0.0.1:8888")
+                    self.assertNotIn("--no-check-certificates",command)
+                if retry:
+                    self.assertEqual(command[command.index("-N")+1],"1")
+                    self.assertEqual("--force-ipv4" in command,b"certificate" not in error)
+
+    def test_cover_recovers_by_id_and_tries_smaller_art(self):
+        import youtube,requests
+        from unittest.mock import MagicMock
+        url="https://i1.sndcdn.com/artworks-test-t500x500.jpg"
+        meta=Mock()
+        meta.json.return_value={"thumbnail_url":url}
+        missing,ok=MagicMock(),MagicMock()
+        missing.__enter__.return_value.status_code=404
+        reply=ok.__enter__.return_value
+        reply.status_code=200
+        reply.headers={"Content-Type":"image/jpeg"}
+        reply.raw.read.return_value=b"image"
+        with patch.object(requests,"Session") as session:
+            get=session.return_value.__enter__.return_value.get
+            get.side_effect=[meta,missing,ok]
+            self.assertEqual(youtube.sc_cover("123","https://i1.sndcdn.com.evil/test"),b"image")
+            self.assertEqual(get.call_args_list[0].kwargs["params"]["url"],"https://api.soundcloud.com/tracks/123")
+            self.assertEqual(get.call_args.args[0],url.replace("t500x500","large"))
+
+    def test_secondary_tls_does_not_mask_primary_denial(self):
+        import sources
+        t=dict(source="sc",id="1",artist="Singer",title="Song",duration=180)
+        with patch.object(sources,"fetch",side_effect=ValueError("403")), \
+             patch.object(sources,"lookup",side_effect=ValueError("certificate has expired")):
+            with self.assertRaisesRegex(ValueError,"403"):
+                sources.resolve_online(t,"best",True)
+
     def test_sc_tun_retry_cache_and_diagnostics(self):
         import youtube,time
         rows=[dict(id="123",artist="Singer",title="Song",source="sc")]

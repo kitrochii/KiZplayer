@@ -4,7 +4,7 @@
 
 A native music player for **Windows and Linux**. Drop in a song and watch its cover turn into pixel art, the lyrics type themselves in time, and 48 spectrum bars move with the audio. Export the same view as an MP4.
 
-**[Download for Windows x64](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-1.7.0-windows-x64.zip)** · **[Download for Linux x86_64](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-x86_64.AppImage)** · [SHA-256 checksums](https://github.com/kitrochii/KiZplayer/releases/latest/download/SHA256SUMS.txt)
+**[Download for Windows x64](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-1.7.1-windows-x64.zip)** · **[Download for Linux x86_64](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-x86_64.AppImage)** · [SHA-256 checksums](https://github.com/kitrochii/KiZplayer/releases/latest/download/SHA256SUMS.txt)
 
 ![KiZplayer playing greyrock — фобии at 00:56, with a pixel cover, synchronized lyrics, spectrum and library](docs/player.png)
 
@@ -73,6 +73,8 @@ If a source stalls or denies access, KiZplayer checks other recordings against t
 ## Network, sync and storage
 
 Search and playback run on your computer. There is no KiZplayer streaming backend. **Network and diagnostics → Apply and test** checks search and audio separately, bypassing the search cache. A TUN VPN normally needs no port. If an unwanted system proxy is detected, try direct mode. For an explicit local HTTP/Mixed proxy, enter its port.
+
+SoundCloud covers use the same network settings. If a cover is missing, keep the track visible for a minute to allow a retry. If several services report certificate errors, check the device clock and HTTPS filtering. A 403 means the service refused the request; a 429 means it asked you to slow down.
 
 [Discord Rich Presence](docs/services.md#discord-rpc), [Telegram Cloud](docs/services.md#telegram-cloud) and [browser playback](docs/services.md#browser-playback-beta) are optional. Telegram can sync online playlists, favorites and recording choices. The queue, current song, position and search session stay local.
 

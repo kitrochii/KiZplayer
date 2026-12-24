@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -54,6 +55,38 @@ def store_audio(path, stem, quality, expected=0):
     return dest
 
 
+def run_downloader(args, tmp, env):
+    """Keep both attempts within one timeout and on the selected route."""
+    port=env.get("KIZ_HTTP_PORT","")
+    if port=="direct":
+        args[4:4]=["--proxy",""]
+    elif port.isdecimal() and 0<int(port)<65536:
+        args[4:4]=["--proxy","http://127.0.0.1:"+port]
+    deadline=time.monotonic()+55
+    def run(command):
+        return subprocess.run(command,cwd=tmp,env=env,capture_output=True,
+                              timeout=max(1,deadline-time.monotonic()),
+                              creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+    result=run(args)
+    if not result.returncode or deadline-time.monotonic()<5:
+        return result
+    details=result.stderr.decode("utf8","replace").lower()
+    if any(s in details for s in ("http error 403","http error 429","sign in","login_required")):
+        return result
+    from native.youtube import tls_reason, transient
+    error=ValueError(details)
+    retry=args.copy()
+    if tls_reason(error)=="tls-trust":
+        # Isolate the bundled CA store from native SSL hooks. Verification stays on.
+        retry[3]="import yt_dlp; yt_dlp.main()"
+    elif transient(error):
+        retry[4:4]=["--force-ipv4","--compat-options","prefer-legacy-http-handler"]
+    else:
+        return result
+    retry[retry.index("-N")+1]="1"
+    return run(retry)
+
+
 def download(video, quality=None, expected=0):
     if not re.fullmatch(r"[a-zA-Z0-9_-]{11}", video):
         raise Unavailable("YouTube: неверный ID")
@@ -78,7 +111,7 @@ def download(video, quality=None, expected=0):
                     "import truststore; truststore.inject_into_ssl(); import yt_dlp; yt_dlp.main()",
                     "--ignore-config", "--no-playlist", "--quiet", "--no-warnings",
                       "--socket-timeout", "7", "--retries", "1", "--extractor-retries", "0",
-                     "-N", "10", "--fragment-retries", "2", "--abort-on-unavailable-fragments",
+                     "-N", "4", "--fragment-retries", "2", "--abort-on-unavailable-fragments",
                     "--js-runtimes", "node:"+str(NODE) if NODE.is_file() else "node", "--max-filesize", "100M",
                     "-f", "bestaudio[ext=m4a]/bestaudio[ext=webm]",
                     "-o", "track.%(ext)s", "https://www.youtube.com/watch?v=" + video]
@@ -86,8 +119,7 @@ def download(video, quality=None, expected=0):
                 args[4:4]=["--ffmpeg-location",str(ENCODER)]
             if quality in ("64","96"):
                 args[4:4]=["-S","abr:"+quality]
-            result = subprocess.run(args, cwd=tmp, env=env, capture_output=True, timeout=55,
-                                    creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+            result = run_downloader(args,tmp,env)
             if result.returncode:
                 details = result.stderr.lower()
                 if any(key in details for key in (b"certificate", b"ssl:", b"sslerror", b"tlsv1")):

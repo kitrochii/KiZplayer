@@ -110,6 +110,7 @@ pub struct App {
     rx: Receiver<Event>,
     art_tx: Sender<(Track, Option<PathBuf>)>,
     requested: HashSet<String>,
+    failed_art: HashMap<String, Instant>,
     audio_id: u64,
     pub search_id: u64,
     words_id: u64,
@@ -192,6 +193,7 @@ impl App {
             rx,
             art_tx,
             requested: HashSet::new(),
+            failed_art: HashMap::new(),
             audio_id: 0,
             search_id: 0,
             words_id: 0,
@@ -398,6 +400,12 @@ impl App {
         self.dirty()
     }
     pub fn request_cover(&mut self, t: &Track) {
+        if let Some(at) = self.failed_art.get(&t.key()) {
+            if at.elapsed() < Duration::from_secs(60) {
+                return;
+            }
+            self.failed_art.remove(&t.key());
+        }
         if self.requested.insert(t.key()) {
             let _ = self
                 .art_tx
@@ -419,6 +427,7 @@ impl App {
         self.covers.remove(&key);
         self.art_data.remove(&key);
         self.requested.remove(&key);
+        self.failed_art.remove(&key);
         self.big_art = None;
         self.request_cover(&self.current.clone());
         self.dirty();
@@ -1086,6 +1095,11 @@ impl App {
                         source: msg,
                         ..Default::default()
                     });
+                }
+                Event::Cover(key, None) if key.starts_with("sc:") => {
+                    self.requested.remove(&key);
+                    self.failed_art.retain(|_, at| at.elapsed() < Duration::from_secs(60));
+                    self.failed_art.insert(key, Instant::now());
                 }
                 Event::Cover(key, Some(img)) => {
                     if self.covers.len() >= 40 {

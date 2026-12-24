@@ -1101,12 +1101,35 @@ pub fn cover(t: &Track, custom: Option<PathBuf>) -> Option<image::RgbaImage> {
         fs::read(root().join("web/api/media/Barry_Dylan.png")).ok()?
     } else if t.source == "sp" {
         spotify_cover(t)?
+    } else if t.source == "sc" {
+        let path = data().join(format!("cover-sc-{}", t.safe_id()));
+        if let Some(img) = fs::read(&path).ok().and_then(decode_cover) {
+            return Some(img);
+        }
+        // Use the same proxy, native trust store and runtime as catalog search.
+        let out = music_command()
+            .args(["-B", "-X", "utf8"])
+            .arg(root().join("native/youtube.py"))
+            .args(["sc-cover", &t.id, &t.image])
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let img = decode_cover(&out.stdout)?;
+        let tmp = path.with_extension(format!(
+            "{}-{:?}.tmp", std::process::id(), std::thread::current().id()
+        ));
+        if fs::write(&tmp, out.stdout).is_ok() {
+            let _ = fs::rename(&tmp, path);
+        }
+        let _ = fs::remove_file(tmp);
+        return Some(img);
     } else if t.image.starts_with("https://") {
         let path = data().join(format!(
             "cover-{}-{}",
             match t.source.as_str() {
                 "yt" => "yt",
-                "sc" => "sc",
                 "bc" => "bc",
                 "it" => "it",
                 "dz" => "dz",
@@ -1126,6 +1149,10 @@ pub fn cover(t: &Track, custom: Option<PathBuf>) -> Option<image::RgbaImage> {
     } else {
         return None;
     };
+    decode_cover(bytes)
+}
+
+fn decode_cover(bytes: impl AsRef<[u8]>) -> Option<image::RgbaImage> {
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .ok()?;
