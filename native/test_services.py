@@ -14,6 +14,27 @@ import cloud
 
 
 class ServiceTests(unittest.TestCase):
+    def test_candidate_metadata_expires_and_is_scoped_to_route(self):
+        import sources,time
+        rows=[dict(source="yt",id="first",artist="a",title="b",duration=120,url="private")]
+        search=Mock(return_value=rows)
+        with tempfile.TemporaryDirectory() as tmp,patch.dict(os.environ,KIZ_DATA=tmp,KIZ_HTTP_PORT="direct"), \
+                patch.object(sources.music_cache,"CACHE",Path(tmp)):
+            def batches():
+                return sources.candidate_batches("yt","a b",search,"catalog")
+            self.assertEqual(next(batches()),rows)
+            cached=batches()
+            self.assertNotIn("url",next(cached)[0])
+            self.assertEqual(search.call_count,1)
+            self.assertEqual(next(cached),rows)
+            self.assertEqual(search.call_count,2)
+            path=next(Path(tmp).glob(".candidates-*.json"))
+            os.utime(path,(time.time()-120,)*2)
+            self.assertEqual(next(batches()),rows)
+            os.environ["KIZ_HTTP_PORT"]="1234"
+            self.assertEqual(next(batches()),rows)
+            self.assertEqual(search.call_count,4)
+
     def test_downloader_retries_keep_route_and_validate_tls(self):
         import music_cache
         args=["python","-B","-c","native trust","-N","4","url"]

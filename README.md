@@ -4,7 +4,7 @@
 
 A native music player for **Windows and Linux**. Drop in a song and watch its cover turn into pixel art, the lyrics type themselves in time, and 48 spectrum bars move with the audio. Export the same view as an MP4.
 
-**[Download for Windows x64](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-1.7.1-windows-x64.zip)** · **[Download for Linux x86_64](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-x86_64.AppImage)** · [SHA-256 checksums](https://github.com/kitrochii/KiZplayer/releases/latest/download/SHA256SUMS.txt)
+**[Download for Windows x64](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-1.7.2-windows-x64.zip)** · **[Download for Linux x86_64](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-x86_64.AppImage)** · [SHA-256 checksums](https://github.com/kitrochii/KiZplayer/releases/latest/download/SHA256SUMS.txt)
 
 ![KiZplayer playing greyrock — фобии at 00:56, with a pixel cover, synchronized lyrics, spectrum and library](docs/player.png)
 
@@ -43,7 +43,7 @@ Choose **Multi-search**, enter an artist and song, and press `Enter`. Exact matc
 | Spotify | Import track and playlist metadata; audio comes from other catalogs |
 | Deezer, iTunes | Browse the catalog and listen to previews |
 
-If a source stalls or denies access, KiZplayer checks other recordings against the artist, title, version and duration. Availability depends on the service and region. Disable automatic matching in **Studio → Network and diagnostics**.
+If a source stalls or denies access, KiZplayer checks other recordings against the artist, title, version and duration. Availability depends on the service and region. Disable automatic matching in **Studio → Services → Network and diagnostics**.
 
 - **Replace a track:** click the spectrum or right-click a row in a playlist, favorites or the queue. KiZplayer saves the choice immediately for that original online ID everywhere. Picking another version updates the same choice. Right-click a replaced row and choose **Restore original** to undo it.
 - **Search:** keyword searches request up to 200 SoundCloud tracks and 100 YouTube Music songs. Combined search keeps the first strong hit in place while other catalogs load. The result count appears under the search bar.
@@ -53,7 +53,11 @@ If a source stalls or denies access, KiZplayer checks other recordings against t
 
 ## Studio and controls
 
-**Themes.** Choose **Terminal**, **Porcelain** or **Linen** in **Studio → Themes**. Select **New theme** to copy the current colors, name your palette and adjust background, text and accent. Check the preview and save. Select a custom theme to edit or delete it. Themes stay on this device.
+**Panel layout.** Drag the divider to see the ratio or choose a preset under **Studio → System → Panels**. A wide player pane can place lyrics beside the cover. Network diagnostics and account settings are under **Services**.
+
+**Preview a replacement.** Open **Replace track** and select **Cached** or **Files**. Play previews up to 15 seconds without changing the queue. Click the row to apply the choice. An arrow opens the provider’s page for an uncached result. Local file overrides stay on this device.
+
+**Themes.** Choose **Terminal**, **Porcelain** or **Linen** in **Studio → Style → Themes**. Select **New theme** to copy the current colors, name your palette and adjust background, text and accent. Check the preview and save. Select a custom theme to edit or delete it. Themes stay on this device.
 
 | Control | Action |
 | --- | --- |

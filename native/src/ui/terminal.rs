@@ -216,8 +216,11 @@ impl App {
         let width = outer.width();
         let text_size = (width * 0.036).clamp(12.5, 14.);
         let mut info = rect(outer.left(), outer.bottom() - info_h, width, info_h);
-        let spread =
-            focused && !self.library.hide_lyrics && width >= 360. && width >= outer.height() * 0.84;
+        // A wide, manually expanded pane needs the same side-by-side layout as focus mode.
+        let spread = !self.library.hide_lyrics
+            && width >= 360.
+            && (focused && width >= outer.height() * 0.84
+                || width >= 465. && width >= outer.height() * 1.12);
         let (cover, lyric) = if spread {
             let side = (info.top() - outer.top() - 13.).clamp(150., width * 0.46);
             info.set_width(side);

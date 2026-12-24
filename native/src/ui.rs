@@ -312,12 +312,26 @@ fn splitter(ui: &mut Ui, handle: Rect, start: f32, space: f32, flip: bool) -> (b
         .interact(handle, Id::new("panel_split"), Sense::click_and_drag())
         .on_hover_cursor(CursorIcon::ResizeHorizontal)
         .on_hover_text(tr("Потяните для изменения ширины. Двойной щелчок — авто."));
+    let anchor = drag.id.with("offset");
+    if drag.drag_started() {
+        let offset = ui
+            .input(|i| i.pointer.press_origin())
+            .map_or(0., |p| p.x - handle.center().x);
+        ui.data_mut(|d| d.insert_temp(anchor, offset));
+    }
     let share = if drag.double_clicked() {
         Some(0.)
     } else if drag.dragged() || drag.drag_stopped() {
         drag.interact_pointer_pos().map(|p| {
-            let left = (p.x - start) / space;
-            split_width(space, if flip { 1. - left } else { left }) / space
+            let offset = ui.data(|d| d.get_temp::<f32>(anchor)).unwrap_or_default();
+            let left = (p.x - offset - start) / space;
+            let ratio = if flip { 1. - left } else { left };
+            let width = split_width(space, ratio);
+            if (width - space / 2.).abs() <= 4. {
+                0.5
+            } else {
+                width / space
+            }
         })
     } else {
         None
@@ -351,10 +365,10 @@ fn drag_panels_and_reset() {
         });
         share
     };
-    frame(500., None);
-    frame(500., Some(true));
-    frame(580., None);
-    assert_eq!(frame(580., Some(false)), 0.58);
+    frame(505., None);
+    frame(505., Some(true));
+    frame(585., None);
+    assert_eq!(frame(585., Some(false)), 0.58);
     frame(580., Some(true));
     frame(580., Some(false));
     frame(580., Some(true));
@@ -489,6 +503,7 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(ViewportCommand::Visible(false));
         }
         if self.tray.hidden || size.x < 1. || size.y < 1. {
+            self.deck.end_preview();
             self.update_presence();
             return;
         }
@@ -557,10 +572,28 @@ impl eframe::App for App {
                         |width: f32| x + gap / 2. + if flip { space - width } else { width };
                     let center = pos2(divider(width(self.library.cover_share)), top + h / 2.);
                     let (hot, share) =
-                        splitter(ui, at(center, gap.max(12.), h), x + gap / 2., space, flip);
+                        splitter(ui, at(center, gap.max(16.), h), x + gap / 2., space, flip);
                     if let Some(share) = share {
                         self.library.cover_share = share;
-                        self.dirty();
+                        if !ui.input(|i| i.pointer.primary_down()) {
+                            self.dirty();
+                        }
+                        if share > 0. {
+                            let badge = at(pos2(divider(width(share)), center.y - 52.), 96., 26.);
+                            let pct = (share * 100.).round() as i32;
+                            let left = if flip { 100 - pct } else { pct };
+                            let layer = ui
+                                .ctx()
+                                .layer_painter(LayerId::new(Order::Tooltip, Id::new("ratio")));
+                            layer.rect_filled(badge, 12, self.accent());
+                            layer.text(
+                                badge.center(),
+                                Align2::CENTER_CENTER,
+                                format!("{left}% · {}%", 100 - left),
+                                face(12., true),
+                                bg(ui),
+                            );
+                        }
                     }
                     fill(
                         ui,
@@ -667,6 +700,7 @@ impl eframe::App for App {
                         self.narrow_cover = false;
                         self.solo = false;
                         self.studio = true;
+                        self.studio_tab = 5;
                     }
                 }
             });
@@ -1141,6 +1175,7 @@ impl App {
                         {
                             let active = self.original().same(&tracks[i]);
                             self.library.replacements.remove(&tracks[i].key());
+                            self.library.local_choices.remove(&tracks[i].key());
                             if active {
                                 self.start_exact(tracks[i].clone());
                             }
@@ -1528,172 +1563,236 @@ impl App {
     fn studio_panel(&mut self, ui: &mut Ui, r: Rect) {
         let mut area = child(ui, r, "studio");
         let a = self.accent();
-        ScrollArea::vertical().show(&mut area, |ui| {
-            ui.spacing_mut().item_spacing = vec2(8., 10.);
-            ui.spacing_mut().button_padding = vec2(12., 6.);
-            ui.spacing_mut().interact_size.y = 29.;
-            ui.visuals_mut().selection.bg_fill = self.tint();
-            ui.horizontal(|ui| {
-                ui.heading(tr("Эквалайзер"));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.button(tr("Сброс")).clicked() {
-                        self.library.eq = [0; 5]
-                    }
-                });
-            });
-            ui.horizontal(|ui| {
-                let w = (ui.available_width() - 32.) / 5.;
-                for (i, hz) in crate::equalizer::HZ.into_iter().enumerate() {
-                    ui.allocate_ui_with_layout(
-                        vec2(w, 130.),
-                        Layout::top_down(Align::Center),
-                        |ui| {
-                            let (r, b) =
-                                ui.allocate_exact_size(vec2(w, 130.), Sense::click_and_drag());
-                            let b = b.on_hover_cursor(CursorIcon::ResizeVertical);
-                            let c = r.center();
-                            let gain = &mut self.library.eq[i];
-                            if b.double_clicked() {
-                                *gain = 0
-                            } else if let Some(p) = b.interact_pointer_pos() {
-                                *gain = ((c.y - p.y) * 12. / 39.).round().clamp(-12., 12.) as i8;
+        let names = ["Звук", "Вид", "Текст", "Видео", "Сервисы", "Система"];
+        let columns = if r.width() < 420. { 3 } else { 6 };
+        area.spacing_mut().item_spacing.y = 5.;
+        for (row, group) in names.chunks(columns).enumerate() {
+            let (bar, _) = area.allocate_exact_size(vec2(r.width(), 33.), Sense::hover());
+            let selected = self.studio_tab.wrapping_sub(row * columns);
+            let choice = area
+                .push_id(row, |ui| tabs(ui, bar, group, selected, self.tint()))
+                .inner;
+            if let Some(i) = choice {
+                self.studio_tab = row * columns + i;
+            }
+        }
+        area.add_space(7.);
+        ScrollArea::vertical()
+            .id_salt(("settings", self.studio_tab))
+            .auto_shrink([false, false])
+            .show(&mut area, |ui| {
+                ui.spacing_mut().item_spacing = vec2(8., 10.);
+                ui.spacing_mut().button_padding = vec2(12., 6.);
+                ui.spacing_mut().interact_size.y = 29.;
+                ui.visuals_mut().selection.bg_fill = self.tint();
+                match self.studio_tab {
+                    0 => {
+                        ui.horizontal(|ui| {
+                            ui.heading(tr("Эквалайзер"));
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if ui.button(tr("Сброс")).clicked() {
+                                    self.library.eq = [0; 5]
+                                }
+                            });
+                        });
+                        ui.horizontal(|ui| {
+                            let w = (ui.available_width() - 32.) / 5.;
+                            for (i, hz) in crate::equalizer::HZ.into_iter().enumerate() {
+                                ui.allocate_ui_with_layout(
+                                    vec2(w, 130.),
+                                    Layout::top_down(Align::Center),
+                                    |ui| {
+                                        let (r, b) = ui.allocate_exact_size(
+                                            vec2(w, 130.),
+                                            Sense::click_and_drag(),
+                                        );
+                                        let b = b.on_hover_cursor(CursorIcon::ResizeVertical);
+                                        let c = r.center();
+                                        let gain = &mut self.library.eq[i];
+                                        if b.double_clicked() {
+                                            *gain = 0
+                                        } else if let Some(p) = b.interact_pointer_pos() {
+                                            *gain =
+                                                ((c.y - p.y) * 12. / 39.).round().clamp(-12., 12.)
+                                                    as i8;
+                                        }
+                                        let dy = -(*gain as f32) * 39. / 12.;
+                                        fill(ui, at(c, 5., 83.), 3, rail(ui));
+                                        fill(
+                                            ui,
+                                            at(c + vec2(0., dy / 2.), 5., dy.abs() + 1.),
+                                            3,
+                                            a,
+                                        );
+                                        fill(
+                                            ui,
+                                            at(c + vec2(0., dy), 24., 9.),
+                                            5,
+                                            if b.hovered() || b.dragged() {
+                                                fg(ui)
+                                            } else {
+                                                a
+                                            },
+                                        );
+                                        center(
+                                            ui,
+                                            c - vec2(0., 57.),
+                                            &format!("{gain:+} dB"),
+                                            12.,
+                                            a,
+                                        );
+                                        let freq = if hz < 1000 {
+                                            format!("{hz} Hz")
+                                        } else {
+                                            format!("{} kHz", hz / 1000)
+                                        };
+                                        center(ui, c + vec2(0., 57.), &freq, 12., muted(ui));
+                                    },
+                                );
                             }
-                            let dy = -(*gain as f32) * 39. / 12.;
-                            fill(ui, at(c, 5., 83.), 3, rail(ui));
-                            fill(ui, at(c + vec2(0., dy / 2.), 5., dy.abs() + 1.), 3, a);
-                            fill(
-                                ui,
-                                at(c + vec2(0., dy), 24., 9.),
-                                5,
-                                if b.hovered() || b.dragged() {
-                                    fg(ui)
-                                } else {
-                                    a
-                                },
-                            );
-                            center(ui, c - vec2(0., 57.), &format!("{gain:+} dB"), 12., a);
-                            let freq = if hz < 1000 {
-                                format!("{hz} Hz")
-                            } else {
-                                format!("{} kHz", hz / 1000)
-                            };
-                            center(ui, c + vec2(0., 57.), &freq, 12., muted(ui));
-                        },
-                    );
+                        });
+                        self.deck.spectrum.eq.set(self.library.eq);
+                        ui.separator();
+                        ui.heading(tr("Качество загрузки"));
+                        ui.horizontal_wrapped(|ui| {
+                            for (i, name) in
+                                [tr("Лучшее"), "96 kbps", "64 kbps"].into_iter().enumerate()
+                            {
+                                ui.selectable_value(&mut self.library.quality, i as u8, name);
+                            }
+                        });
+                        ui.small(tr(
+                            "Для новых загрузок YouTube Music, SoundCloud и Bandcamp.",
+                        ));
+                    }
+                    4 => {
+                        ui.heading(tr("Подключение"));
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.button(tr("Сеть и диагностика")).clicked() {
+                                self.dialog = Some(Dialog::Network)
+                            }
+                            if ui.button(tr("Вход через браузер")).clicked() {
+                                self.dialog = Some(Dialog::Accounts);
+                            }
+                        });
+                        ui.separator();
+                        self.services_panel(ui);
+                    }
+                    3 => self.export_panel(ui),
+                    5 => {
+                        if self.updates.panel(ui, &mut self.library.auto_update, a) {
+                            self.dirty();
+                        }
+                        if self.updates.restart {
+                            self.tray.quitting = true;
+                            ui.ctx().send_viewport_cmd(ViewportCommand::Close);
+                        }
+                        ui.separator();
+                        ui.heading(tr("Интерфейс"));
+                        ui.checkbox(&mut self.library.captions, tr("Подписи COVER и LYRICS"));
+                        ui.checkbox(&mut self.library.animations, tr("Анимации интерфейса"));
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(tr("Масштаб"));
+                            let screen = ui.ctx().screen_rect().size() * ui.ctx().zoom_factor();
+                            let max = zoom_limit(screen);
+                            let current = ui.ctx().zoom_factor() / BASE_ZOOM;
+                            if ui.button("−").clicked() {
+                                self.zoom_pending = true;
+                                self.library.zoom = (current - 0.1).max(0.9)
+                            }
+                            if ui
+                                .button(format!("{:.0}%", current * 100.))
+                                .on_hover_text("Ctrl + 0")
+                                .clicked()
+                            {
+                                self.zoom_pending = true;
+                                self.library.zoom = 1.
+                            }
+                            if ui.button("+").clicked() {
+                                self.zoom_pending = true;
+                                self.library.zoom = (current + 0.1).min(max)
+                            }
+                            ui.small("Ctrl + / −");
+                        });
+                        ui.separator();
+                        ui.heading(tr("Панели"));
+                        ui.horizontal_wrapped(|ui| {
+                            for (value, text) in [
+                                (0., "Авто"),
+                                (0.4, "40 / 60"),
+                                (0.5, "50 / 50"),
+                                (0.6, "60 / 40"),
+                            ] {
+                                ui.selectable_value(&mut self.library.cover_share, value, tr(text));
+                            }
+                        });
+                        ui.checkbox(&mut self.library.flip, tr("Поменять панели местами"));
+                    }
+                    1 => {
+                        self.theme_settings(ui);
+                        ui.separator();
+                        ui.heading(tr("Обложка"));
+                        ui.horizontal_wrapped(|ui| {
+                            for (i, name) in ART.iter().enumerate() {
+                                ui.selectable_value(&mut self.library.art, i, tr(name));
+                            }
+                        });
+                        ui.add(
+                            Slider::new(&mut self.library.density, 22..=94)
+                                .text(tr("Ширина сетки")),
+                        );
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.button(tr("Выбрать изображение")).clicked() {
+                                self.choose_cover(false)
+                            }
+                            if self.library.custom_art.contains_key(&self.current.key())
+                                && ui.button(tr("Вернуть обложку")).clicked()
+                            {
+                                self.choose_cover(true)
+                            }
+                        });
+                    }
+                    _ => {
+                        ui.heading(tr("Текст"));
+                        if ui
+                            .checkbox(&mut self.library.hide_lyrics, tr("Скрыть текст в плеере"))
+                            .changed()
+                        {
+                            self.dirty();
+                        }
+                        ui.horizontal_wrapped(|ui| {
+                            for (i, s) in ["По буквам", "По словам", "Целиком"].iter().enumerate()
+                            {
+                                ui.selectable_value(&mut self.library.reveal, i, tr(s));
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            for (i, s) in ["Слева", "По центру", "Справа"].iter().enumerate()
+                            {
+                                ui.selectable_value(&mut self.library.align, i, tr(s));
+                            }
+                        });
+                        ui.add(
+                            Slider::new(&mut self.library.scale, 0.8..=1.45)
+                                .text(tr("Размер текста")),
+                        );
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.button(tr("Открыть LRC / TXT")).clicked() {
+                                self.import_lyrics()
+                            }
+                            if ui.button(tr("Весь текст")).clicked() {
+                                self.dialog = Some(Dialog::Lyrics)
+                            }
+                            if ui
+                                .add_enabled(!self.finder.pending, Button::new(tr("Автопоиск")))
+                                .clicked()
+                            {
+                                self.refresh_lyrics(true)
+                            }
+                        });
+                    }
                 }
             });
-            self.deck.spectrum.eq.set(self.library.eq);
-            ui.heading(tr("Качество загрузки"));
-            ui.horizontal_wrapped(|ui| {
-                for (i, name) in [tr("Лучшее"), "96 kbps", "64 kbps"].into_iter().enumerate()
-                {
-                    ui.selectable_value(&mut self.library.quality, i as u8, name);
-                }
-            });
-            ui.small(tr(
-                "Для новых загрузок YouTube Music, SoundCloud и Bandcamp.",
-            ));
-            ui.horizontal_wrapped(|ui| {
-                if ui.button(tr("Сеть и диагностика")).clicked() {
-                    self.dialog = Some(Dialog::Network)
-                }
-                if ui.button(tr("Вход через браузер")).clicked() {
-                    self.dialog = Some(Dialog::Accounts);
-                }
-            });
-            ui.separator();
-            self.export_panel(ui);
-            ui.checkbox(&mut self.library.captions, tr("Подписи COVER и LYRICS"));
-            ui.checkbox(&mut self.library.animations, tr("Анимации интерфейса"));
-            ui.horizontal(|ui| {
-                ui.label(tr("Масштаб"));
-                let screen = ui.ctx().screen_rect().size() * ui.ctx().zoom_factor();
-                let max = zoom_limit(screen);
-                let current = ui.ctx().zoom_factor() / BASE_ZOOM;
-                if ui.button("−").clicked() {
-                    self.zoom_pending = true;
-                    self.library.zoom = (current - 0.1).max(0.9)
-                }
-                if ui
-                    .button(format!("{:.0}%", current * 100.))
-                    .on_hover_text("Ctrl + 0")
-                    .clicked()
-                {
-                    self.zoom_pending = true;
-                    self.library.zoom = 1.
-                }
-                if ui.button("+").clicked() {
-                    self.zoom_pending = true;
-                    self.library.zoom = (current + 0.1).min(max)
-                }
-                ui.small("Ctrl + / −");
-            });
-            ui.separator();
-            if self.updates.panel(ui, &mut self.library.auto_update, a) {
-                self.dirty();
-            }
-            if self.updates.restart {
-                self.tray.quitting = true;
-                ui.ctx().send_viewport_cmd(ViewportCommand::Close);
-            }
-            ui.separator();
-            self.services_panel(ui);
-            ui.separator();
-            ui.heading(tr("Обложка"));
-            ui.horizontal_wrapped(|ui| {
-                for (i, name) in ART.iter().enumerate() {
-                    ui.selectable_value(&mut self.library.art, i, tr(name));
-                }
-            });
-            ui.add(Slider::new(&mut self.library.density, 22..=94).text(tr("Ширина сетки")));
-            ui.horizontal_wrapped(|ui| {
-                if ui.button(tr("Выбрать изображение")).clicked() {
-                    self.choose_cover(false)
-                }
-                if self.library.custom_art.contains_key(&self.current.key())
-                    && ui.button(tr("Вернуть обложку")).clicked()
-                {
-                    self.choose_cover(true)
-                }
-            });
-            ui.separator();
-            ui.heading(tr("Текст"));
-            if ui
-                .checkbox(&mut self.library.hide_lyrics, tr("Скрыть текст в плеере"))
-                .changed()
-            {
-                self.dirty();
-            }
-            ui.horizontal_wrapped(|ui| {
-                for (i, s) in ["По буквам", "По словам", "Целиком"].iter().enumerate()
-                {
-                    ui.selectable_value(&mut self.library.reveal, i, tr(s));
-                }
-            });
-            ui.horizontal(|ui| {
-                for (i, s) in ["Слева", "По центру", "Справа"].iter().enumerate()
-                {
-                    ui.selectable_value(&mut self.library.align, i, tr(s));
-                }
-            });
-            ui.add(Slider::new(&mut self.library.scale, 0.8..=1.45).text(tr("Размер текста")));
-            ui.horizontal_wrapped(|ui| {
-                if ui.button(tr("Открыть LRC / TXT")).clicked() {
-                    self.import_lyrics()
-                }
-                if ui.button(tr("Весь текст")).clicked() {
-                    self.dialog = Some(Dialog::Lyrics)
-                }
-                if ui
-                    .add_enabled(!self.finder.pending, Button::new(tr("Автопоиск")))
-                    .clicked()
-                {
-                    self.refresh_lyrics(true)
-                }
-            });
-            ui.separator();
-            self.theme_settings(ui);
-        });
         if ui.input(|i| i.pointer.any_released() || i.key_pressed(Key::Enter)) {
             self.dirty()
         }
@@ -1750,7 +1849,8 @@ impl App {
                     if self.dialog.is_some(){next=self.dialog.take();close=true;}
                 }
                 Dialog::Replace(picker)=>{
-                    if let Some(t)=picker.show(ui,self.accent()){
+                    if let Some(t)=picker.show(ui,self){
+                        self.deck.end_preview();
                         picker.apply(self,t);
                         close=true;
                     }
@@ -1943,6 +2043,7 @@ impl App {
         });
         if close || modal.should_close() {
             if let Dialog::Replace(picker) = &dlg {
+                self.deck.end_preview();
                 if picker.from_import() {
                     next = Some(Dialog::Import)
                 }

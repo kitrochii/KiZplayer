@@ -11,8 +11,9 @@ pub struct Picker {
     target: Target,
     query: String,
     source: usize,
-    request: Option<Receiver<Res<Vec<Track>>>>,
+    request: Option<Receiver<(bool, Res<Vec<Track>>)>>,
     results: Vec<Track>,
+    previews: std::collections::HashMap<String, Option<std::path::PathBuf>>,
     status: String,
 }
 impl Picker {
@@ -23,6 +24,7 @@ impl Picker {
             source,
             request: None,
             results: vec![],
+            previews: Default::default(),
             status: String::new(),
         };
         picker.search(ctx);
@@ -55,20 +57,36 @@ impl Picker {
         if query.is_empty() {
             return;
         }
+        if self.source == usize::MAX {
+            self.source = ALL;
+        }
         let source = self.source;
         let ctx = ctx.clone();
         let (tx, rx) = mpsc::channel();
         self.request = Some(rx);
         self.results.clear();
+        self.previews.clear();
         self.status = "Ищем музыку…".into();
         std::thread::spawn(move || {
-            let _ = tx.send(search(&query, source));
+            let result =
+                if source == ALL && !query.contains("://") && !query.starts_with("spotify:") {
+                    combined(&query, "", |rows| {
+                        let _ = tx.send((false, Ok(rows)));
+                        ctx.request_repaint();
+                    })
+                } else {
+                    search(&query, source)
+                };
+            let _ = tx.send((true, result));
             ctx.request_repaint();
         });
     }
-    pub fn show(&mut self, ui: &mut Ui, accent: C) -> Option<Track> {
-        if let Some(result) = self.request.as_ref().and_then(|r| r.try_recv().ok()) {
-            self.request = None;
+    pub fn show(&mut self, ui: &mut Ui, app: &mut App) -> Option<Track> {
+        let accent = app.accent();
+        while let Some((finished, result)) = self.request.as_ref().and_then(|r| r.try_recv().ok()) {
+            if finished {
+                self.request = None;
+            }
             match result {
                 Ok(items) => {
                     self.status = if items.is_empty() {
@@ -106,6 +124,7 @@ impl Picker {
                 },
             );
             if b.clicked() && !selected {
+                app.deck.end_preview();
                 self.source = i;
                 self.search(ui.ctx());
             }
@@ -121,8 +140,56 @@ impl Picker {
             if ui.button(tr("Найти")).clicked()
                 || field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))
             {
+                app.deck.end_preview();
                 self.search(ui.ctx())
             }
+        });
+        ui.horizontal_wrapped(|ui| {
+            if ui.button(tr("Из кэша")).clicked() {
+                app.deck.end_preview();
+                self.request = None;
+                self.source = usize::MAX;
+                self.previews.clear();
+                let mut seen = std::collections::HashSet::new();
+                self.results = app
+                    .library
+                    .recent
+                    .iter()
+                    .chain(&app.library.liked)
+                    .chain(&app.queue)
+                    .filter(|t| {
+                        matches!(t.source.as_str(), "yt" | "sc" | "bc" | "au" | "it" | "dz")
+                            && seen.insert(t.key())
+                    })
+                    .take(250)
+                    .filter(|t| t.preview_file().is_some())
+                    .cloned()
+                    .collect();
+                self.status = if self.results.is_empty() {
+                    "Нет записей в кэше".into()
+                } else {
+                    String::new()
+                };
+            }
+            if !self.from_import() && ui.button(tr("Файлы")).clicked() {
+                app.deck.end_preview();
+                self.request = None;
+                self.source = usize::MAX;
+                self.previews.clear();
+                self.results = app
+                    .library
+                    .files
+                    .iter()
+                    .filter(|t| t.source == "file")
+                    .cloned()
+                    .collect();
+                self.status = if self.results.is_empty() {
+                    "Добавьте файлы в библиотеку".into()
+                } else {
+                    String::new()
+                };
+            }
+            ui.small(tr("15 с · Строка выбирает замену"));
         });
         if !self.status.is_empty() {
             ui.vertical_centered(|ui| ui.label(tr(&self.status)));
@@ -134,18 +201,25 @@ impl Picker {
             .id_salt("replacement")
             .show_rows(ui, 43., self.results.len(), |ui, range| {
                 for t in &self.results[range] {
-                    let (r, b) = ui
-                        .allocate_exact_size(vec2(ui.available_width() - 5., 43.), Sense::click());
+                    let (r, _) = ui
+                        .allocate_exact_size(vec2(ui.available_width() - 5., 43.), Sense::hover());
+                    let mut row = r;
+                    row.max.x -= 43.;
+                    let b = hit(ui, row);
                     fill(ui, r, 12, if b.hovered() { hover(ui) } else { soft(ui) });
                     let index = SOURCES
                         .iter()
                         .position(|name| t.origin().starts_with(name))
                         .unwrap_or(ALL);
-                    symbols::service(ui, r.left_center() + vec2(20., 0.), 18., index, accent);
+                    if t.source == "file" {
+                        icon(ui, r.left_center() + vec2(20., 0.), MUSIC, 18., accent);
+                    } else {
+                        symbols::service(ui, r.left_center() + vec2(20., 0.), 18., index, accent);
+                    }
                     label(
                         ui,
                         r.left_center() + vec2(39., -9.),
-                        r.width() - 109.,
+                        row.width() - 109.,
                         &t.title,
                         13.,
                         true,
@@ -154,7 +228,7 @@ impl Picker {
                     label(
                         ui,
                         r.left_center() + vec2(39., 9.),
-                        r.width() - 109.,
+                        row.width() - 109.,
                         &t.artist,
                         12.,
                         false,
@@ -162,11 +236,62 @@ impl Picker {
                     );
                     center(
                         ui,
-                        r.right_center() - vec2(36., 0.),
+                        row.right_center() - vec2(36., 0.),
                         &clock(t.duration as f64),
                         12.,
                         muted(ui),
                     );
+                    let key = t.key();
+                    let local = self
+                        .previews
+                        .entry(key.clone())
+                        .or_insert_with(|| t.preview_file());
+                    let p = r.right_center() - vec2(22., 0.);
+                    let button = hit(ui, at(p, 38., 38.));
+                    let active = app.deck.preview_key() == Some(key.as_str());
+                    let color = if active || button.hovered() {
+                        accent
+                    } else {
+                        muted(ui)
+                    };
+                    if let Some(path) = local {
+                        if active {
+                            fill(ui, at(p, 12., 12.), 2, color);
+                        } else {
+                            ui.painter().add(Shape::convex_polygon(
+                                vec![p + vec2(-5., -7.), p + vec2(7., 0.), p + vec2(-5., 7.)],
+                                color,
+                                Stroke::NONE,
+                            ));
+                        }
+                        if button
+                            .on_hover_text(tr(if active {
+                                "Остановить"
+                            } else {
+                                "Прослушать 15 секунд"
+                            }))
+                            .clicked()
+                        {
+                            if active {
+                                app.deck.end_preview();
+                            } else if app.busy
+                                || app.deck.tab.as_ref().is_some_and(|tab| tab.playing)
+                            {
+                                self.status = "Дождитесь загрузки или приостановите браузер".into();
+                            } else if let Err(msg) = app.deck.preview(key, path, app.library.volume)
+                            {
+                                self.status = msg;
+                            } else {
+                                self.status.clear();
+                            }
+                        }
+                    } else if let Some(url) = t.link() {
+                        icon(ui, p, "\u{e740}", 16., color);
+                        if button.on_hover_text(tr("Открыть трек")).clicked() {
+                            app.deck.end_preview();
+                            ui.ctx().open_url(OpenUrl::new_tab(url));
+                        }
+                    }
                     if b.on_hover_cursor(CursorIcon::PointingHand)
                         .on_hover_text(tr(t.origin()))
                         .clicked()

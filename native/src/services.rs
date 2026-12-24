@@ -717,6 +717,10 @@ fn replacements_survive_restart_and_sync_without_session_data() {
     assert_eq!(doc["replacements"]["sp:first"]["id"], "123");
     assert_eq!(doc["recordings"], json!({"sc:123":"yt:abc"}));
     assert!(!doc.to_string().contains("private"));
+    let local = Track::local("private.wav".into());
+    restored.remember(&original, local.clone());
+    assert!(restored.selected(&original).same(&local));
+    assert_eq!(snapshot(&restored), doc);
     let next = Track {
         id: "456".into(),
         ..chosen.clone()

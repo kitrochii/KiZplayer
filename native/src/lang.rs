@@ -8,6 +8,22 @@ pub fn tr(text: &str) -> &str {
         return text;
     }
     match text {
+        "Вид" => "Style",
+        "Видео" => "Video",
+        "Сервисы" => "Services",
+        "Система" => "System",
+        "Интерфейс" => "Interface",
+        "Подключение" => "Connection",
+        "Панели" => "Panels",
+        "Авто" => "Auto",
+        "Из кэша" => "Cached",
+        "Файлы" => "Files",
+        "Нет записей в кэше" => "No cached recordings found",
+        "15 с · Строка выбирает замену" => "15 s · Click a row to replace",
+        "Добавьте файлы в библиотеку" => "Add files to your library",
+        "Прослушать 15 секунд" => "Preview 15 seconds",
+        "Остановить" => "Stop",
+        "Дождитесь загрузки или приостановите браузер" => "Wait for loading or pause browser playback",
         "Потяните для изменения ширины. Двойной щелчок — авто."=>"Drag to resize. Double-click for automatic sizing.",
         "VK не открыл список треков. Нужна публичная ссылка с ключом доступа." => {
             "VK did not share tracks. Use a public link with an access key."

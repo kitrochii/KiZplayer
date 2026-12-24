@@ -5,7 +5,7 @@
 ## Discord RPC
 
 1. Install Discord desktop. Create an application called KiZplayer in the [Developer Portal](https://discord.com/developers/applications) and copy its **Application ID**. No bot token is required.
-2. Enter the ID under **Studio → Discord RPC**, enable **Show current song in Discord**, and allow activity sharing in Discord.
+2. Enter the ID under **Studio → Services → Discord RPC**, enable **Show current song in Discord**, and allow activity sharing in Discord.
 3. Play a song. KiZplayer sends the title, artist and playback times. Pausing freezes the position; seeking updates the timer. Changes from the tray work too. If Discord stops responding, the player reconnects with the latest state.
 
 For online music, the title and **Open track** button link to the recording. The artwork and second button link to GitHub. KiZplayer translates the buttons and pause state; Discord translates its own activity heading. Buttons may only be visible to others. Local file paths are never sent.
@@ -24,7 +24,7 @@ Public builds do not include Telegram application credentials. Register at [API 
 
 Place it under `%LOCALAPPDATA%\KiZplayer` on Windows or `${XDG_DATA_HOME:-~/.local/share}/KiZplayer` on Linux. For a custom build, `native/telegram-api.json` is copied into the package and visible to recipients. Never put session data in that file.
 
-In **Studio → Telegram Cloud**, enter your international phone number, sign in and enter the code. If two-step verification is enabled, enter your password. Linux requires `secret-tool` from `libsecret-tools` and an unlocked keyring.
+In **Studio → Services → Telegram Cloud**, enter your international phone number, sign in and enter the code. If two-step verification is enabled, enter your password. Linux requires `secret-tool` from `libsecret-tools` and an unlocked keyring.
 
 ### How sync works
 
@@ -50,7 +50,7 @@ For private playlists choose **Spotify · CSV / JSON**. JSON up to 128 MB is par
 
 ## Browser playback (beta)
 
-**Studio → Browser sign-in** opens the site in your default browser. KiZplayer does not create profiles or read browser cookies.
+**Studio → Services → Browser sign-in** opens the site in your default browser. KiZplayer does not create profiles or read browser cookies.
 
 1. Choose **Chrome / Edge / Brave** or **Firefox / Zen**. The player prepares the extension and copies its path. In Chromium, open Extensions, enable Developer mode, select **Load unpacked** and paste the folder path. In Firefox or Zen, open `about:debugging` → **This Firefox** → **Load Temporary Add-on** and paste the path to `manifest.json`. Temporary loading lasts until restart.
 2. Sign in on the site and choose **Play current track in a tab** for a supported YouTube or SoundCloud link. Automatic tab fallback is optional. If autoplay is blocked, press play on the site.

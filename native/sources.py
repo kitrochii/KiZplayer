@@ -323,6 +323,38 @@ def resolve(track, quality, auto):
     return str(path)
 
 
+def candidate_batches(source, query, searcher, kind):
+    """Reuse public search metadata briefly. Never persist stream URLs."""
+    if not os.getenv("KIZ_DATA") or source not in ("yt","au") or "://" in query:
+        yield searcher(source,query)
+        return
+    token=hashlib.sha256(json.dumps([source,kind,query,os.getenv("KIZ_HTTP_PORT")]).encode()).hexdigest()
+    path=music_cache.CACHE/(".candidates-"+token[:2]+".json")
+    try:
+        if 0 <= time.time()-path.stat().st_mtime < 90:
+            data=json.loads(path.read_bytes())
+            if data["key"]==token and isinstance(data["rows"],list) and all(
+                isinstance(t,dict) and t.get("source")==source and
+                all(isinstance(t.get(k),str) for k in ("id","artist","title")) and
+                isinstance(t.get("duration"),(int,float)) for t in data["rows"]
+            ):
+                yield data["rows"]
+    except (OSError,ValueError,TypeError,KeyError):
+        pass
+    # Only reached on a miss or when the cached candidates failed.
+    rows=searcher(source,query)
+    if rows:
+        public=[{k:t.get(k) for k in ("id","source","artist","title","duration")} for t in rows[:40]]
+        try:
+            with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+                new=Path(tmp)/"rows"
+                new.write_text(json.dumps(dict(key=token,rows=public)),encoding="utf8")
+                new.replace(path)
+        except OSError:
+            pass
+    yield rows
+
+
 def resolve_online(track, quality, auto):
     """Race staggered provider lanes, never two downloads from the same lane."""
     original = track["source"]
@@ -349,6 +381,7 @@ def resolve_online(track, quality, auto):
     else:
         preferred=""
     done, fallback = threading.Event(), threading.Event()
+    transfers=threading.BoundedSemaphore(2)
     started = time.monotonic()
     errors = {}
     # A user-picked upload is not a suggestion: only race alternatives
@@ -376,7 +409,12 @@ def resolve_online(track, quality, auto):
         def attempt(item):
             tried.add(item["id"])
             try:
-                result = str(fetch(item,quality))
+                with transfers:
+                    if done.is_set():
+                        return
+                    result = str(fetch(item,quality))
+                    done.set()
+                    fallback.set()
                 if source=="yt" and recent_block:
                     try:
                         restricted.unlink(missing_ok=True)
@@ -417,10 +455,25 @@ def resolve_online(track, quality, auto):
         searches = [lookup] if source!=original or source=="sc" else []
         if source=="yt" and auto:
             searches.append(lambda _,q:youtube_uploads(q))
-        for searcher in searches:
+        def batches():
+            for searcher in searches:
+                if done.is_set() or len(tried)>=limit:
+                    return
+                try:
+                    kind="catalog" if searcher is lookup else "uploads"
+                    for items in candidate_batches(source,query,searcher,kind):
+                        yield items
+                        if done.is_set() or len(tried)>=limit:
+                            return
+                except Exception as exc:
+                    errors.setdefault(source,exc)
+                    if reason(exc) in ("429","login","proxy","disk","tls-host","tls-trust","tls-date","tls-protocol"):
+                        raise
+                    if source==first:
+                        fallback.set()
+        for items in batches():
             if done.is_set() or len(tried)>=limit:
                 break
-            items = searcher(source,query)
             ranked = sorted(((match_import(row,t),t) for t in items if t["source"]==source),
                             key=lambda pair:(source==provider and pair[1]["id"]==saved_id,pair[0]),reverse=True)
             for similarity,item in ranked:

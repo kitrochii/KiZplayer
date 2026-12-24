@@ -182,6 +182,12 @@ impl Track {
             .take(64)
             .collect()
     }
+    pub fn preview_file(&self) -> Option<PathBuf> {
+        self.cached().filter(|p| match self.source.as_str() {
+            "it" | "dz" | "file" | "demo" => p.is_file(),
+            _ => recording_id(p).as_deref() == Some(self.key().as_str()),
+        })
+    }
     pub fn cached(&self) -> Option<PathBuf> {
         if self.source == "file" {
             return Some(PathBuf::from(&self.id));
@@ -311,6 +317,8 @@ pub struct Library {
     pub lists: Vec<List>,
     pub liked: Vec<Track>,
     pub replacements: std::collections::BTreeMap<String, Track>,
+    // Device-only overrides must never enter the cloud snapshot.
+    pub local_choices: std::collections::BTreeMap<String, Track>,
     pub recordings: std::collections::BTreeMap<String, String>,
     pub files: Vec<Track>,
     pub recent: Vec<Track>,
@@ -352,6 +360,7 @@ impl Default for Library {
             lists: vec![],
             liked: vec![],
             replacements: Default::default(),
+            local_choices: Default::default(),
             recordings: Default::default(),
             files: vec![],
             recent: vec![],
@@ -405,12 +414,22 @@ impl Library {
         true
     }
     pub fn selected<'a>(&'a self, original: &'a Track) -> &'a Track {
+        if !self.local_choices.is_empty() {
+            if let Some(local) = self.local_choices.get(&original.key()) {
+                return local;
+            }
+        }
         if self.replacements.is_empty() {
             return original;
         }
         self.replacements.get(&original.key()).unwrap_or(original)
     }
     pub fn remember(&mut self, original: &Track, chosen: Track) {
+        if chosen.source == "file" && !matches!(original.source.as_str(), "file" | "win" | "demo") {
+            self.local_choices.insert(original.key(), chosen);
+            return;
+        }
+        self.local_choices.remove(&original.key());
         if original.same(&chosen) {
             self.replacements.remove(&original.key());
         } else if matches!(
@@ -1118,7 +1137,9 @@ pub fn cover(t: &Track, custom: Option<PathBuf>) -> Option<image::RgbaImage> {
         }
         let img = decode_cover(&out.stdout)?;
         let tmp = path.with_extension(format!(
-            "{}-{:?}.tmp", std::process::id(), std::thread::current().id()
+            "{}-{:?}.tmp",
+            std::process::id(),
+            std::thread::current().id()
         ));
         if fs::write(&tmp, out.stdout).is_ok() {
             let _ = fs::rename(&tmp, path);

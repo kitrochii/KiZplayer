@@ -106,6 +106,7 @@ pub struct App {
     pub stored_volume: f32,
     pub focus: bool,
     pub studio: bool,
+    pub studio_tab: usize,
     tx: Sender<Event>,
     rx: Receiver<Event>,
     art_tx: Sender<(Track, Option<PathBuf>)>,
@@ -189,6 +190,7 @@ impl App {
             stored_volume: 0.65,
             focus: false,
             studio: false,
+            studio_tab: 0,
             tx,
             rx,
             art_tx,
@@ -391,9 +393,14 @@ impl App {
     pub fn like(&mut self, t: Track) {
         if self.liked(&t) {
             let choices = &self.library.replacements;
-            self.library
-                .liked
-                .retain(|x| !x.same(&t) && !choices.get(&x.key()).is_some_and(|v| v.same(&t)))
+            let local = &self.library.local_choices;
+            self.library.liked.retain(|x| {
+                !x.same(&t)
+                    && !local
+                        .get(&x.key())
+                        .or_else(|| choices.get(&x.key()))
+                        .is_some_and(|v| v.same(&t))
+            })
         } else {
             self.library.liked.insert(0, t)
         }
@@ -598,14 +605,15 @@ impl App {
         self.request_cover(&t);
         self.load_lyrics();
         let quality = self.library.quality;
-        let prepared = self
-            .upcoming
-            .take()
-            .filter(|p| p.track.same(&t) && quality == p.quality);
         let recording = self.library.recording(&t);
+        let prepared = self.upcoming.take().filter(|p| {
+            p.track.same(&t) && p.settings == PreloadSettings::new(&self.library, &recording)
+        });
         self.job(move || {
             let result = prepared
-                .and_then(|p| p.job.join().ok())
+                .and_then(|p| p.job.join().ok()?.ok())
+                .filter(|path| path.metadata().is_ok_and(|m| m.is_file() && m.len() > 0))
+                .map(Ok)
                 .unwrap_or_else(|| catalog::download(&t, quality, &recording));
             Event::Audio(id, result)
         })
@@ -642,7 +650,7 @@ impl App {
         self.upcoming = Some(Upcoming {
             index,
             track,
-            quality,
+            settings: PreloadSettings::new(&self.library, &recording),
             job: thread::spawn(move || catalog::download(&next, quality, &recording)),
         });
     }
@@ -666,6 +674,10 @@ impl App {
             .unwrap_or(self.resume)
     }
     pub fn toggle(&mut self) {
+        if self.deck.preview_key().is_some() {
+            self.deck.end_preview();
+            return;
+        }
         if self.busy {
             self.deck.tab = None;
             self.audio_id += 1;
@@ -927,6 +939,14 @@ impl App {
     }
     pub fn update(&mut self) {
         self.poll_tab();
+        if matches!(self.dialog, Some(Dialog::Replace(_))) {
+            self.deck.poll_preview(self.library.volume);
+            if self.deck.preview_key().is_some() {
+                self.ctx.request_repaint_after(Duration::from_millis(80));
+            }
+        } else {
+            self.deck.end_preview();
+        }
         self.updates.poll(&self.ctx, self.library.auto_update);
         while let Ok(event) = self.rx.try_recv() {
             match event {
@@ -1098,7 +1118,8 @@ impl App {
                 }
                 Event::Cover(key, None) if key.starts_with("sc:") => {
                     self.requested.remove(&key);
-                    self.failed_art.retain(|_, at| at.elapsed() < Duration::from_secs(60));
+                    self.failed_art
+                        .retain(|_, at| at.elapsed() < Duration::from_secs(60));
                     self.failed_art.insert(key, Instant::now());
                 }
                 Event::Cover(key, Some(img)) => {
@@ -1159,11 +1180,41 @@ impl App {
         }
     }
 }
+#[derive(PartialEq, Debug)]
+struct PreloadSettings {
+    quality: u8,
+    recording: String,
+    proxy: u16,
+    direct: bool,
+    fallback: bool,
+}
+impl PreloadSettings {
+    fn new(l: &Library, recording: &str) -> Self {
+        Self {
+            quality: l.quality,
+            recording: recording.into(),
+            proxy: l.proxy_port,
+            direct: l.direct,
+            fallback: l.fallback,
+        }
+    }
+}
 struct Upcoming {
     index: usize,
     track: Track,
-    quality: u8,
+    settings: PreloadSettings,
     job: thread::JoinHandle<Res<PathBuf>>,
+}
+#[test]
+fn preload_identity_includes_recording_and_network() {
+    let mut l = Library::default();
+    let first = PreloadSettings::new(&l, "sc:1");
+    assert_ne!(first, PreloadSettings::new(&l, "sc:2"));
+    l.direct = true;
+    assert_ne!(first, PreloadSettings::new(&l, "sc:1"));
+    l.direct = false;
+    l.proxy_port = 8080;
+    assert_ne!(first, PreloadSettings::new(&l, "sc:1"));
 }
 pub struct CacheJob {
     pub finished: bool,
