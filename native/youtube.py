@@ -204,9 +204,24 @@ def _soundcloud(action, key, limit, quality, url, expected, compat, ipv4=False):
     raise ValueError("SoundCloud: нет доступной аудиодорожки")
 
 
-def sc_cover(key, image):
+def page_artwork(page, key):
+    """A permalink can be reassigned. Only trust metadata for the requested ID."""
+    marker = re.search(r"window\.__sc_hydration\s*=\s*",page)
+    if not marker:
+        return
+    records,_ = json.JSONDecoder().raw_decode(page,marker.end())
+    for record in records:
+        if not isinstance(record,dict) or record.get("hydratable")!="sound":
+            continue
+        data=record.get("data") or {}
+        if isinstance(data,dict) and str(data.get("id"))==key:
+            return data.get("artwork_url") or (data.get("user") or {}).get("avatar_url")
+
+
+def sc_cover(key, image, permalink="", *, resolved=None):
     """Fetch only public artwork; old playlists may have just a numeric ID."""
     import requests
+    from urllib3.exceptions import HTTPError
     if not re.fullmatch(r"[0-9]{1,20}",key):
         raise ValueError("track")
     seen=set()
@@ -215,7 +230,10 @@ def sc_cover(key, image):
             url=re.sub(r"^(?:http:)?//","https://",url or "")
             if not re.fullmatch(r"https://[ia][0-9]+\.sndcdn\.com/[\w./%-]+(?:\?[^\s]*)?",url):
                 return
-            for candidate in (url,url.replace("-t500x500.","-large.")):
+            if "/images/default_avatar" in url:
+                return
+            hd=re.sub(r"-(?:large|t300x300|small|badge|crop)(?=\.)","-t500x500",url)
+            for candidate in (hd,url,hd.replace("-t500x500.","-large.")):
                 if candidate in seen:
                     continue
                 seen.add(candidate)
@@ -224,15 +242,31 @@ def sc_cover(key, image):
                         if r.status_code==200 and r.headers.get("Content-Type","").startswith("image/"):
                             data=r.raw.read(6_000_001,decode_content=True)
                             if 0<len(data)<=6_000_000:
+                                if resolved is not None:
+                                    resolved.append(candidate)
                                 return data
                 except requests.exceptions.SSLError as exc:
                     if not transient(exc):
                         raise
-                except (requests.RequestException,OSError):
+                except (requests.RequestException,OSError,HTTPError):
                     continue
         data=fetch(image)
         if data:
             return data
+        link=re.fullmatch(r"https://(?:(?:www|m)\.)?soundcloud\.com/([\w-]+/[\w-]+)/?(?:[?#].*)?",permalink)
+        if link:
+            try:
+                # The public track page can contain artwork even when oEmbed
+                # returns no thumbnail. Keep both host and response size bounded.
+                with session.get("https://soundcloud.com/"+link[1],timeout=(3,5),
+                                 stream=True,allow_redirects=False) as page:
+                    if page.status_code==200:
+                        body=page.raw.read(2_000_000,decode_content=True).decode("utf8","replace")
+                        data=fetch(page_artwork(body,key))
+                        if data:
+                            return data
+            except (ValueError,TypeError,OSError,requests.RequestException,HTTPError):
+                pass
         r=session.get("https://soundcloud.com/oembed",timeout=(3,5),allow_redirects=False,
                       params={"format":"json","url":"https://api.soundcloud.com/tracks/"+key})
         r.raise_for_status()
@@ -243,8 +277,14 @@ def run():
     configure_proxy()
     action, key = sys.argv[1:3]
     quality=sys.argv[3] if len(sys.argv)>3 else "best"
-    if action=="sc-cover":
-        sys.stdout.buffer.write(sc_cover(key,quality) or b"")
+    if action in ("sc-cover","sc-cover-url"):
+        resolved=[]
+        data=sc_cover(key,quality,sys.argv[4] if len(sys.argv)>4 else "",resolved=resolved)
+        if action=="sc-cover-url":
+            return resolved[0] if resolved else ""
+        if resolved:
+            print("artwork:"+resolved[0],file=sys.stderr)
+        sys.stdout.buffer.write(data or b"")
         raise SystemExit(0)
     if action=="spotify-track":
         from playlists import spotify_track

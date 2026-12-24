@@ -92,6 +92,7 @@ pub struct App {
     pub focus_search: bool,
     pub queue: Vec<Track>,
     pub current: Track,
+    replacement_seed: Option<Track>,
     pub deck: Deck,
     pub busy: bool,
     pub cursor: Option<usize>,
@@ -179,6 +180,7 @@ impl App {
             focus_search: false,
             queue: vec![],
             current: current.clone(),
+            replacement_seed: None,
             deck: Default::default(),
             busy: false,
             cursor: None,
@@ -310,6 +312,16 @@ impl App {
             .and_then(|i| self.queue.get(i))
             .filter(|t| self.library.selected(t).same(&self.current))
             .unwrap_or(&self.current)
+    }
+    pub fn replacement_query(&self) -> &Track {
+        self.replacement_seed
+            .as_ref()
+            .unwrap_or_else(|| self.original())
+    }
+    pub fn start_replacement(&mut self, track: Track, source: Track) {
+        let seed = self.replacement_seed.take().unwrap_or(source);
+        self.start_exact(track);
+        self.replacement_seed = Some(seed);
     }
     pub fn notify(&mut self, text: impl Into<String>) {
         self.toast = Some((text.into(), Instant::now()));
@@ -625,6 +637,9 @@ impl App {
         self.start_exact(selected)
     }
     pub fn start_exact(&mut self, t: Track) {
+        if !self.current.same(&t) {
+            self.replacement_seed = None;
+        }
         self.idle_since = None;
         self.automatic = false;
         self.skipped = 0;
@@ -757,6 +772,8 @@ impl App {
             self.resume = time;
         } else if !self.deck.seek(time) {
             self.notify("Сначала запустите трек")
+        } else {
+            self.presence.invalidate();
         }
     }
     pub fn step(&mut self, by: isize) {
@@ -1177,14 +1194,19 @@ impl App {
                     self.failed_art.insert(key, Instant::now());
                 }
                 Event::Cover(key, Some(img)) => {
+                    if key == self.current.key() && self.library.discord {
+                        self.presence.cover_ready(&self.current);
+                    }
                     if self.lyric_tint.as_ref().is_some_and(|(k, _, _)| k == &key) {
                         self.lyric_tint = None;
                     }
                     if self.covers.len() >= 40 {
                         let keep = self.current.key();
+                        // Keep in-flight requests marked while evicting decoded images.
+                        self.requested
+                            .retain(|k| k == &keep || !self.covers.contains_key(k));
                         self.art_data.retain(|k, _| k == &keep);
                         self.covers.retain(|k, _| k == &keep);
-                        self.requested = self.covers.keys().cloned().collect()
                     }
                     let thumb = image::imageops::thumbnail(&img, 80, 80);
                     let tex = self.ctx.load_texture(

@@ -6,7 +6,9 @@
 
 1. Install Discord desktop. Create an application called KiZplayer in the [Developer Portal](https://discord.com/developers/applications) and copy its **Application ID**. No bot token is required.
 2. Enter the ID under **Studio → Services → Discord RPC**, enable **Show current song in Discord**, and allow activity sharing in Discord.
-3. Play a song. KiZplayer sends the title, artist and playback times. Pausing freezes the position; seeking updates the timer. Changes from the tray work too. If Discord stops responding, the player reconnects with the latest state.
+3. Play a song. KiZplayer updates Discord on track changes, seeks, pause and resume, including from the tray. After five minutes on pause the activity disappears until playback resumes. Seeking while paused leaves the countdown running.
+
+KiZplayer sends public artwork URLs, including recovered SoundCloud and Spotify covers. Discord loads images separately. Local artwork stays on your device.
 
 For online music, the title and **Open track** button link to the recording. The artwork and second button link to GitHub. KiZplayer translates the buttons and pause state; Discord translates its own activity heading. Buttons may only be visible to others. Local file paths are never sent.
 

@@ -553,7 +553,8 @@ impl eframe::App for App {
                     gap,
                     transport,
                 } = layout(win.size());
-                let auto = terminal::panel_width(w, h, self.library.hide_lyrics);
+                let collapsed = self.library.hide_lyrics || self.lyrics.missing();
+                let auto = terminal::panel_width(w, h, collapsed);
                 let space = 2. * w;
                 let total = if narrow { w } else { space + gap };
                 let x = (win.center().x - total / 2.).round();
@@ -633,7 +634,7 @@ impl eframe::App for App {
                 } else {
                     (win.height() - top - gap - transport - 48.).max(h)
                 };
-                let focus_w = if self.library.hide_lyrics {
+                let focus_w = if collapsed {
                     terminal::panel_width(w, focus_h, true)
                 } else {
                     total
@@ -786,7 +787,7 @@ impl App {
             fg(ui),
         );
         if hit(ui, rect(p.x, p.y - 17., 98., 34.))
-            .on_hover_text(concat!("KiZplayer ", env!("CARGO_PKG_VERSION")))
+            .on_hover_text(concat!("KiZplayer ", env!("CARGO_PKG_VERSION")).replace('+', ""))
             .clicked()
         {
             self.go(Page::Home)
@@ -1185,7 +1186,13 @@ impl App {
                         if matches!(self.page, Page::List(_) | Page::Queue | Page::Liked)
                             && ui.button(tr("Заменить трек…")).clicked()
                         {
-                            self.dialog = Some(replace::Picker::track(self.page, i, t, &self.ctx));
+                            let original = if on && self.original().same(&tracks[i]) {
+                                self.replacement_query()
+                            } else {
+                                &tracks[i]
+                            };
+                            self.dialog =
+                                Some(replace::Picker::track(self.page, i, original, &self.ctx));
                             ui.close_menu()
                         }
                         if ui.button(tr("В плейлист…")).clicked() {
@@ -1514,20 +1521,21 @@ impl App {
     }
     fn credits(&mut self, ui: &mut Ui, x: f32, y: f32) {
         let a = self.accent();
-        let part = ui.painter().text(
-            pos2(x + 25., y),
-            Align2::RIGHT_CENTER,
-            tr("Обложка выглядит не так?"),
+        let painter = ui.painter();
+        let question = painter.layout_no_wrap(
+            tr("Обложка выглядит не так?").into(),
             face(11.8, false),
             muted(ui),
         );
-        let link = ui.painter().text(
-            part.right_center() + vec2(6., 0.),
-            Align2::LEFT_CENTER,
-            tr("Сменить стиль"),
-            face(11.8, true),
-            a,
+        let action = painter.layout_no_wrap(tr("Сменить стиль").into(), face(11.8, true), a);
+        let gap = 6.;
+        let start = x - (question.size().x + gap + action.size().x) / 2.;
+        let link = Rect::from_min_size(
+            pos2(start + question.size().x + gap, y - action.size().y / 2.),
+            action.size(),
         );
+        painter.galley(pos2(start, y - question.size().y / 2.), question, muted(ui));
+        painter.galley(link.min, action, a);
         if hit(ui, link.expand(3.))
             .on_hover_text(tr(ART[self.library.art % ART.len()]))
             .clicked()
@@ -2002,7 +2010,7 @@ impl App {
                         match action{
                             0=>next=Some(Dialog::Network),
                             1=>self.start_exact(t.clone()),
-                            2=>next=Some(replace::Picker::alternate(t,&self.ctx)),
+                            2=>next=Some(replace::Picker::alternate(t,self.replacement_query(),&self.ctx)),
                             _=>if self.queue.len()>1{self.step(1)},
                         }
                         close=true;
@@ -2048,6 +2056,10 @@ impl App {
                             }
                         });
                         if let Some(i)=pick{self.select_words(i);}
+                        return;
+                    }
+                    if self.lyrics.lines.is_empty() {
+                        if ui.button(tr("Открыть LRC / TXT")).clicked() { self.import_lyrics(); }
                         return;
                     }
                     let pos = self.pos();

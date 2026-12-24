@@ -31,7 +31,7 @@ impl Updates {
             let result = python()
                 .args(["-I", "-B", "-X", "utf8"])
                 .arg(root().join("native/update.py"))
-                .arg(env!("CARGO_PKG_VERSION"))
+                .arg(env!("CARGO_PKG_VERSION").replace('+', ""))
                 .output()
                 .ok()
                 .and_then(|o| serde_json::from_slice::<Value>(&o.stdout).ok())
@@ -83,7 +83,7 @@ impl Updates {
         self.ready.is_some()
     }
     pub fn panel(&mut self, ui: &mut Ui, auto: &mut bool, accent: egui::Color32) -> bool {
-        ui.heading(concat!("KiZplayer ", env!("CARGO_PKG_VERSION")));
+        ui.heading(concat!("KiZplayer ", env!("CARGO_PKG_VERSION")).replace('+', ""));
         let changed = ui.checkbox(auto, tr("Автообновление с GitHub")).changed();
         let foreground = ui.visuals().panel_fill;
         let button = |label| {

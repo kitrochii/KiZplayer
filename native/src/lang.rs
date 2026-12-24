@@ -116,6 +116,7 @@ pub fn tr(text: &str) -> &str {
         "Ошибка обработки аудио FFmpeg"=>"FFmpeg audio processing failed",
         "Компонент не запускается"=>"Component failed to start",
         "Найти"=>"Search",
+        "Найти текст вручную" => "Search for lyrics manually",
         "Заменить трек…"=>"Replace track…",
         "Заменить трек"=>"Replace track",
         "Заменить"=>"Replace",

@@ -143,7 +143,10 @@ fn activity(t: &Track, playing: bool, pos: f64, duration: f64, now: u64) -> Valu
     if let Some(url) = t.link() {
         a["details_url"] = json!(url);
         a["buttons"] = json!([{"label":tr("Открыть трек"),"url":url},{"label":tr("KiZplayer на GitHub"),"url":PROJECT}]);
-        let image = if t.image.starts_with("https://") {
+        let image = if t.image.starts_with("https://")
+            && !t.image.contains("/images/default_avatar")
+            && t.image.len() <= 256
+        {
             t.image.clone()
         } else if t.source == "yt" {
             format!("https://i.ytimg.com/vi/{}/hqdefault.jpg", t.safe_id())
@@ -183,6 +186,13 @@ impl Worker {
                     Ok(v) => last = v,
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
                     Err(_) => (),
+                }
+                // Coalesce a burst of slider events, keeping the last position.
+                if !last.is_null() && pipe.is_some() {
+                    std::thread::sleep(Duration::from_millis(100));
+                    for v in rx.try_iter() {
+                        last = v;
+                    }
                 }
                 // A local track change normally opens the new decoder within
                 // one frame. Avoid spending two Discord updates on clear + set.
@@ -228,8 +238,55 @@ impl Worker {
 pub struct Presence {
     worker: Option<Worker>,
     sent: Option<(String, bool, bool, Instant, f64)>,
+    duration: u64,
+    paused: Option<(String, Instant)>,
+    artwork: Option<(String, mpsc::Receiver<Option<String>>)>,
+    image: Option<String>,
 }
 impl Presence {
+    pub fn cover_ready(&mut self, t: &Track) {
+        if matches!(t.source.as_str(), "sc" | "sp") {
+            self.artwork = None;
+        }
+    }
+    fn pause_remaining(&mut self, key: &str, playing: bool, now: Instant) -> Option<Duration> {
+        if key.is_empty() || playing {
+            self.paused = None;
+            return None;
+        }
+        if self.paused.as_ref().is_none_or(|(k, _)| k != key) {
+            self.paused = Some((key.into(), now));
+        }
+        Some(
+            Duration::from_secs(300)
+                .saturating_sub(now.duration_since(self.paused.as_ref().unwrap().1)),
+        )
+    }
+
+    fn resolve_image(&mut self, track: &Track, key: &str, ctx: &eframe::egui::Context) {
+        if !matches!(track.source.as_str(), "sc" | "sp") {
+            self.artwork = None;
+            self.image = None;
+            return;
+        }
+        if self.artwork.as_ref().is_none_or(|(k, _)| k != key) {
+            let (tx, rx) = mpsc::channel();
+            self.artwork = Some((key.into(), rx));
+            self.image = None;
+            let t = track.clone();
+            let ctx = ctx.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(crate::catalog::public_artwork(&t));
+                ctx.request_repaint();
+            });
+        }
+        if let Some(Ok(Some(url))) = self.artwork.as_ref().map(|(_, rx)| rx.try_recv()) {
+            if url != track.image {
+                self.image = Some(url);
+                self.invalidate();
+            }
+        }
+    }
     pub fn invalidate(&mut self) {
         self.sent = None;
     }
@@ -262,13 +319,29 @@ impl App {
             self.presence.sent = None;
         }
         let active = self.deck.active();
-        let key = if active {
+        let mut key = if active {
             self.current.key()
         } else {
             String::new()
         };
         let playing = self.playing();
-        let pos = if active { self.pos() } else { 0. };
+        if let Some(left) = self.presence.pause_remaining(&key, playing, Instant::now()) {
+            if left.is_zero() {
+                key.clear();
+            } else {
+                self.ctx.request_repaint_after(left);
+            }
+        }
+        let visible = !key.is_empty();
+        if visible {
+            self.presence.resolve_image(&self.current, &key, &self.ctx);
+        }
+        let pos = if visible { self.pos() } else { 0. };
+        let duration = if visible {
+            self.deck.duration.round() as u64
+        } else {
+            0
+        };
         let en = self.library.english;
         if self.studio {
             self.ctx.request_repaint_after(Duration::from_secs(1))
@@ -280,13 +353,22 @@ impl App {
                 } else {
                     0.
                 };
-            if key == *k && playing == *play && en == *lang && (pos - predicted).abs() < 1.2 {
+            if key == *k
+                && playing == *play
+                && en == *lang
+                && duration == self.presence.duration
+                && (pos - predicted).abs() < if playing { 1.0 } else { 0.01 }
+            {
                 return;
             }
         }
-        let data = if active {
+        let data = if visible {
+            let mut track = self.current.clone();
+            if let Some(url) = &self.presence.image {
+                track.image.clone_from(url);
+            }
             activity(
-                &self.current,
+                &track,
                 playing,
                 pos,
                 self.deck.duration,
@@ -300,7 +382,33 @@ impl App {
         };
         let _ = self.presence.worker.as_ref().unwrap().tx.send(data);
         self.presence.sent = Some((key, playing, en, Instant::now(), pos));
+        self.presence.duration = duration;
     }
+}
+#[test]
+fn continuous_pause_expires_even_after_a_seek() {
+    let mut p = Presence::default();
+    let now = Instant::now();
+    let at = |s| now + Duration::from_secs(s);
+    assert_eq!(
+        p.pause_remaining("a", false, now),
+        Some(Duration::from_secs(300))
+    );
+    p.invalidate();
+    assert_eq!(
+        p.pause_remaining("a", false, at(299)),
+        Some(Duration::from_secs(1))
+    );
+    assert_eq!(p.pause_remaining("a", false, at(300)), Some(Duration::ZERO));
+    assert_eq!(p.pause_remaining("a", true, at(301)), None);
+    assert_eq!(
+        p.pause_remaining("a", false, at(310)),
+        Some(Duration::from_secs(300))
+    );
+    assert_eq!(
+        p.pause_remaining("b", false, at(320)),
+        Some(Duration::from_secs(300))
+    );
 }
 #[test]
 fn discord_clock_and_private_files() {

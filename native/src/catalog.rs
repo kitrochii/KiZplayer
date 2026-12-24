@@ -1064,14 +1064,7 @@ pub fn warm_art(tracks: &[Track]) {
         let _ = queue.send(t.clone());
     }
 }
-fn spotify_cover(t: &Track) -> Option<Vec<u8>> {
-    let path = data().join(format!("cover-sp-hd-{}", t.safe_id()));
-    if let Some(bytes) = fs::read(&path)
-        .ok()
-        .filter(|b| image::guess_format(b).is_ok())
-    {
-        return Some(bytes);
-    }
+fn spotify_url(t: &Track) -> String {
     let mut url = t.image.clone();
     if url.is_empty() && t.id.len() == 22 && t.id.bytes().all(|v| v.is_ascii_alphanumeric()) {
         if let Ok(response) = get("https://open.spotify.com/oembed")
@@ -1084,16 +1077,60 @@ fn spotify_cover(t: &Track) -> Option<Vec<u8>> {
             }
         }
     }
+    url
+}
+
+fn artwork_link(t: &Track) -> PathBuf {
+    data().join(format!("art-{}-{}.txt", t.source, t.safe_id()))
+}
+
+// Recover the public URL for older image caches without publishing local artwork.
+pub fn public_artwork(t: &Track) -> Option<String> {
+    if !matches!(t.source.as_str(), "sp" | "sc") {
+        return None;
+    }
+    let path = artwork_link(t);
+    if let Ok(url) = fs::read_to_string(&path) {
+        if url.starts_with("https://") {
+            return Some(url);
+        }
+    }
+    let url = if t.source == "sc" {
+        if t.image.starts_with("https://i1.sndcdn.com/artworks-") {
+            return Some(t.image.clone());
+        }
+        val(&yt(&["sc-cover-url", &t.id, &t.image, &t.url]).ok()?)
+    } else {
+        let url = spotify_url(t);
+        spotify_art(&url)
+            .or_else(|| (!url.is_empty()).then_some(url))
+            .or_else(|| album_art(t))?
+    };
+    if !url.starts_with("https://") {
+        return None;
+    }
+    let _ = fs::write(path, &url);
+    Some(url)
+}
+
+fn spotify_cover(t: &Track) -> Option<Vec<u8>> {
+    let path = data().join(format!("cover-sp-hd-{}", t.safe_id()));
+    if let Some(bytes) = fs::read(&path)
+        .ok()
+        .filter(|b| image::guess_format(b).is_ok())
+    {
+        return Some(bytes);
+    }
+    let url = spotify_url(t);
+    let load = |u: String| {
+        let bytes = artwork_bytes(&u)?;
+        let _ = fs::write(artwork_link(t), u);
+        Some(bytes)
+    };
     let hd = spotify_art(&url)
-        .and_then(|u| artwork_bytes(&u))
-        .or_else(|| {
-            if url.starts_with("https://") && spotify_art(&url).is_none() {
-                artwork_bytes(&url)
-            } else {
-                None
-            }
-        })
-        .or_else(|| album_art(t).and_then(|u| artwork_bytes(&u)));
+        .or_else(|| url.starts_with("https://").then(|| url.clone()))
+        .and_then(load)
+        .or_else(|| album_art(t).and_then(load));
     if let Some(bytes) = hd {
         let tmp = path.with_extension(format!("{:?}.tmp", std::thread::current().id()));
         if fs::write(&tmp, &bytes).is_ok() {
@@ -1135,13 +1172,19 @@ pub fn cover(t: &Track, custom: Option<PathBuf>) -> Option<image::RgbaImage> {
         let out = music_command()
             .args(["-B", "-X", "utf8"])
             .arg(root().join("native/youtube.py"))
-            .args(["sc-cover", &t.id, &t.image])
+            .args(["sc-cover", &t.id, &t.image, &t.url])
             .output()
             .ok()?;
         if !out.status.success() {
             return None;
         }
         let img = decode_cover(&out.stdout)?;
+        if let Some(url) = String::from_utf8_lossy(&out.stderr)
+            .lines()
+            .find_map(|line| line.strip_prefix("artwork:https://"))
+        {
+            let _ = fs::write(artwork_link(t), format!("https://{url}"));
+        }
         let tmp = path.with_extension(format!(
             "{}-{:?}.tmp",
             std::process::id(),
@@ -1214,6 +1257,9 @@ pub fn lyric_search(title: &str, artist: &str, duration: u64) -> Res<Vec<LyricCh
         .map_err(|_| "Нет связи с LRCLIB".into())
 }
 impl Lyrics {
+    pub fn missing(&self) -> bool {
+        self.lines.is_empty() && self.source != "Ищем текст…"
+    }
     pub fn file(p: &Path) -> Res<Self> {
         let text = fs::read_to_string(p).map_err(|_| "Нужен файл UTF-8")?;
         Ok(Self::parse(&text, "Файл"))

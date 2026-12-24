@@ -74,6 +74,27 @@ class ServiceTests(unittest.TestCase):
             self.assertEqual(get.call_args_list[0].kwargs["params"]["url"],"https://api.soundcloud.com/tracks/123")
             self.assertEqual(get.call_args.args[0],url.replace("t500x500","large"))
 
+    def test_sc_page_art_matches_original_id(self):
+        import youtube,requests,json
+        from unittest.mock import MagicMock
+        url="https://i1.sndcdn.com/artworks-current-large.jpg"
+        records=[dict(hydratable="sound",data=dict(id=42,artwork_url=url))]
+        html="<script>window.__sc_hydration = "+json.dumps(records)+";</script>"
+        self.assertIsNone(youtube.page_artwork(html,"43"))
+        page,pic=MagicMock(),MagicMock()
+        page.__enter__.return_value.status_code=200
+        page.__enter__.return_value.raw.read.return_value=html.encode()
+        response=pic.__enter__.return_value
+        response.status_code=200
+        response.headers={"Content-Type":"image/jpeg"}
+        response.raw.read.return_value=b"image"
+        with patch.object(requests,"Session") as session:
+            get=session.return_value.__enter__.return_value.get
+            get.side_effect=[page,pic]
+            self.assertEqual(youtube.sc_cover("42","","https://soundcloud.com/u/track?si=x"),b"image")
+            self.assertEqual(get.call_args_list[0].args[0],"https://soundcloud.com/u/track")
+            self.assertEqual(get.call_args.args[0],url.replace("large","t500x500"))
+
     def test_secondary_tls_does_not_mask_primary_denial(self):
         import sources
         t=dict(source="sc",id="1",artist="Singer",title="Song",duration=180)

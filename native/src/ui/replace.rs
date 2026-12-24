@@ -41,10 +41,10 @@ impl Picker {
             ctx,
         )
     }
-    pub fn alternate(t: &Track, ctx: &Context) -> Dialog {
+    pub fn alternate(t: &Track, original: &Track, ctx: &Context) -> Dialog {
         Self::new(
             Target::Playback(t.key()),
-            format!("{} {}", t.artist, t.title),
+            format!("{} {}", original.artist, original.title),
             if t.source == "sc" { ALL } else { 2 },
             ctx,
         )
@@ -320,7 +320,7 @@ impl Picker {
                         *slot = t.clone();
                     }
                 }
-                app.start_exact(t);
+                app.start_replacement(t, source);
                 app.save_choice();
             }
             Target::Row(page, index) => {
@@ -354,7 +354,7 @@ impl Picker {
                     active
                 };
                 if active {
-                    app.start_exact(t)
+                    app.start_replacement(t, old)
                 }
                 app.save_choice();
             }

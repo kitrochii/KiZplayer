@@ -217,7 +217,9 @@ impl App {
         let text_size = (width * 0.036).clamp(12.5, 14.);
         let mut info = rect(outer.left(), outer.bottom() - info_h, width, info_h);
         // A wide, manually expanded pane needs the same side-by-side layout as focus mode.
-        let spread = !self.library.hide_lyrics
+        let missing = self.lyrics.missing();
+        let collapsed = self.library.hide_lyrics || missing;
+        let spread = !collapsed
             && width >= 360.
             && (focused && width >= outer.height() * 0.84
                 || width >= 465. && width >= outer.height() * 1.12);
@@ -238,7 +240,7 @@ impl App {
                     outer.height(),
                 ),
             )
-        } else if self.library.hide_lyrics && h < 320. {
+        } else if collapsed && h < 320. {
             let side = outer.height().min((width - 13.) / 2.);
             info = rect(
                 outer.left() + side + 13.,
@@ -250,7 +252,7 @@ impl App {
                 rect(outer.left(), outer.top(), side, outer.height()),
                 Rect::NOTHING,
             )
-        } else if self.library.hide_lyrics {
+        } else if collapsed {
             (
                 rect(
                     outer.left(),
@@ -296,7 +298,7 @@ impl App {
         );
         let size = (cover.height() - 13.).min(cover.width() - 13.);
         self.artwork(ui, at(cover.center(), size, size));
-        if !self.library.hide_lyrics {
+        if !collapsed {
             let a = self.lyric_accent(terminal_color(ui));
             frame(
                 ui,
@@ -319,9 +321,12 @@ impl App {
         } else {
             cover.right_top() - vec2(30., 0.)
         };
-        let toggle = at(anchor, 42., 15.);
+        let toggle = at(anchor, 48., 18.);
         let hidden = self.library.hide_lyrics;
-        let button = hit(ui, toggle).on_hover_text(tr(if hidden {
+        let search = missing && !hidden;
+        let button = hit(ui, toggle).on_hover_text(tr(if search {
+            "Найти текст вручную"
+        } else if hidden {
             "Показать текст"
         } else {
             "Скрыть текст в плеере"
@@ -330,11 +335,19 @@ impl App {
         ui.painter().text(
             toggle.center(),
             Align2::CENTER_CENTER,
-            if hidden { "+ LRC" } else { "− LRC" },
+            if search {
+                tr("Найти")
+            } else if hidden {
+                "+ LRC"
+            } else {
+                "− LRC"
+            },
             mono(11., true),
             if button.hovered() { fg(ui) } else { a },
         );
-        if button.clicked() {
+        if button.clicked() && search {
+            self.dialog = Some(Dialog::Lyrics);
+        } else if button.clicked() {
             self.library.hide_lyrics = !hidden;
             self.dirty();
         }
@@ -388,7 +401,11 @@ impl App {
             a,
         );
         if hit(ui, info).on_hover_text(tr("Заменить трек")).clicked() {
-            self.dialog = Some(replace::Picker::alternate(&self.current, &self.ctx))
+            self.dialog = Some(replace::Picker::alternate(
+                &self.current,
+                self.replacement_query(),
+                &self.ctx,
+            ))
         }
     }
     pub(super) fn lyric_accent(&mut self, background: C) -> C {
