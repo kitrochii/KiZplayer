@@ -9,6 +9,11 @@ function sameTrack(actual, target) {
     url.searchParams.get('v') === wanted.searchParams.get('v');
 }
 
+async function closeTab(id, matches) {
+  const tab = await chrome.tabs.get(id);
+  if (tab.url && !tab.pendingUrl && matches(tab.url)) await chrome.tabs.remove(id);
+}
+
 async function post(endpoint, state) {
   const result = await fetch(endpoint, {
     method:'POST', headers:{'X-KiZplayer':'1'}, credentials:'omit', redirect:'error',
@@ -25,7 +30,11 @@ async function message(state, sender) {
   if (state.status === 'ready') {
     const endpoint = sender.url;
     if (!/^http:\/\/127\.0\.0\.1:\d{1,5}\/kizplayer\/[a-f0-9]{48}$/.test(endpoint)) return;
-    const {target} = await post(endpoint, {status:'ready'});
+    const {target, stop} = await post(endpoint, {status:'ready'}).catch(() => ({stop:true}));
+    if (stop) {
+      await closeTab(id, url => url === endpoint);
+      return;
+    }
     if (!validTarget(target)) return;
     await sessions.set({[key]:{endpoint,target}});
     return {target};
@@ -37,12 +46,10 @@ async function message(state, sender) {
     return;
   }
   if (state.status === 'attached') return {target:session.target};
-  const command = await post(session.endpoint, state);
+  const command = state.status === 'disconnect' ? {stop:true} : await post(session.endpoint, state);
   if (command.stop) {
     await sessions.remove(key);
-    // Close only our playback tab, never a tab the user has navigated away from.
-    const tab = await chrome.tabs.get(id);
-    if (tab.url && sameTrack(tab.url, session.target)) await chrome.tabs.remove(id);
+    await closeTab(id, url => sameTrack(url, session.target));
   }
   // Use the worker's timer: inactive tabs can throttle their own timers for a minute.
   if (!Object.keys(command).length) await new Promise(resolve => setTimeout(resolve, 400));

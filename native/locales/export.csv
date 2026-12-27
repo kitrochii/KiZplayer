@@ -1,0 +1,20 @@
+key,ru,en
+ADD_COVER_HINT,Добавьте обложку в Студии,Add a cover in Studio
+ADD_LYRICS_HINT,Без текста · добавьте LRC для синхронизации,No lyrics · Add LRC for timing
+EMPTY_RECORDING,Пустая запись,Empty track
+EXPORT_CANCELLED,Экспорт отменён,Export canceled
+EXPORT_INTERRUPTED,Экспорт прерван,Export interrupted
+EXPORT_VIDEO,Экспорт видео,Video export
+FFMPEG_EXPORT_ERROR,FFmpeg не завершил запись MP4,FFmpeg could not finish the MP4
+FFMPEG_START_ERROR,Не удалось запустить FFmpeg,Could not start FFmpeg
+FONT_ERROR,Ошибка шрифта,Font error
+FONT_MISSING,Не найден моноширинный шрифт,Monospace font not found
+LOAD_AUDIO_FIRST,Сначала запустите трек для загрузки аудио,Play the track first to load audio
+MP4_SAVED,Готово · MP4 сохранён,Done · MP4 saved
+MP4_VIDEO,Видео MP4,MP4 video
+MP4_WRITE_ERROR,Ошибка записи MP4,MP4 write error
+NO_AUDIO,Нет аудио,No audio
+NO_PREVIEW_EXPORT,Превью нельзя экспортировать,Previews cannot be exported
+PICK_ANOTHER_FILE,Выберите другой файл,Choose another file
+SAVE_MP4,Сохранить MP4,Save MP4
+UNKNOWN_DURATION,Неизвестная длина записи,Unknown duration

@@ -1,0 +1,182 @@
+mod lrclib;
+mod matching;
+mod online;
+mod youtube;
+
+#[cfg(test)]
+mod tests;
+
+use super::{data, val, Res, Track};
+use crate::lang::msg;
+use serde_json::Value;
+use std::{fs, path::Path};
+
+#[derive(Default, Clone)]
+pub struct Lyrics {
+    pub lines: Vec<(f64, String)>,
+    pub source: String,
+    pub timed: bool,
+}
+
+pub struct LyricChoice {
+    pub artist: String,
+    pub title: String,
+    pub duration: u64,
+    pub timed: bool,
+    pub text: String,
+}
+
+pub fn lyric_search(title: &str, artist: &str, duration: u64) -> Res<Vec<LyricChoice>> {
+    lrclib::manual(title, artist, duration, lrclib::search)
+}
+
+impl Lyrics {
+    pub fn missing(&self) -> bool {
+        self.lines.is_empty() && self.source != msg::LOOKING_FOR_LYRICS
+    }
+    pub fn file(p: &Path) -> Res<Self> {
+        let text = fs::read_to_string(p).map_err(|_| msg::UTF8_REQUIRED)?;
+        Ok(Self::parse(&text, msg::FILE))
+    }
+    pub fn parse(text: &str, source: &str) -> Self {
+        let mut lines = vec![];
+        let mut offset = 0.;
+        for row in text.lines() {
+            let mut rest = row.trim_start_matches('\u{feff}').trim();
+            let mut times = vec![];
+            while let Some((tag, tail)) = rest.strip_prefix('[').and_then(|s| s.split_once(']')) {
+                rest = tail;
+                if let Some((m, s)) = tag.split_once(':') {
+                    if m == "offset" {
+                        offset = s.parse::<f64>().unwrap_or(0.) / 1000.;
+                        continue;
+                    }
+                    if let (Ok(m), Ok(s)) = (m.parse::<u32>(), s.replace(':', ".").parse::<f64>()) {
+                        if s.is_finite() {
+                            times.push(m as f64 * 60. + s)
+                        }
+                    }
+                }
+            }
+            for time in times {
+                lines.push((time, rest.trim().to_owned()))
+            }
+        }
+        lines.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (time, _) in &mut lines {
+            *time = (*time - offset).max(0.)
+        }
+        let timed = !lines.is_empty();
+        if !timed {
+            lines = text.lines().map(|s| (0., s.to_owned())).collect()
+        }
+        Self {
+            lines,
+            source: source.into(),
+            timed,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum LyricLookup {
+    Offline,
+    Automatic,
+    Refresh,
+}
+
+pub fn lyrics(t: &Track, mode: LyricLookup) -> Res<Lyrics> {
+    if t.source == "demo" {
+        return Ok(crate::demo::words());
+    }
+    if t.is_preview() {
+        return Ok(Lyrics {
+            source: msg::PREVIEW_NO_SYNC.into(),
+            ..Default::default()
+        });
+    }
+    if mode != LyricLookup::Refresh && t.source == "file" {
+        for ext in ["lrc", "txt"] {
+            let path = Path::new(&t.id).with_extension(ext);
+            if path
+                .metadata()
+                .is_ok_and(|m| m.is_file() && m.len() <= 2 * 1024 * 1024)
+            {
+                let words = Lyrics::file(&path)?;
+                if !words.lines.is_empty() {
+                    return Ok(words);
+                }
+            }
+        }
+    }
+    let cache = t
+        .is_online()
+        .then(|| data().join(format!("lyrics-{}.json", t.cache_stem())));
+    resolve(t, mode, cache.as_deref(), |previous| {
+        online::lookup(t, previous, lrclib::search, youtube::requests())
+    })
+}
+
+fn resolve(
+    t: &Track,
+    mode: LyricLookup,
+    cache: Option<&Path>,
+    fetch: impl FnOnce(&str) -> Res<Value>,
+) -> Res<Lyrics> {
+    let refresh = mode == LyricLookup::Refresh;
+    let cached: Option<Value> = cache.and_then(crate::storage::read_json);
+    if let Some(v) = cached.as_ref().filter(|v| {
+        !refresh
+            && v["match_version"] == 3
+            && (t.duration == 0
+                || v["duration"]
+                    .as_u64()
+                    .is_some_and(|d| d.abs_diff(t.duration) <= 3))
+    }) {
+        return decode(v);
+    }
+    if mode == LyricLookup::Offline {
+        return Ok(Lyrics::default());
+    }
+    let previous = match cached.as_ref().filter(|_| refresh) {
+        Some(v) if v["lines"].is_array() => "youtube",
+        Some(v) => v["fingerprint"].as_str().unwrap_or_default(),
+        None => "",
+    };
+    match fetch(previous) {
+        Ok(mut v)
+            if v.get("source").is_some()
+                && (previous.is_empty() || v["lrc"].is_string() || v["lines"].is_array()) =>
+        {
+            v["match_version"] = Value::from(3);
+            v["duration"] = Value::from(t.duration);
+            if let Some(path) = cache.filter(|_| t.duration > 0 || t.source == "yt") {
+                let _ = crate::storage::json(path, &v);
+            }
+            decode(&v)
+        }
+        Ok(_) if refresh => Err(msg::NO_OTHER_LYRICS.into()),
+        other => match cached.as_ref().filter(|_| !refresh) {
+            Some(v) => decode(v),
+            None => decode(&other?),
+        },
+    }
+}
+
+fn decode(v: &Value) -> Res<Lyrics> {
+    let source = val(&v["source"]);
+    if let Some(rows) = v["lines"].as_array() {
+        return Ok(Lyrics {
+            source,
+            timed: true,
+            lines: rows
+                .iter()
+                .map(|row| (row[0].as_f64().unwrap_or(0.), val(&row[1])))
+                .collect(),
+        });
+    }
+    Ok(Lyrics::parse(
+        v["lrc"].as_str().or(v["text"].as_str()).unwrap_or_default(),
+        &source,
+    ))
+}

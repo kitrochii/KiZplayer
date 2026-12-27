@@ -1,7 +1,9 @@
 #![windows_subsystem = "windows"]
 mod app;
+mod background;
 mod browser;
 mod catalog;
+mod child;
 mod demo;
 mod equalizer;
 mod lang;
@@ -11,10 +13,14 @@ mod services;
 mod spectrum;
 #[cfg(windows)]
 mod startup;
+mod storage;
 mod tray;
 mod ui;
 mod updates;
 use eframe::egui;
+
+const VERSION: &str = env!("KIZPLAYER_VERSION");
+const APP_TITLE: &str = concat!("KiZplayer ", env!("KIZPLAYER_VERSION"));
 
 fn logo() -> image::RgbaImage {
     let ico = include_bytes!("../../player.ico");
@@ -24,6 +30,10 @@ fn logo() -> image::RgbaImage {
         .into_rgba8()
 }
 fn main() {
+    #[cfg(windows)]
+    if let Some(ok) = updates::windows::helper() {
+        std::process::exit(i32::from(!ok));
+    }
     #[cfg(windows)]
     let dx12 = startup::init();
     #[cfg(not(windows))]
@@ -56,6 +66,9 @@ fn main() {
             let app = app::App::new(cc.egui_ctx.clone());
             #[cfg(windows)]
             startup::ready();
+            if updates::relaunch() {
+                updates::signal()?;
+            }
             Ok(Box::new(app))
         }),
     ) {

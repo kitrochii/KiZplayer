@@ -1,4 +1,7 @@
-use crate::catalog;
+use crate::{
+    catalog,
+    lang::{english, msg},
+};
 use std::{
     fs::{self, OpenOptions},
     io::Write,
@@ -33,8 +36,8 @@ pub fn init() -> bool {
         let _ = fs::write(catalog::data().join("startup.log"), "");
     }
     log(&format!(
-        "KiZplayer {} / Windows x64 / {}",
-        env!("CARGO_PKG_VERSION").replace('+', ""),
+        "{} / Windows x64 / {}",
+        crate::APP_TITLE,
         if dx12 { "DirectX 12" } else { "OpenGL" }
     ));
     dx12
@@ -67,6 +70,9 @@ pub fn failed(dx12: bool, reason: &str) {
         return;
     }
     log(reason);
+    if crate::updates::relaunch() && !READY.load(Ordering::Relaxed) {
+        return;
+    }
     // winit cannot safely recreate a failed event loop in the same process.
     if !dx12 && !READY.load(Ordering::Relaxed) {
         log("Retrying with DirectX 12");
@@ -80,8 +86,15 @@ pub fn failed(dx12: bool, reason: &str) {
         }
     }
     let msg = format!(
-        "Ошибка KiZplayer / KiZplayer error\n\n{}\n\nЖурнал / Log: {}\n\nПроверьте драйвер видеокарты и распакуйте ZIP целиком.\nCheck the graphics driver and extract the entire ZIP.",
-        reason.chars().take(500).collect::<String>(), catalog::data().join("startup.log").display()
+        "{} / {}\n\n{}\n\n{} / {}: {}\n\n{}\n{}",
+        msg::STARTUP_ERROR,
+        english(msg::STARTUP_ERROR),
+        reason.chars().take(500).collect::<String>(),
+        msg::STARTUP_LOG,
+        english(msg::STARTUP_LOG),
+        catalog::data().join("startup.log").display(),
+        msg::STARTUP_HELP,
+        english(msg::STARTUP_HELP),
     );
     let wide: Vec<u16> = msg.encode_utf16().chain([0]).collect();
     unsafe {

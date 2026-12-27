@@ -1,0 +1,26 @@
+key,ru,en
+ALIGN_CENTER,По центру,Center
+ALIGN_LEFT,Слева,Left
+ALIGN_RIGHT,Справа,Right
+ALL_LYRICS,Весь текст,Full lyrics
+AUTO_LYRICS,Искать текст в сети автоматически,Look up lyrics online automatically
+AUTO_SEARCH,Автопоиск,Auto search
+BY_LETTER,По буквам,Letters
+BY_WORD,По словам,Words
+FIND_LYRICS_MANUALLY,Найти текст вручную,Search for lyrics manually
+FIND_MISSING_LYRICS,Текст не найден · Найти,No lyrics · Search
+HIDE_LYRICS,Скрыть текст в плеере,Hide lyrics in the player
+LOOKING_FOR_LYRICS,Ищем текст…,Looking for lyrics…
+LYRICS,Текст,Lyrics
+LYRICS_SEARCH,Поиск текста…,Looking for lyrics…
+LYRIC_FILES,Тексты,Lyrics
+MANAGE_LYRICS,Открыть управление текстом,Lyrics controls
+NO_LYRICS,Нет текста,No lyrics
+NO_OTHER_LYRICS,Другой текст не найден,No alternative lyrics found
+OPEN_LYRICS,Открыть LRC / TXT,Open LRC / TXT
+OPTIONAL_ARTIST,Исполнитель (необязательно),Artist (optional)
+SHOW_LYRICS,Показать текст,Show lyrics
+SONG_LYRICS,Текст песни,Lyrics
+SONG_TITLE,Название песни,Song title
+TEXT_SIZE,Размер текста,Text size
+WHOLE_LINE,Целиком,Full lines

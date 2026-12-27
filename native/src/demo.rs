@@ -1,10 +1,10 @@
 //! Original offline example for portable builds: a short arpeggio and a pixel sunset.
-use crate::catalog::{data, Lyrics, Res};
+use crate::catalog::{music_dir, Lyrics, Res};
 use std::{f32::consts::TAU, fs, path::PathBuf};
 
 pub fn audio() -> Res<PathBuf> {
-    let dir = data().join("Music");
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let dir = music_dir();
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let path = dir.join("first-light.wav");
     let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
     let rate = 44100;

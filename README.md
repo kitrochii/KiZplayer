@@ -27,7 +27,9 @@ chmod +x KiZplayer-x86_64.AppImage
 ./KiZplayer-x86_64.AppImage
 ```
 
-Linux needs glibc 2.35+, X11 or XWayland, OpenGL and ALSA. Without FUSE, add `--appimage-extract-and-run`. On Windows, if the window fails to open, try `KiZplayer-DX12.cmd` in the same folder and check `%LOCALAPPDATA%\KiZplayer\startup.log`. The portable builds include the Python runtime and FFmpeg.
+Linux needs glibc 2.35+, X11 or XWayland, OpenGL and ALSA. Without FUSE, add `--appimage-extract-and-run`. On Windows, if the window fails to open, try `KiZplayer-DX12.cmd` in the same folder and check `%LOCALAPPDATA%\KiZplayer\startup.log`. Both portable builds include Node.js and FFmpeg.
+
+**Upgrading an older Windows ZIP with a `runtime` folder?** Its updater expects the old layout and rejects the new archive. Quit KiZplayer from the tray and extract the new ZIP into an empty folder once. If you have your own `native\telegram-api.json`, copy it to the same location in the new folder. Leave `%LOCALAPPDATA%\KiZplayer` in place. Start the new `KiZplayer.exe`. Future updates work from Studio.
 
 **Tray:** closing the window keeps playback and exports running if a tray is available. Left-click the icon to play or pause; right-click to reopen or quit. Linux needs StatusNotifierItem support, such as AppIndicator on GNOME.
 
@@ -43,17 +45,20 @@ Choose **Multi-search**, enter an artist and song, and press `Enter`. Exact matc
 | Spotify | Import track and playlist metadata; audio comes from other catalogs |
 | Deezer, iTunes | Browse the catalog and listen to previews |
 
-If a source stalls or denies access, KiZplayer checks other recordings against the artist, title, version and duration. Availability depends on the service and region. Disable automatic matching in **Studio → Services → Network and diagnostics**.
+The player can use only audio streams the service makes publicly available. A search result may have no playable stream in your region. With **Automatically find another source** enabled under **Studio → Services → Network and diagnostics**, KiZplayer looks for a recording with a matching artist, title, version and duration. Some tracks have no suitable alternative.
 
 - **Replace a track:** click the spectrum or right-click a row in a playlist, favorites or the queue. KiZplayer saves the choice immediately for that original online ID everywhere. Picking another version updates the same choice. Right-click a replaced row and choose **Restore original** to undo it.
 - **Search:** keyword searches request up to 200 SoundCloud tracks and 100 YouTube Music songs. Combined search keeps the first strong hit in place while other catalogs load. The result count appears under the search bar.
-- **Build a library:** click a heart to add a favorite, or right-click for playlist and queue actions. **Playlists → Import from link** supports public Spotify, SoundCloud, YouTube Music, Yandex Music and VK Music playlists. Spotify CSV and JSON exports also work. [Import guide](docs/services.md#importing-playlists)
+- In **Playlists**, click the magnifying glass or press `Ctrl+Shift+F` to filter a playlist, favorites, files or the queue. Enter title and artist words in any order. The filter works offline and matches both original and replacement tracks. Playing a match queues the full list. Press `Esc` or click × to close the filter.
+- **Build a library:** click a heart to add a favorite, or right-click for playlist and queue actions. **Playlists → Import** supports public Spotify, SoundCloud, YouTube Music, Yandex Music and VK Music playlists. Drop a Spotify CSV or JSON export or a local M3U or M3U8 playlist into the window to preview it offline. [Import guide](docs/services.md#importing-playlists)
 - **Listen offline:** choose **Cache all** to download available recordings in the background. Click again to stop after the current track. Retry only failed downloads from the report. Local files stay in place; preview services cache previews only.
 - **Queue:** the next song preloads during playback. If a track fails to start and you leave the player idle for 30 seconds, it can advance to the next song. Pausing, cancelling a download or repeating one song disables the timer. The player skips at most two unavailable tracks in a row.
 
 ## Studio and controls
 
 **EQ presets.** Choose Flat, Bass boost, Vocals, Speech, Rock, Electronic, Acoustic, Night or `kitrochii preset` (+2, −1, 0, +1, +1 dB). Use **Save as…** to store your settings locally. Enter an existing name to overwrite it.
+
+**Lyrics → Look up lyrics online automatically.** Turn this off to use only saved lyrics and cached results when changing tracks. Manual search stays available. For local audio, the player checks for a matching UTF-8 LRC, then TXT file (up to 2 MB).
 
 **Lyrics → Match lyrics to cover art.** The player adjusts the cover hue for readability. With full video color matching off, this option also tints just the lyrics in MP4 exports.
 
@@ -80,7 +85,9 @@ If a source stalls or denies access, KiZplayer checks other recordings against t
 
 ## Network, sync and storage
 
-Search and playback run on your computer. There is no KiZplayer streaming backend. **Network and diagnostics → Apply and test** checks search and audio separately, bypassing the search cache. A TUN VPN normally needs no port. If an unwanted system proxy is detected, try direct mode. For an explicit local HTTP/Mixed proxy, enter its port.
+Search and playback run on your computer. KiZplayer requests lyrics from LRCLIB directly in Rust. It starts Node.js adapters on demand for YouTube Music and other online catalogs. **Network and diagnostics → Apply and test** checks whether each catalog responds, whether it provides a public audio stream URL and whether FFmpeg starts. This check does not download tracks.
+
+A TUN VPN normally needs no port. If an unwanted system proxy is detected, try direct mode. For an explicit local HTTP/Mixed proxy, enter its port.
 
 SoundCloud covers use the same network settings. If a cover is missing, keep the track visible for a minute to allow a retry. If several services report certificate errors, check the device clock and HTTPS filtering. A 403 means the service refused the request; a 429 means it asked you to slow down.
 
@@ -90,29 +97,55 @@ Settings and playlists live in `native.json`, the session in `session.json`, and
 
 Portable builds check GitHub Releases on startup and every six hours, verify SHA-256 and offer installation in **Studio**. Updates need write access to the application folder. Source checkouts are protected.
 
+On Windows the installer checks and unpacks the archive, waits for the running copy to exit and preserves `native\telegram-api.json`. On Linux the player replaces the AppImage in its current directory. Both installers keep the previous version until the new window and player initialize. If startup fails, the installer tries to restore the previous version. If a file blocks the rollback, the backup remains in `.kiz-update-*/previous` beside the executable or AppImage.
+
 ## Build from source
 
-The UI, playback, spectrum and frame renderer live in `native/src/` (Rust, egui, rodio and rustfft). Python adapters run on demand. See [third-party components](packaging/NOTICE.txt).
+Install stable Rust through rustup and Node.js 22.16+ with npm. To run from source, put FFmpeg on `PATH`, install the dependencies below and run `cargo run --locked --release --manifest-path native/Cargo.toml`. Run all commands from the project root.
 
-**Linux:** install stable Rust through rustup. On Ubuntu 22.04 or newer:
+### Linux
+
+On Ubuntu 22.04 or newer, install the build tools and run the tests before packaging.
 
 ```sh
-sudo apt install build-essential pkg-config libasound2-dev libgl1-mesa-dev fonts-dejavu-core python3-pip python3-venv imagemagick curl
+sudo apt install build-essential pkg-config libasound2-dev libgl1-mesa-dev fonts-dejavu-core ffmpeg imagemagick curl xz-utils libarchive-tools
+npm ci --prefix native --omit=dev --ignore-scripts
+npm test --prefix native
+node --test packaging/tests/*.test.mjs
 cargo test --locked --release --manifest-path native/Cargo.toml
 bash packaging/linux.sh
 ```
 
-[CI](https://github.com/kitrochii/KiZplayer/actions/workflows/linux.yml) builds `dist/KiZplayer-x86_64.AppImage` and tests startup under Xvfb. For development, install FFmpeg, activate a Python 3.12 virtual environment, run `pip install -r packaging/requirements.txt`, then `cargo run --release --manifest-path native/Cargo.toml`.
+[CI](https://github.com/kitrochii/KiZplayer/actions/workflows/linux.yml) builds `dist/KiZplayer-x86_64.AppImage`, checks that the updater can replace it and tests startup under Xvfb.
 
-**Windows:** install stable Rust MSVC, Visual Studio Build Tools with C++ and the Windows SDK, and Python 3.12 x64. From the project root in PowerShell:
+### Windows
+
+Use the x64 MSVC Rust toolchain, Visual Studio Build Tools with C++, the Windows SDK and the `tar.exe` included with Windows. Run these commands in PowerShell.
 
 ```powershell
-.\native\build.ps1
-python .\packaging\portable.py
+npm.cmd ci --prefix native --omit=dev --ignore-scripts
+npm.cmd test --prefix native
+node --test packaging/tests/*.test.mjs
 .\native\build.ps1 -CargoArgs @('test','--locked','--release')
+.\native\build.ps1
+node .\packaging\portable.mjs
 ```
 
-Packaging fetches the embedded runtime and dependencies. The executable is `dist\KiZplayer\KiZplayer.exe`. If only source files changed, rebuild and use `python .\packaging\portable.py --reuse`.
+The executable is `dist\KiZplayer\KiZplayer.exe`. The versioned ZIP and `SHA256SUMS.txt` are in `dist\`. The first build needs internet access. Packaging checks SHA-256 for Node.js and FFmpeg and caches the downloads in `dist/downloads/`. After changing the source, rebuild and run `node .\packaging\portable.mjs --reuse`.
+
+### Source layout
+
+| Path | Responsibility |
+| --- | --- |
+| `native/src/` | Rust UI (egui), playback (rodio), spectrum (rustfft), local playlist import, browser controls and video rendering |
+| `native/src/catalog/lyrics/` | LRCLIB requests, matching and the YouTube Music adapter connection |
+| `native/src/updates/` | GitHub release checks, downloads, installation and rollback |
+| `native/media.mjs` | Catalogs and YouTube Music lyrics in `native/catalog/` |
+| `native/services.mjs` | Online playlist import in `native/import/` and Telegram sync in `native/cloud/` |
+| `native/update.mjs` | Verified browser download for Spotify playlist imports |
+| [`native/locales/`](native/locales/) | Russian and English CSV files validated and embedded by Cargo |
+
+The portable packages use `tools/node` and `tools/ffmpeg` (both with `.exe` on Windows). [Third-party components and licenses](packaging/NOTICE.txt) are listed alongside the packaging scripts.
 
 ## Credits
 

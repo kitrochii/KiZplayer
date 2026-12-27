@@ -61,7 +61,7 @@ fn extension(firefox: bool) -> std::io::Result<PathBuf> {
 
 impl App {
     pub(super) fn accounts_panel(&mut self, ui: &mut Ui) -> bool {
-        ui.label(tr("Войдите на сайте в обычном браузере по умолчанию. Если уже вошли, повторный вход не нужен."));
+        ui.label(tr(msg::SIGN_IN_HINT));
         ui.horizontal_wrapped(|ui| {
             for (name, url) in [
                 ("YouTube", "https://www.youtube.com/"),
@@ -74,49 +74,40 @@ impl App {
             }
         });
         ui.separator();
-        ui.strong(tr("Управление вкладкой · бета"));
-        ui.small(tr("Звук играет на сайте. Расширение передаёт команды и позицию, без паролей и cookies. Кэш, эквалайзер и MP4 для вкладки недоступны."));
-        ui.label(tr("Подготовить расширение и скопировать путь:"));
+        ui.strong(tr(msg::TAB_CONTROLS));
+        ui.small(tr(msg::TAB_DESCRIPTION));
+        ui.label(tr(msg::PREPARE_EXTENSION));
         ui.horizontal_wrapped(|ui| {
             for (name, firefox) in [("Chrome / Edge / Brave", false), ("Firefox / Zen", true)] {
                 if ui.button(name).clicked() {
                     match extension(firefox) {
                         Ok(path) => {
                             ui.ctx().copy_text(path.to_string_lossy().into_owned());
-                            self.notify("Путь скопирован. Вставьте его при выборе расширения.");
+                            self.notify(msg::EXTENSION_PATH_COPIED);
                         }
-                        Err(_) => self.notify("Не удалось подготовить расширение"),
+                        Err(_) => self.notify(msg::EXTENSION_ERROR),
                     }
                 }
             }
         });
-        ui.small(tr("Chrome, Edge, Brave: включите режим разработчика в расширениях → «Загрузить распакованное» → вставьте путь к папке (Ctrl+V)."));
-        ui.small(tr("Firefox, Zen: about:debugging → «Этот Firefox» → временное дополнение → вставьте путь к manifest.json. До перезапуска браузера."));
+        ui.small(tr(msg::CHROME_INSTRUCTIONS));
+        ui.small(tr(msg::FIREFOX_INSTRUCTIONS));
         ui.separator();
-        if ui
-            .checkbox(
-                &mut self.library.browser_fallback,
-                tr("Открывать вкладку при ошибке загрузки"),
-            )
-            .changed()
-        {
+        if toggle(ui, &mut self.library.browser_fallback, msg::TAB_ON_ERROR) {
             self.dirty();
         }
         if self.deck.tab.is_some() {
-            if ui.button(tr("Остановить вкладку")).clicked() {
+            if ui.button(tr(msg::STOP_TAB)).clicked() {
                 self.deck.stop();
                 self.busy = false;
                 return true;
             }
         } else if crate::browser::target(&self.current).is_some() {
-            if ui.button(tr("Слушать текущий трек во вкладке")).clicked()
-            {
+            if ui.button(tr(msg::PLAY_IN_TAB)).clicked() {
                 return self.browser_play();
             }
         } else {
-            ui.small(tr(
-                "Выберите трек YouTube Music или SoundCloud со ссылкой на сайт.",
-            ));
+            ui.small(tr(msg::CHOOSE_TAB_TRACK));
         }
         false
     }

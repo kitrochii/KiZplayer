@@ -1,0 +1,61 @@
+key,ru,en
+ACCENT,Акцент,Accent
+ADAPTIVE_COLORS,Адаптивные цвета по обложке,Adapt colors to cover art
+ANIMATIONS,Анимации интерфейса,Interface animations
+ART_ASCII,Цветные символы,Colored ASCII
+ART_DOTS,Цветные точки,Colored dots
+ART_HATCHING,Контрастная штриховка,Hatching
+ART_MOSAIC,Блочная мозаика,Block mosaic
+ART_ORIGINAL,Оригинал,Original
+ART_PIXEL,Пиксельное фото,Pixel photo
+ART_SKETCH,Эскиз,Sketch
+AUTO,Авто,Auto
+BACKGROUND,Фон,Background
+BEST_QUALITY,Лучшее,Best
+CAPTIONS,Подписи COVER и LYRICS,Show COVER and LYRICS labels
+CHANGE_STYLE,Сменить стиль,Change style
+CONNECTION,Подключение,Connection
+COVER,Обложка,Cover
+COVER_QUESTION,Обложка выглядит не так?,Cover looks off?
+DELETE_THEME,Удалить тему,Delete theme
+EDIT_THEME,Изменить тему,Edit theme
+EQUALIZER,Эквалайзер,Equalizer
+EQ_ACOUSTIC,Акустика,Acoustic
+EQ_BASS,Больше баса,Bass boost
+EQ_ELECTRONIC,Электроника,Electronic
+EQ_FLAT,Нейтральный,Flat
+EQ_NIGHT,Ночной,Night
+EQ_ROCK,Рок,Rock
+EQ_SPEECH,Речь,Speech
+EQ_VOCALS,Вокал,Vocals
+GRID_WIDTH,Ширина сетки,Grid width
+INTERFACE,Интерфейс,Interface
+INTERFACE_COLOR,Цвет интерфейса,Accent color
+LINEN,Лён,Linen
+LOW_CONTRAST,Выберите более контрастные цвета,Choose colors with more contrast
+LYRICS_CREDIT,Текст предоставлен,Lyrics by
+MANUAL,Вручную,Manual
+MATCH_LYRICS_COLOR,Цвет текста по обложке,Match lyrics to cover art
+NEW_THEME,Новая тема,New theme
+OVERWRITE,Перезаписать,Overwrite
+PANELS,Панели,Panels
+PICK_IMAGE,Выбрать изображение,Choose image
+PLAYER,Плеер,Player
+PORCELAIN,Фарфор,Porcelain
+QUALITY,Качество загрузки,Download quality
+QUALITY_HINT,"Для новых загрузок YouTube Music, SoundCloud и Bandcamp.","For new YouTube Music, SoundCloud and Bandcamp downloads."
+RESET,Сброс,Reset
+RESIZE_HINT,Потяните для изменения ширины. Двойной щелчок — авто.,Drag to resize. Double-click for automatic sizing.
+RESTORE_COVER,Вернуть обложку,Reset cover
+SAVE_AS,Сохранить как…,Save as…
+SERVICES,Сервисы,Services
+SOUND,Звук,Volume
+STUDIO,Студия,Studio
+STYLE,Вид,Style
+SWAP_PANELS,Поменять панели местами,Swap panels
+SYSTEM,Система,System
+TERMINAL,Терминал,Terminal
+TEXT_COLOR,Надписи,Text
+THEMES,Темы,Themes
+VIDEO,Видео,Video
+ZOOM,Масштаб,Zoom

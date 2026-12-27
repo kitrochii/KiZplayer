@@ -1,4 +1,4 @@
-use crate::lang::tr;
+use crate::lang::{msg, tr};
 use eframe::egui::Context;
 use std::sync::mpsc;
 
@@ -9,9 +9,9 @@ pub enum Action {
     Quit,
 }
 const ITEMS: [(&str, Action); 3] = [
-    ("Открыть KiZplayer", Action::Open),
-    ("Пуск / пауза", Action::Toggle),
-    ("Выйти", Action::Quit),
+    (msg::OPEN_PLAYER, Action::Open),
+    (msg::PLAY_PAUSE, Action::Toggle),
+    (msg::QUIT, Action::Quit),
 ];
 
 #[derive(Clone)]

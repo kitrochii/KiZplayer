@@ -1,6 +1,6 @@
 use super::*;
 
-const PRESETS: [&str; 3] = ["Терминал", "Фарфор", "Лён"];
+const PRESETS: [&str; 3] = [msg::TERMINAL, msg::PORCELAIN, msg::LINEN];
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct Colors {
@@ -24,12 +24,13 @@ fn luminance(c: C) -> f32 {
     };
     0.2126 * linear(c.r()) + 0.7152 * linear(c.g()) + 0.0722 * linear(c.b())
 }
-fn contrast(a: C, b: C) -> f32 {
-    let (a, b) = (luminance(a), luminance(b));
+fn contrast(color: C, background_luminance: f32) -> f32 {
+    let (a, b) = (luminance(color), background_luminance);
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 pub(super) fn readable_tint(tint: C, background: C) -> C {
-    let target = if luminance(background) > 0.179 {
+    let background = luminance(background);
+    let target = if background > 0.179 {
         C::BLACK
     } else {
         C::WHITE
@@ -46,7 +47,7 @@ pub(super) fn readable_tint(tint: C, background: C) -> C {
 fn lyric_contrast_on_both_themes() {
     for bg in [C::WHITE, C::BLACK, C::from_gray(116)] {
         for color in [C::RED, C::YELLOW, C::BLUE] {
-            assert!(contrast(readable_tint(color, bg), bg) >= 4.5);
+            assert!(contrast(readable_tint(color, bg), luminance(bg)) >= 4.5);
         }
     }
 }
@@ -112,7 +113,8 @@ impl Colors {
         mix(self.panel(), self.accent, 0.19)
     }
     fn readable(self) -> bool {
-        contrast(self.text, self.panel()) >= 5.5 && contrast(self.accent, self.panel()) >= 4.5
+        let panel = luminance(self.panel());
+        contrast(self.text, panel) >= 5.5 && contrast(self.accent, panel) >= 4.5
     }
     pub fn apply(self, ctx: &Context) {
         let id = Id::new("active-palette");
@@ -127,7 +129,7 @@ impl Colors {
         };
         v.panel_fill = self.background;
         v.window_fill = self.panel();
-        v.extreme_bg_color = mix(self.panel(), self.text, 0.065);
+        v.extreme_bg_color = mix(v.window_fill, self.text, 0.065);
         v.override_text_color = Some(self.text);
         v.hyperlink_color = self.accent;
         v.selection.bg_fill = self.selection();
@@ -135,13 +137,13 @@ impl Colors {
         v.text_cursor.stroke = v.selection.stroke;
         v.menu_corner_radius = 14.into();
         v.window_corner_radius = 16.into();
-        v.window_stroke = Stroke::new(1_f32, mix(self.panel(), self.text, 0.22));
-        let over = mix(self.panel(), self.accent, 0.14);
+        v.window_stroke = Stroke::new(1_f32, mix(v.window_fill, self.text, 0.22));
+        let over = mix(v.window_fill, self.accent, 0.14);
         for (w, color) in [
             (&mut v.widgets.inactive, v.extreme_bg_color),
             (&mut v.widgets.hovered, over),
             (&mut v.widgets.open, over),
-            (&mut v.widgets.active, self.selection()),
+            (&mut v.widgets.active, v.selection.bg_fill),
         ] {
             w.corner_radius = 15.into();
             w.bg_stroke = Stroke::NONE;
@@ -159,6 +161,11 @@ struct Draft {
     theme: CustomTheme,
 }
 impl App {
+    fn custom_theme(&self) -> Option<(usize, &CustomTheme)> {
+        let i = self.library.theme.checked_sub(PRESETS.len())?;
+        Some((i, self.library.themes.get(i)?))
+    }
+
     pub(super) fn colors(&self) -> Colors {
         match self.library.theme {
             1 => Colors {
@@ -171,11 +178,8 @@ impl App {
                 text: rgb([55, 43, 33]),
                 accent: rgb([14, 94, 83]),
             },
-            i => {
-                if let Some(t) = i
-                    .checked_sub(PRESETS.len())
-                    .and_then(|n| self.library.themes.get(n))
-                {
+            _ => {
+                if let Some((_, t)) = self.custom_theme() {
                     return t.into();
                 }
                 let accent = ACCENTS[self.library.tint % ACCENTS.len()];
@@ -189,9 +193,9 @@ impl App {
         }
     }
     pub(super) fn theme_settings(&mut self, ui: &mut Ui) {
-        ui.heading(tr("Темы"));
+        ui.heading(tr(msg::THEMES));
         let id = ui.id().with("theme-draft");
-        let mut draft = ui.data_mut(|d| d.get_temp::<Draft>(id));
+        let mut draft = ui.data_mut(|d| d.remove_temp::<Option<Draft>>(id).flatten());
         let before = self.colors();
         if draft.is_none() {
             ui.horizontal_wrapped(|ui| {
@@ -207,7 +211,8 @@ impl App {
             if self.library.theme == 0 {
                 ui.horizontal_wrapped(|ui| {
                     for (i, c) in ACCENTS.iter().enumerate() {
-                        let mark = if self.accent() == *c { "•" } else { " " };
+                        let active = self.library.tint % ACCENTS.len() == i;
+                        let mark = if active { "•" } else { " " };
                         if ui
                             .add(
                                 Button::new(RichText::new(mark).color(C::BLACK))
@@ -223,7 +228,7 @@ impl App {
                 });
             }
             ui.horizontal_wrapped(|ui| {
-                if ui.button(tr("Новая тема")).clicked() {
+                if ui.button(tr(msg::NEW_THEME)).clicked() {
                     let c = self.colors();
                     draft = Some(Draft {
                         index: None,
@@ -235,14 +240,12 @@ impl App {
                         },
                     });
                 }
-                if let Some(i) = self.library.theme.checked_sub(PRESETS.len()) {
-                    if let Some(t) = self.library.themes.get(i) {
-                        if ui.button(tr("Изменить тему")).clicked() {
-                            draft = Some(Draft {
-                                index: Some(i),
-                                theme: t.clone(),
-                            });
-                        }
+                if let Some((i, theme)) = self.custom_theme() {
+                    if ui.button(tr(msg::EDIT_THEME)).clicked() {
+                        draft = Some(Draft {
+                            index: Some(i),
+                            theme: theme.clone(),
+                        });
                     }
                 }
             });
@@ -251,13 +254,13 @@ impl App {
             ui.add(
                 TextEdit::singleline(&mut t.name)
                     .char_limit(26)
-                    .hint_text(tr("Название")),
+                    .hint_text(tr(msg::NAME)),
             );
             ui.horizontal_wrapped(|ui| {
                 for (name, value) in [
-                    ("Фон", &mut t.background),
-                    ("Надписи", &mut t.text),
-                    ("Акцент", &mut t.accent),
+                    (msg::BACKGROUND, &mut t.background),
+                    (msg::TEXT_COLOR, &mut t.text),
+                    (msg::ACCENT, &mut t.accent),
                 ] {
                     ui.horizontal(|ui| {
                         ui.color_edit_button_srgb(value);
@@ -284,23 +287,15 @@ impl App {
                         }
                         ui.colored_label(c.accent, RichText::new("KiZplayer").monospace());
                     });
-                    ui.colored_label(
-                        c.text,
-                        format!("{} — {}", self.current.artist, self.current.title),
-                    );
+                    ui.colored_label(c.text, self.current.display_title());
                 });
-            if !c.readable() {
-                ui.label(tr("Выберите более контрастные цвета"));
+            let readable = c.readable();
+            if !readable {
+                ui.label(tr(msg::LOW_CONTRAST));
             }
             let mut close = false;
             ui.horizontal_wrapped(|ui| {
-                if ui
-                    .add_enabled(
-                        c.readable() && !t.name.trim().is_empty(),
-                        Button::new(tr("Сохранить")),
-                    )
-                    .clicked()
-                {
+                if action_button(ui, msg::SAVE, readable && !t.name.trim().is_empty()) {
                     let i = edit.index.unwrap_or(self.library.themes.len());
                     if i == self.library.themes.len() {
                         self.library.themes.push(t.clone())
@@ -310,11 +305,11 @@ impl App {
                     self.library.theme = PRESETS.len() + i;
                     close = true;
                 }
-                if ui.button(tr("Отменить")).clicked() {
+                if ui.button(tr(msg::CANCEL)).clicked() {
                     close = true
                 }
                 if let Some(i) = edit.index {
-                    if ui.button(tr("Удалить тему")).clicked() {
+                    if ui.button(tr(msg::DELETE_THEME)).clicked() {
                         self.library.themes.remove(i);
                         self.library.theme = 0;
                         close = true;
@@ -325,13 +320,9 @@ impl App {
                 draft = Some(edit)
             }
         }
-        ui.data_mut(|d| {
-            if let Some(edit) = draft {
-                d.insert_temp(id, edit)
-            } else {
-                d.remove::<Draft>(id)
-            }
-        });
+        if draft.is_some() {
+            ui.data_mut(|d| d.insert_temp(id, draft));
+        }
         if before != self.colors() {
             self.big_art = None;
             self.dirty();
