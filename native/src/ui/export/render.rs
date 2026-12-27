@@ -5,13 +5,18 @@ use crate::{
     catalog::Res,
     lang::msg,
     spectrum::BANDS,
-    ui::{clock, font_bytes, terminal::raster},
+    ui::{
+        clock, font_bytes,
+        terminal::{captions, raster},
+        C,
+    },
 };
 use ab_glyph::{point, Font, FontArc, PxScale, ScaleFont};
 use image::{Rgb, RgbImage};
 use lyrics::LyricLayout;
 
 const DARK: [u8; 3] = [0; 3];
+const ICE: C = C::from_rgb(197, 219, 255);
 const CENTER: f32 = WIDTH as f32 * 0.5;
 
 pub(super) struct Renderer<'a> {
@@ -48,9 +53,10 @@ impl<'a> Renderer<'a> {
         let info = ly + lh + 20;
         let ih = (side as f32 * 0.226) as u32;
         let sz = side as f32 * 0.036;
-        for (top, height, label) in [(y, side, "COVER"), (ly, lh, "LYRICS"), (info, ih, "")] {
+        let (cover, lyrics) = captions(job.captions);
+        for (top, height, label) in [(y, side, cover), (ly, lh, lyrics), (info, ih, "")] {
             border(&mut canvas, left, top, side, height, job.colors.edge);
-            if job.captions && !label.is_empty() {
+            if !label.is_empty() {
                 block(&mut canvas, 302, top - 2, 116, 6, DARK);
                 text(
                     &mut canvas,
@@ -63,7 +69,7 @@ impl<'a> Renderer<'a> {
                 )
             }
         }
-        let pixels = raster(&job.art, job.style, job.density.clamp(22, 94));
+        let pixels = raster(&job.art, job.style, job.density.clamp(22, 94), ICE);
         let raw = pixels
             .pixels
             .iter()

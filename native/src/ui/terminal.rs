@@ -42,6 +42,14 @@ fn mono(size: f32, strong: bool) -> FontId {
     }
 }
 
+pub(super) fn captions(enabled: bool) -> (&'static str, &'static str) {
+    if enabled {
+        ("COVER", "LYRICS")
+    } else {
+        ("", "")
+    }
+}
+
 fn frame(ui: &Ui, r: Rect, name: &str, size: f32, a: C) {
     ui.painter().rect_stroke(
         r,
@@ -67,111 +75,66 @@ fn frame(ui: &Ui, r: Rect, name: &str, size: f32, a: C) {
     }
 }
 
+fn regions(outer: Rect, h: f32, collapsed: bool, focused: bool) -> (Rect, Option<Rect>, Rect) {
+    let (x, y) = (outer.left(), outer.top());
+    let (width, height) = (outer.width(), outer.height());
+    let info_h = info_height(h);
+    let mut info = rect(x, outer.bottom() - info_h, width, info_h);
+    let available = info.top() - y - 13.;
+    let right = |side, gap, h| rect(x + side + gap, y, width - side - gap, h);
+    if collapsed {
+        if h < 320. {
+            let side = height.min((width - 13.) / 2.);
+            return (rect(x, y, side, height), None, right(side, 13., height));
+        }
+        return (rect(x, y, width, available), None, info);
+    }
+    let spread = width >= 360.
+        && (focused && width >= height * 0.84 || width >= 465. && width >= height * 1.12);
+    let (cover, lyric) = if spread {
+        let side = available.clamp(150., width * 0.46);
+        info.set_width(side);
+        (rect(x, y, side, available), right(side, 13., height))
+    } else if compact(h) {
+        let side = available.min(width - 150.);
+        (
+            rect(x, y + (available - side) / 2., side, side),
+            right(side, 10., available),
+        )
+    } else {
+        let cover = rect(x, y, width, width.min(info.top() - y - 90.));
+        let lyric = rect(
+            x,
+            cover.bottom() + 13.,
+            width,
+            info.top() - cover.bottom() - 26.,
+        );
+        (cover, lyric)
+    };
+    (cover, Some(lyric), info)
+}
+
 impl App {
     pub(super) fn terminal(&mut self, ui: &mut Ui, panel: Rect, focused: bool) {
         let a = self.accent();
         if !self.solo {
             fill(ui, panel, 16, panel_color(ui));
         }
-        let h = panel.height();
-        let compact = compact(h);
-        let info_h = info_height(h);
         let screen = panel.shrink(RIM);
-        fill(ui, screen, 0, terminal_color(ui));
+        let background = terminal_color(ui);
+        fill(ui, screen, 0, background);
         let outer = screen.shrink(INSET);
-        let width = outer.width();
-        let text_size = (width * 0.036).clamp(12.5, 14.);
-        let mut info = rect(outer.left(), outer.bottom() - info_h, width, info_h);
+        let text_size = (outer.width() * 0.036).clamp(12.5, 14.);
         let missing = self.lyrics.missing();
-        let collapsed = self.library.hide_lyrics || missing;
-        let spread = !collapsed
-            && width >= 360.
-            && (focused && width >= outer.height() * 0.84
-                || width >= 465. && width >= outer.height() * 1.12);
-        let (cover, lyric) = if spread {
-            let side = (info.top() - outer.top() - 13.).clamp(150., width * 0.46);
-            info.set_width(side);
-            (
-                rect(
-                    outer.left(),
-                    outer.top(),
-                    side,
-                    info.top() - outer.top() - 13.,
-                ),
-                rect(
-                    outer.left() + side + 13.,
-                    outer.top(),
-                    width - side - 13.,
-                    outer.height(),
-                ),
-            )
-        } else if collapsed && h < 320. {
-            let side = outer.height().min((width - 13.) / 2.);
-            info = rect(
-                outer.left() + side + 13.,
-                outer.top(),
-                width - side - 13.,
-                outer.height(),
-            );
-            (
-                rect(outer.left(), outer.top(), side, outer.height()),
-                Rect::NOTHING,
-            )
-        } else if collapsed {
-            (
-                rect(
-                    outer.left(),
-                    outer.top(),
-                    width,
-                    info.top() - outer.top() - 13.,
-                ),
-                Rect::NOTHING,
-            )
-        } else if compact {
-            let height = info.top() - outer.top() - 13.;
-            let side = height.min(width - 150.);
-            (
-                rect(outer.left(), outer.top() + (height - side) / 2., side, side),
-                rect(
-                    outer.left() + side + 10.,
-                    outer.top(),
-                    width - side - 10.,
-                    height,
-                ),
-            )
-        } else {
-            let cover = rect(
-                outer.left(),
-                outer.top(),
-                width,
-                width.min(info.top() - outer.top() - 90.),
-            );
-            let lyric = rect(
-                outer.left(),
-                cover.bottom() + 13.,
-                width,
-                info.top() - cover.bottom() - 26.,
-            );
-            (cover, lyric)
-        };
-        frame(
-            ui,
-            cover,
-            if self.library.captions { "COVER" } else { "" },
-            text_size,
-            a,
-        );
+        let hidden = self.library.hide_lyrics;
+        let (cover, lyric, info) = regions(outer, panel.height(), hidden || missing, focused);
+        let (cover_label, lyric_label) = captions(self.library.captions);
+        frame(ui, cover, cover_label, text_size, a);
         let size = (cover.height() - 13.).min(cover.width() - 13.);
-        self.artwork(ui, at(cover.center(), size, size));
-        if !collapsed {
-            let a = self.lyric_accent(terminal_color(ui));
-            frame(
-                ui,
-                lyric,
-                if self.library.captions { "LYRICS" } else { "" },
-                text_size,
-                a,
-            );
+        self.artwork(ui, at(cover.center(), size, size), a);
+        if let Some(lyric) = lyric {
+            let a = self.lyric_accent(background);
+            frame(ui, lyric, lyric_label, text_size, a);
             if hit(ui, lyric.expand(3.))
                 .on_hover_text(tr(msg::MANAGE_LYRICS))
                 .clicked()
@@ -186,26 +149,20 @@ impl App {
             cover.right_top() - vec2(30., 0.)
         };
         let toggle = at(anchor, 48., 18.);
-        let hidden = self.library.hide_lyrics;
         let search = missing && !hidden;
-        let button = hit(ui, toggle).on_hover_text(tr(if search {
-            msg::FIND_LYRICS_MANUALLY
+        let (label, hint) = if search {
+            (tr(msg::FIND), msg::FIND_LYRICS_MANUALLY)
         } else if hidden {
-            msg::SHOW_LYRICS
+            ("+ LRC", msg::SHOW_LYRICS)
         } else {
-            msg::HIDE_LYRICS
-        }));
-        fill(ui, toggle, 0, terminal_color(ui));
+            ("− LRC", msg::HIDE_LYRICS)
+        };
+        let button = hit(ui, toggle).on_hover_text(tr(hint));
+        fill(ui, toggle, 0, background);
         ui.painter().text(
             toggle.center(),
             Align2::CENTER_CENTER,
-            if search {
-                tr(msg::FIND)
-            } else if hidden {
-                "+ LRC"
-            } else {
-                "− LRC"
-            },
+            label,
             mono(11., true),
             if button.hovered() { fg(ui) } else { a },
         );
