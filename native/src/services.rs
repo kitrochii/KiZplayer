@@ -6,14 +6,15 @@ mod sync;
 use crate::lang::msg;
 use crate::{
     app::{App, Dialog},
-    catalog::{media_command, node, List},
+    catalog::{media_command, node},
 };
+use eframe::egui::Context;
 use serde_json::{json, Value};
 use std::{
-    io::{BufRead, BufReader, BufWriter, Write},
+    io::{BufReader, BufWriter, Write},
     process::{Child, Stdio},
     sync::{mpsc, Arc},
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 const ADAPTER_ERROR: &str = msg::ADAPTER_TIMEOUT;
@@ -52,20 +53,17 @@ struct Task {
 }
 
 impl Task {
-    fn spawn(action: Action, input: Value) -> Result<Self, &'static str> {
+    fn spawn(ctx: &Context, action: Action, input: Value) -> Result<Self, &'static str> {
         let mut cmd = if action.is_import() {
             media_command()
         } else {
             node()
         };
-        let child = cmd
-            .arg("native/services.mjs")
-            .arg(action.argument())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|_| ADAPTER_ERROR)?;
+        let child = crate::child::spawn_piped(
+            cmd.args(["native/services.mjs", action.argument()]),
+            Stdio::null(),
+        )
+        .map_err(|_| ADAPTER_ERROR)?;
         let (tx, events) = mpsc::channel();
         let input = Arc::new(input);
         let mut task = Self {
@@ -85,14 +83,16 @@ impl Task {
             });
         }
         let stdout = task.child.stdout.take().ok_or(ADAPTER_ERROR)?;
+        let ctx = ctx.clone();
         std::thread::spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                if let Ok(v) = serde_json::from_str::<Value>(&line) {
-                    if tx.send(v).is_err() {
-                        break;
-                    }
+            for value in crate::child::json_lines(BufReader::new(stdout)) {
+                if tx.send(value).is_err() {
+                    return;
                 }
+                ctx.request_repaint();
             }
+            drop(tx);
+            ctx.request_repaint();
         });
         Ok(task)
     }
@@ -109,23 +109,20 @@ impl Task {
 
 impl Drop for Task {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        crate::child::terminate(&mut self.child);
     }
 }
 
-type ExportRead = mpsc::Receiver<Result<Vec<playlist_file::Preview>, &'static str>>;
+type ExportRead = crate::background::Pending<Result<Vec<playlist_file::Preview>, &'static str>>;
 
 #[derive(Default)]
 pub struct Services {
     task: Option<Task>,
     link: String,
-    choices: Vec<playlist_file::Preview>,
+    previews: Vec<playlist_file::Preview>,
     reading: Option<ExportRead>,
     import_status: import::ImportStatus,
     cloud_status: String,
-    preview: Option<List>,
-    missing: Vec<(usize, String, u64)>,
     linked: bool,
     next_sync: Option<Instant>,
     previous: Option<Arc<Value>>,
@@ -143,11 +140,19 @@ impl Services {
         }
     }
 
-    fn start(&mut self, action: Action, input: Value) {
-        if self.task.is_some() {
+    fn importing(&self) -> bool {
+        self.reading.is_some() || self.task.as_ref().is_some_and(|t| t.action.is_import())
+    }
+
+    fn busy(&self) -> bool {
+        self.task.is_some() || self.reading.is_some()
+    }
+
+    fn start(&mut self, ctx: &Context, action: Action, input: Value) {
+        if self.busy() {
             return;
         }
-        let status = match Task::spawn(action, input) {
+        let status = match Task::spawn(ctx, action, input) {
             Ok(task) => {
                 if let Some(sent) = &task.snapshot {
                     self.previous = Some(Arc::clone(sent));
@@ -165,8 +170,13 @@ impl Services {
     }
 
     fn cancel(&mut self) {
+        let importing = self.importing();
         self.task = None;
-        self.import_status = Default::default();
+        self.reading = None;
+        if importing {
+            self.import_status = Default::default();
+            return;
+        }
         self.cloud_status.clear();
         self.prompt.clear();
         self.answer.clear();
@@ -182,33 +192,39 @@ impl Services {
         self.cloud_status = msg::LOADING.into();
     }
 
+    fn handle_event(&mut self, action: Action, value: Value) -> Option<Value> {
+        if value.get("result").is_some() || value.get("error").is_some() {
+            return Some(value);
+        }
+        if action == Action::Replace {
+            if let Some(position) = value["position"].as_u64().and_then(|i| i.try_into().ok()) {
+                self.accept_replacement(position, &value["track"]);
+            }
+        }
+        if action.is_import() && value["progress"].is_array() {
+            self.import_progress(&value);
+        } else if action == Action::Link {
+            if let Some(prompt) = value["prompt"].as_str() {
+                self.prompt = prompt.into();
+                self.cloud_status.clear();
+            }
+        }
+        None
+    }
+
     fn poll_task(&mut self) -> Option<(Task, Value)> {
-        loop {
+        let reply = loop {
             let task = self.task.as_ref()?;
             let value = match task.events.try_recv() {
                 Ok(value) => value,
                 Err(mpsc::TryRecvError::Empty) => return None,
-                Err(mpsc::TryRecvError::Disconnected) => Value::Null,
+                Err(mpsc::TryRecvError::Disconnected) => break Value::Null,
             };
-            if task.action == Action::Replace {
-                if let Some(position) = value["position"].as_u64() {
-                    self.accept_replacement(position as usize, &value["track"]);
-                    continue;
-                }
+            if let Some(reply) = self.handle_event(task.action, value) {
+                break reply;
             }
-            if value["progress"].is_array() {
-                self.import_progress(&value);
-                continue;
-            }
-            if task.action == Action::Link {
-                if let Some(prompt) = value["prompt"].as_str() {
-                    self.prompt = prompt.into();
-                    self.cloud_status.clear();
-                    return None;
-                }
-            }
-            return Some((self.task.take()?, value));
-        }
+        };
+        Some((self.task.take()?, reply))
     }
 }
 
@@ -216,15 +232,10 @@ impl App {
     pub fn service_events(&mut self) {
         self.services.poll_export();
         if self.services.reading.is_some() {
-            self.ctx.request_repaint_after(Duration::from_millis(100));
             return;
         }
         self.sync_if_due();
         let s = &mut self.services;
-        if s.task.is_none() {
-            return;
-        }
-        self.ctx.request_repaint_after(Duration::from_millis(200));
         let Some((task, value)) = s.poll_task() else {
             return;
         };

@@ -18,12 +18,6 @@ impl App {
     }
 
     pub(super) fn poll_events(&mut self) {
-        while let Some(result) = search::poll(&mut self.search_request) {
-            match result {
-                Ok(tracks) => self.results = tracks,
-                Err(msg) => self.notify(msg),
-            }
-        }
         while let Ok(event) = self.rx.try_recv() {
             match event {
                 Event::SavedRecordings(rows) => {
@@ -62,6 +56,12 @@ impl App {
                     }
                 }
                 _ => {}
+            }
+        }
+        while let Some(result) = search::poll(&mut self.search_request) {
+            match result {
+                Ok(tracks) => self.results = tracks,
+                Err(msg) => self.notify(msg),
             }
         }
     }

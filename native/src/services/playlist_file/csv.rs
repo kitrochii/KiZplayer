@@ -1,4 +1,4 @@
-use super::{spotify_id, Preview};
+use super::{check, spotify_id, AtomicBool, Preview};
 use crate::lang::msg;
 use ::csv::{ReaderBuilder, StringRecord, Trim};
 
@@ -27,7 +27,7 @@ fn csv_id(artist: &str, title: &str, seconds: Option<f64>) -> String {
     hex::encode(&digest(&SHA256, key.as_bytes()).as_ref()[..16])
 }
 
-pub(super) fn parse(bytes: &[u8]) -> Result<Preview, &'static str> {
+pub(super) fn parse(bytes: &[u8], cancel: &AtomicBool) -> Result<Preview, &'static str> {
     let bytes = std::str::from_utf8(bytes)
         .map_err(|_| CSV_ERROR)?
         .trim_start_matches(['\u{feff}', ' ', '\r', '\n'])
@@ -63,6 +63,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Preview, &'static str> {
     let mut result = Preview::new("Spotify".into());
     let mut row = StringRecord::new();
     while reader.read_record(&mut row).map_err(|_| CSV_ERROR)? {
+        check(cancel)?;
         let field = |indices: &[usize]| {
             indices
                 .iter()
@@ -79,8 +80,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Preview, &'static str> {
         let id = field(&uris)
             .and_then(spotify_id)
             .unwrap_or_else(|| csv_id(&artist, title, seconds));
-        let i = result.list.tracks.len() + result.missing.len();
-        result.push(i, title, artist, duration, id, String::new());
+        result.push(title, artist, duration, Some((id, String::new())));
     }
     if result.list.tracks.is_empty() {
         return Err(CSV_ERROR);
@@ -91,6 +91,10 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Preview, &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn parse(bytes: &[u8]) -> Result<Preview, &'static str> {
+        super::parse(bytes, &AtomicBool::new(false))
+    }
+
     #[test]
     fn csv_preserves_quotes_order_and_identity() {
         let input = "\u{feff}Track Name,Artist Name(s),Duration (ms),Track URI\r\n\"One, Two\",Artist,123400,spotify:track:7n3WO6ESKS1uCI9fgkGs66\r\nMissing,,0,\n\"One, Two\",Artist,123400,";

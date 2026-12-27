@@ -7,7 +7,7 @@ use crate::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
-    collections::{BTreeMap, HashMap, VecDeque},
+    collections::{btree_map::Entry, BTreeMap, HashMap, VecDeque},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -19,8 +19,12 @@ pub(super) fn linked() -> bool {
     data().join("telegram.bin").exists()
 }
 
-fn catalog_tracks(l: &Library) -> impl Iterator<Item = &Track> {
-    l.tracks().chain(l.replacements.values())
+fn device_key(key: &str) -> bool {
+    key.starts_with("file:") || key.starts_with("win:")
+}
+
+fn shared_replacement(key: &str, track: &Track) -> bool {
+    !device_key(key) && !track.is_device_only()
 }
 
 pub(super) fn snapshot(l: &Library) -> Value {
@@ -34,14 +38,23 @@ pub(super) fn snapshot(l: &Library) -> Value {
             .map(|list| json!({"name": list.name, "tracks": online(&list.tracks)}))
             .collect(),
     );
-    if !l.replacements.is_empty() {
-        doc["replacements"] = json!(l.replacements);
+    let shared = l
+        .replacements
+        .iter()
+        .filter(|(key, t)| shared_replacement(key, t));
+    let replacements: serde_json::Map<_, _> = shared
+        .clone()
+        .map(|(key, t)| (key.clone(), json!(t)))
+        .collect();
+    if !replacements.is_empty() {
+        doc["replacements"] = Value::Object(replacements);
     }
     if !l.recordings.is_empty() {
         let mut recordings = serde_json::Map::new();
-        for t in catalog_tracks(l).filter(|t| uses_resolver(&t.source)) {
+        let tracks = l.tracks().chain(shared.map(|(_, t)| t));
+        for t in tracks.filter(|t| uses_resolver(&t.source)) {
             let key = t.key();
-            if let Some(id) = l.recordings.get(&key) {
+            if let Some(id) = l.recordings.get(&key).filter(|id| !device_key(id)) {
                 recordings
                     .entry(key)
                     .or_insert_with(|| Value::String(id.clone()));
@@ -125,6 +138,24 @@ fn apply_if_changed(
     let mut incoming = Incoming::deserialize(result).map_err(|_| msg::SYNC_ERROR)?;
     restore_files(&l.liked, &mut incoming.liked);
     restore_lists(&l.lists, &mut incoming.lists);
+    incoming
+        .replacements
+        .retain(|key, track| shared_replacement(key, track));
+    incoming
+        .recordings
+        .retain(|key, id| !device_key(key) && !device_key(id));
+    let mut migrated = Vec::new();
+    for (key, track) in &l.replacements {
+        if shared_replacement(key, track) {
+            continue;
+        }
+        if !incoming.replacements.contains_key(key) {
+            incoming.replacements.insert(key.clone(), track.clone());
+        } else if let Entry::Vacant(slot) = l.local_choices.entry(key.clone()) {
+            slot.insert(track.clone());
+            migrated.push(key.clone());
+        }
+    }
     let sent_recordings = &sent["recordings"];
     for (key, id) in &l.recordings {
         if sent_recordings.get(key).is_none() {
@@ -143,6 +174,9 @@ fn apply_if_changed(
     swap(l);
     if save(l).is_err() {
         swap(l);
+        for key in migrated {
+            l.local_choices.remove(&key);
+        }
         return Err(msg::LIBRARY_SAVE_ERROR.into());
     }
     Ok(true)
@@ -189,7 +223,7 @@ impl App {
             .saturating_duration_since(Instant::now());
         if delay.is_zero() && self.dialog.is_none() {
             s.next_sync = Some(Instant::now() + SYNC_INTERVAL);
-            s.start(Action::Sync, snapshot(&self.library));
+            s.start(&self.ctx, Action::Sync, snapshot(&self.library));
         } else {
             self.ctx
                 .request_repaint_after(delay.max(Duration::from_secs(1)));

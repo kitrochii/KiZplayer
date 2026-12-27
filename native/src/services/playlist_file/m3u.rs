@@ -1,9 +1,13 @@
-use super::{Preview, READ};
-use crate::catalog::{Track, AUDIO_EXTENSIONS};
+use super::{check, AtomicBool, Preview, READ};
+use crate::catalog::{is_audio_extension, Track};
 use crate::lang::msg;
 use std::path::{Path, PathBuf};
 
-pub(super) fn parse(bytes: &[u8], path: &Path) -> Result<Preview, &'static str> {
+pub(super) fn parse(
+    bytes: &[u8],
+    path: &Path,
+    cancel: &AtomicBool,
+) -> Result<Preview, &'static str> {
     let text = std::str::from_utf8(bytes).map_err(|_| msg::PLAYLIST_UTF8)?;
     let base = path.parent().ok_or(READ)?;
     let mut result = Preview::new(
@@ -14,6 +18,7 @@ pub(super) fn parse(bytes: &[u8], path: &Path) -> Result<Preview, &'static str> 
     );
     let mut info = None;
     for line in text.trim_start_matches('\u{feff}').lines().map(str::trim) {
+        check(cancel)?;
         if let Some(title) = line.strip_prefix("#PLAYLIST:") {
             if !title.trim().is_empty() {
                 result.list.name = title.trim().to_owned();
@@ -64,7 +69,7 @@ fn local_audio(base: &Path, line: &str) -> Option<PathBuf> {
     let line = line.replace('\\', "/");
     let file = base.join(line);
     let ext = file.extension()?.to_str()?;
-    (AUDIO_EXTENSIONS.iter().any(|e| ext.eq_ignore_ascii_case(e)) && file.is_file()).then_some(file)
+    (is_audio_extension(ext) && file.is_file()).then_some(file)
 }
 
 #[cfg(test)]
@@ -93,7 +98,8 @@ mod tests {
         std::fs::write(&audio, []).unwrap();
         let text = format!("\u{feff}#EXTM3U\r\n#PLAYLIST: Мой список\r\n#EXTINF:65,Б - Другая\nА - Песня.MP3\n#EXTINF:10,Пропуск\nmissing.wav\nhttps://example.com/song.mp3\nlist.M3U8\n\"{}\"", audio.display());
         std::fs::write(&playlist, text).unwrap();
-        let preview = read(&playlist).unwrap().remove(0);
+        let cancel = AtomicBool::new(false);
+        let preview = read(&playlist, &cancel).unwrap().remove(0);
         assert_eq!(preview.list.name, "Мой список");
         assert_eq!(preview.skipped, 3);
         let tracks = preview.list.tracks;
@@ -104,7 +110,7 @@ mod tests {
         assert_eq!(tracks[0].duration, 65);
         assert_eq!(tracks[1].title, "Песня");
         assert_eq!(tracks[1].duration, 0);
-        assert!(parse(b"#EXTM3U", &audio).is_err());
-        assert!(parse(&[0xff], &audio).is_err());
+        assert!(parse(b"#EXTM3U", &audio, &cancel).is_err());
+        assert!(parse(&[0xff], &audio, &cancel).is_err());
     }
 }

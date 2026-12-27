@@ -1,9 +1,13 @@
-use super::{import::PLAYLIST_EXTENSIONS, sync::snapshot, Action, Services};
+use super::{
+    playlist_file::{Preview, EXTENSIONS},
+    sync::snapshot,
+    Action, Services,
+};
 use crate::{
-    app::{App, Page},
+    app::{App, Dialog, Page},
     catalog::{data, root, warm_art},
     lang::{msg, tr},
-    ui::replace::Picker,
+    ui::{action_button, replace::Picker},
 };
 use eframe::egui::*;
 use serde_json::{json, Value};
@@ -13,17 +17,10 @@ impl App {
         let s = &mut self.services;
         ui.label(tr(msg::PLAYLIST_LINK_HINT));
         ui.small(tr(msg::SPOTIFY_IMPORT_HINT));
-        if s.reading.is_some() {
-            if ui.button(tr(msg::CANCEL)).clicked() {
-                s.reading = None;
-                s.import_status = Default::default();
-            }
-        } else if let Some(task) = &s.task {
-            if task.action.is_import() {
-                s.cancel_button(ui);
-            } else {
-                ui.label(tr(msg::WAIT_FOR_TASK));
-            }
+        if s.importing() {
+            s.cancel_button(ui);
+        } else if s.task.is_some() {
+            ui.label(tr(msg::WAIT_FOR_TASK));
         } else if self.import_controls(ui) {
             return true;
         }
@@ -41,75 +38,34 @@ impl App {
             )
             .changed()
         {
-            s.preview = None;
-            s.choices.clear();
-            s.import_status = Default::default();
+            s.reset_import();
         }
-        let Some(list) = &mut s.preview else {
-            if s.choices.is_empty() {
+        let [preview] = s.previews.as_mut_slice() else {
+            if s.previews.is_empty() {
                 s.import_source(ui);
             } else {
                 s.choose_playlist(ui);
             }
             return false;
         };
+        let list = &mut preview.list;
         ui.text_edit_singleline(&mut list.name);
         ui.label(format!("{}: {}", tr(msg::WILL_ADD), list.tracks.len()));
         let can_create = !list.tracks.is_empty() && !list.name.trim().is_empty();
-        self.missing_tracks(ui);
-        if ui
-            .add_enabled(can_create, Button::new(tr(msg::CREATE_PLAYLIST)))
-            .clicked()
-        {
-            let list = self.services.preview.take().unwrap();
+        if preview.missing_tracks(ui, &mut self.dialog) {
+            let missing = json!(preview.missing);
+            s.start(ui.ctx(), Action::Replace, missing);
+        }
+        if action_button(ui, msg::CREATE_PLAYLIST, can_create) {
+            let list = s.previews.pop().unwrap().list;
             warm_art(&list.tracks);
             self.library.lists.push(list);
-            self.services.link.clear();
+            s.link.clear();
+            s.import_status = Default::default();
             self.go(Page::List(self.library.lists.len() - 1));
             return true;
         }
         false
-    }
-
-    fn missing_tracks(&mut self, ui: &mut Ui) {
-        let s = &mut self.services;
-        if s.missing.is_empty() {
-            return;
-        }
-        let mut skip = None;
-        ui.label(format!("{}: {}", tr(msg::NOT_FOUND), s.missing.len()));
-        let replace_missing = ui
-            .button(tr(msg::REPLACE_ALL))
-            .on_hover_text(tr(msg::SEARCH_SOUNDCLOUD))
-            .clicked();
-        ui.spacing_mut().item_spacing.y = 5.;
-        ScrollArea::vertical()
-            .max_height(160.)
-            .show_rows(ui, 30., s.missing.len(), |ui, range| {
-                for i in range {
-                    let name = &s.missing[i].1;
-                    ui.horizontal(|ui| {
-                        if ui
-                            .button(tr(msg::REPLACE))
-                            .on_hover_text(tr(msg::SEARCH_SOUNDCLOUD))
-                            .clicked()
-                        {
-                            self.dialog = Some(Picker::missing(i, name, &self.ctx));
-                        }
-                        if ui.button(tr(msg::SKIP)).clicked() {
-                            skip = Some(i)
-                        }
-                        ui.add(Label::new(name.as_str()).truncate())
-                            .on_hover_text(name.as_str());
-                    });
-                }
-            });
-        if let Some(i) = skip {
-            s.skip_missing(i)
-        }
-        if replace_missing && !s.missing.is_empty() {
-            s.start(Action::Replace, json!(s.missing));
-        }
     }
 
     pub fn services_panel(&mut self, ui: &mut Ui) {
@@ -138,24 +94,20 @@ impl App {
             ui.small(tr(msg::TELEGRAM_SESSION_NOTICE));
             ui.small(tr(msg::ARCHIVE_NOTICE));
         }
-        if let Some(task) = &s.task {
-            if task.action.is_import() {
-                ui.label(tr(msg::WAIT_FOR_TASK));
-            } else {
-                if !s.prompt.is_empty() {
-                    s.telegram_prompt(ui);
-                }
-                s.cancel_button(ui);
+        if s.importing() {
+            ui.label(tr(msg::WAIT_FOR_TASK));
+        } else if s.task.is_some() {
+            if !s.prompt.is_empty() {
+                s.telegram_prompt(ui);
             }
+            s.cancel_button(ui);
         } else if s.linked && !s.reauth {
             ui.small(tr(msg::AUTO_SYNC));
             ui.horizontal_wrapped(|ui| {
                 if ui.button(tr(msg::SYNC)).clicked() {
-                    s.start(Action::Sync, snapshot(&self.library))
+                    s.start(ui.ctx(), Action::Sync, snapshot(&self.library))
                 }
-                if ui.button(tr(msg::DISCONNECT)).clicked() {
-                    s.start(Action::Unlink, Value::Null)
-                }
+                s.disconnect_button(ui);
             });
         } else {
             s.telegram_login(ui);
@@ -166,7 +118,56 @@ impl App {
     }
 }
 
+impl Preview {
+    fn missing_tracks(&mut self, ui: &mut Ui, dialog: &mut Option<Dialog>) -> bool {
+        if self.missing.is_empty() {
+            return false;
+        }
+        let mut skip = None;
+        ui.label(format!("{}: {}", tr(msg::NOT_FOUND), self.missing.len()));
+        let replace_missing = ui
+            .button(tr(msg::REPLACE_ALL))
+            .on_hover_text(tr(msg::SEARCH_SOUNDCLOUD))
+            .clicked();
+        ui.spacing_mut().item_spacing.y = 5.;
+        ScrollArea::vertical().max_height(160.).show_rows(
+            ui,
+            30.,
+            self.missing.len(),
+            |ui, range| {
+                for i in range {
+                    let name = &self.missing[i].1;
+                    ui.horizontal(|ui| {
+                        if ui
+                            .button(tr(msg::REPLACE))
+                            .on_hover_text(tr(msg::SEARCH_SOUNDCLOUD))
+                            .clicked()
+                        {
+                            *dialog = Some(Picker::missing(i, name, ui.ctx()));
+                        }
+                        if ui.button(tr(msg::SKIP)).clicked() {
+                            skip = Some(i)
+                        }
+                        ui.add(Label::new(name.as_str()).truncate())
+                            .on_hover_text(name.as_str());
+                    });
+                }
+            },
+        );
+        if let Some(i) = skip {
+            self.skip_missing(i)
+        }
+        replace_missing && !self.missing.is_empty()
+    }
+}
+
 impl Services {
+    fn disconnect_button(&mut self, ui: &mut Ui) {
+        if self.linked && ui.button(tr(msg::DISCONNECT)).clicked() {
+            self.start(ui.ctx(), Action::Unlink, Value::Null);
+        }
+    }
+
     fn cancel_button(&mut self, ui: &mut Ui) {
         if ui.button(tr(msg::CANCEL)).clicked() {
             self.cancel();
@@ -175,21 +176,15 @@ impl Services {
 
     fn import_source(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_enabled(
-                    !self.link.trim().is_empty(),
-                    Button::new(tr(msg::IMPORT_ACTION)),
-                )
-                .clicked()
-            {
-                self.start(Action::Import, json!(self.link))
+            if action_button(ui, msg::IMPORT_ACTION, !self.link.trim().is_empty()) {
+                self.start(ui.ctx(), Action::Import, json!(self.link))
             }
             if ui.button("CSV / JSON / M3U / M3U8").clicked() {
                 if let Some(file) = rfd::FileDialog::new()
-                    .add_filter("Spotify · CSV / JSON · M3U / M3U8", PLAYLIST_EXTENSIONS)
+                    .add_filter("Spotify · CSV / JSON · M3U / M3U8", EXTENSIONS)
                     .pick_file()
                 {
-                    self.open_export(file);
+                    self.open_export(file, ui.ctx());
                 }
             }
         });
@@ -198,7 +193,7 @@ impl Services {
     fn choose_playlist(&mut self, ui: &mut Ui) {
         let mut selected = None;
         ScrollArea::vertical().max_height(190.).show(ui, |ui| {
-            for (i, group) in self.choices.iter().enumerate() {
+            for (i, group) in self.previews.iter().enumerate() {
                 let name = &group.list.name;
                 let n = group.list.tracks.len();
                 if ui
@@ -212,7 +207,7 @@ impl Services {
         if let Some(index) = selected {
             self.select_export(index);
         } else if ui.button(tr(msg::CANCEL)).clicked() {
-            self.choices.clear();
+            self.previews.clear();
         }
     }
 
@@ -254,19 +249,15 @@ impl Services {
                     .desired_width(148.)
                     .char_limit(24),
             );
-            if ui
-                .add_enabled(
-                    configured && !self.phone.trim().is_empty(),
-                    Button::new(tr(msg::TELEGRAM_LOGIN)),
-                )
-                .clicked()
-            {
+            if action_button(
+                ui,
+                msg::TELEGRAM_LOGIN,
+                configured && !self.phone.trim().is_empty(),
+            ) {
                 let phone = std::mem::take(&mut self.phone);
-                self.start(Action::Link, json!(phone))
+                self.start(ui.ctx(), Action::Link, json!(phone))
             }
-            if self.linked && ui.button(tr(msg::DISCONNECT)).clicked() {
-                self.start(Action::Unlink, Value::Null)
-            }
+            self.disconnect_button(ui);
             ui.hyperlink_to(
                 tr(msg::SETUP),
                 "https://github.com/kitrochii/KiZplayer/blob/main/docs/services.md",

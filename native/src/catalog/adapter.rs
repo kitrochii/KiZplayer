@@ -45,17 +45,17 @@ pub(super) fn parse_output(action: &str, output: &[u8]) -> Res<Value> {
         .rsplit(|b| *b == b'\n')
         .find(|row| !row.iter().all(u8::is_ascii_whitespace))
         .ok_or(NO_RESPONSE)?;
-    parse_line(action, last)?.ok_or_else(|| NO_RESPONSE.into())
+    check_reply(
+        action,
+        serde_json::from_slice(last).map_err(|_| NO_RESPONSE)?,
+    )
 }
 
-fn parse_line(action: &str, line: &[u8]) -> Res<Option<Value>> {
-    let Ok(value) = serde_json::from_slice::<Value>(line) else {
-        return Ok(None);
-    };
+fn check_reply(action: &str, value: Value) -> Res<Value> {
     if let Some(code) = value["error"].as_str() {
         return Err(service_error(action, code).into());
     }
-    Ok(Some(value))
+    Ok(value)
 }
 
 fn service_error(action: &str, code: &str) -> &'static str {
@@ -79,30 +79,24 @@ pub(super) fn stream(action: &str, data: Value, partial: impl FnMut(Vec<Track>))
 
 fn read_stream(
     action: &str,
-    mut reader: impl BufRead,
+    reader: impl BufRead,
     mut partial: impl FnMut(Vec<Track>),
 ) -> Res<Value> {
-    let mut line = Vec::new();
-    loop {
-        line.clear();
-        if reader
-            .read_until(b'\n', &mut line)
-            .map_err(|_| NO_RESPONSE)?
-            == 0
-        {
-            return Err(NO_RESPONSE.into());
-        }
-        let Some(mut value) = parse_line(action, &line)? else {
-            continue;
-        };
+    let is_final = match action {
+        "resolve" => Value::is_string,
+        _ => Value::is_array,
+    };
+    for reply in child::json_lines(reader) {
+        let mut value = check_reply(action, reply)?;
         if let Some(rows) = value.get_mut("partial") {
             if let Ok(rows) = serde_json::from_value(rows.take()) {
                 partial(rows);
             }
-        } else if value.is_string() || value.is_array() {
+        } else if is_final(&value) {
             return Ok(value);
         }
     }
+    Err(NO_RESPONSE.into())
 }
 
 fn explanation(code: &str) -> &'static str {
@@ -175,6 +169,7 @@ mod tests {
         let input = br#"diagnostic
 {"partial":[{"id":"one","source":"sc"}]}
 {"partial":false}
+"diagnostic"
 [{"id":"two","source":"yt"}]
 {"error":"late"}
 "#;
@@ -188,7 +183,7 @@ mod tests {
     #[test]
     fn stream_handles_resolved_path_failure_and_missing_result() {
         let read = |input: &str| read_stream("resolve", input.as_bytes(), |_| panic!());
-        assert_eq!(read(r#""song.m4a""#).unwrap(), "song.m4a");
+        assert_eq!(read("[]\n\"song.m4a\"").unwrap(), "song.m4a");
         assert_eq!(
             read(r#"{"error":"disk"}"#).unwrap_err(),
             explanation("disk")

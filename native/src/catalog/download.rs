@@ -90,11 +90,15 @@ fn direct(t: &Track) -> Res<PathBuf> {
     if t.source == "demo" {
         return crate::demo::audio();
     }
+    let preview = t.is_preview();
+    if !preview && t.source != "au" {
+        return Err(msg::FILE_MISSING.into());
+    }
     let dir = music_dir();
     fs::create_dir_all(dir).map_err(|_| msg::CACHE_ACCESS_ERROR)?;
     let id = t.safe_id();
     let path = t.download_path(dir, &id);
-    let url = if t.is_preview() {
+    let url = if preview {
         previews::url(&id, t.source == "it")?
     } else {
         format!("https://api.audius.co/v1/tracks/{id}/stream")
@@ -104,7 +108,7 @@ fn direct(t: &Track) -> Res<PathBuf> {
         .map_err(|_| msg::TRACK_UNAVAILABLE)?
         .into_reader();
     let mut file = save_stream(stream, dir)?;
-    if t.is_preview() {
+    if preview {
         file = decode_preview(&file, dir)?;
     }
     file.persist(&path).map_err(|_| msg::CACHE_ERROR)?;
@@ -171,6 +175,27 @@ mod tests {
         assert_eq!(fs::read(&file).unwrap(), b"partial");
         drop(file);
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn legacy_tracks_use_only_the_local_cache() {
+        let dir = music_dir();
+        fs::create_dir_all(dir).unwrap();
+        let file = tempfile::Builder::new()
+            .prefix("legacy-")
+            .suffix(".m4a")
+            .tempfile_in(dir)
+            .unwrap();
+        fs::write(file.path(), b"cached").unwrap();
+        let id = file.path().file_stem().unwrap().to_string_lossy();
+        let tracks = ["win", "unknown"].map(|source| Track::stub(source, &id));
+        for t in &tracks {
+            assert_eq!(audio(t).unwrap(), file.path());
+        }
+        file.close().unwrap();
+        for t in &tracks {
+            assert_eq!(audio(t).unwrap_err(), msg::FILE_MISSING);
+        }
     }
 
     #[test]
