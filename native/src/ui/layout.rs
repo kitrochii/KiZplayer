@@ -1,6 +1,5 @@
 use super::*;
 
-// Размеры в логических точках уже учитывают масштаб системы.
 pub(super) struct LayoutSize {
     pub(super) narrow: bool,
     top: f32,
@@ -280,6 +279,7 @@ impl App {
         ) {
             self.library.english = !self.library.english;
             crate::lang::set(self.library.english);
+            self.library_view.invalidate();
             self.tray.translate();
             self.dirty();
         }

@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import youtube  # Адаптер настраивает пути к корню приложения и media_lib.
+import youtube
 import music_cache
 
 

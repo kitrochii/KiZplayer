@@ -1,6 +1,7 @@
 mod artwork;
 mod audio;
 mod cache;
+mod events;
 mod library;
 mod lyrics;
 mod playback;
@@ -11,14 +12,13 @@ use crate::lang::msg;
 use crate::{catalog, catalog::*, player::*};
 use cache::CacheJob;
 use eframe::egui::{self, Context, TextureHandle};
+use events::Event;
 use lyrics::LyricFinder;
 use queue::{ShuffleHistory, Upcoming};
 use std::{
     cell::OnceCell,
     collections::HashSet,
-    path::PathBuf,
     sync::mpsc::{self, Receiver, Sender},
-    thread,
     time::{Duration, Instant},
 };
 
@@ -43,17 +43,6 @@ pub enum Dialog {
     Add(Track),
     Lyrics,
     Import,
-}
-enum Event {
-    SavedRecordings(Vec<(String, String)>),
-    Choices(u64, Res<Vec<LyricChoice>>),
-    Probe(Res<Vec<(String, String)>>),
-    Cached(Track, Res<PathBuf>),
-    Results(u64, Res<Vec<Track>>),
-    EarlyResults(u64, Vec<Track>),
-    Audio(u64, Res<PathBuf>),
-    Words(u64, bool, Res<Lyrics>),
-    Cover(String, u64, Option<artwork::Cover>),
 }
 pub struct App {
     upcoming: Option<Upcoming>,
@@ -181,7 +170,6 @@ impl App {
             pending_save: None,
         };
         app.restore_session();
-        let current = app.current.clone();
         if app.library.recordings.is_empty() {
             let keys: Vec<_> = app
                 .library
@@ -196,33 +184,46 @@ impl App {
             }
         }
         app.deck.spectrum.eq.set(app.library.eq);
-        app.deck.duration = current.duration as f64;
-        app.request_cover(&current);
+        app.deck.duration = app.current.duration as f64;
+        app.request_current_cover();
         app.load_lyrics();
         app
     }
-    fn job(&self, f: impl FnOnce() -> Event + Send + 'static) {
-        let tx = self.tx.clone();
-        let ctx = self.ctx.clone();
-        thread::spawn(move || {
-            let _ = tx.send(f());
-            ctx.request_repaint()
-        });
-    }
+    const SAVE_DELAY: Duration = Duration::from_millis(300);
+
     pub fn dirty(&mut self) {
         self.pending_save = Some(Instant::now());
-        self.ctx.request_repaint_after(Duration::from_millis(400))
+        self.ctx.request_repaint_after(Self::SAVE_DELAY)
     }
     pub fn save_choice(&mut self) {
         self.library_view.invalidate();
+        if !self.save_library() {
+            self.dirty();
+        }
+    }
+
+    fn save_library(&mut self) -> bool {
         self.pending_save = None;
         if self.library.save().is_err() {
             self.notify(msg::LIBRARY_SAVE_ERROR);
-            self.dirty();
+            return false;
+        }
+        self.services.library_saved(&self.library);
+        true
+    }
+
+    fn flush_if_due(&mut self) {
+        let Some(changed) = self.pending_save else {
+            return;
+        };
+        let remaining = Self::SAVE_DELAY.saturating_sub(changed.elapsed());
+        if remaining.is_zero() {
+            self.save_library();
         } else {
-            self.services.library_saved(&self.library);
+            self.ctx.request_repaint_after(remaining);
         }
     }
+
     pub fn notify(&mut self, text: impl Into<String>) {
         self.toast = Some((text.into(), Instant::now()));
         self.ctx.request_repaint_after(Duration::from_secs(4))
@@ -235,24 +236,6 @@ impl App {
         self.report.clear();
         self.job(|| Event::Probe(catalog::probe()))
     }
-    pub fn choose_cover(&mut self, reset: bool) {
-        let key = self.current.key();
-        if reset {
-            self.library.custom_art.remove(&key);
-        } else if let Some(file) = rfd::FileDialog::new()
-            .add_filter(crate::lang::tr(msg::COVER), &["png", "jpg", "jpeg", "webp"])
-            .pick_file()
-        {
-            self.library.custom_art.insert(key.clone(), file);
-        } else {
-            return;
-        }
-        self.artwork_cache.invalidate(&key);
-        self.lyric_tint = None;
-        self.big_art = None;
-        self.request_cover(&self.current.clone());
-        self.dirty();
-    }
     pub fn update(&mut self) {
         self.poll_tab();
         if matches!(self.dialog, Some(Dialog::Replace(_))) {
@@ -264,76 +247,14 @@ impl App {
             self.deck.end_preview();
         }
         self.updates.poll(&self.ctx, self.library.auto_update);
-        while let Ok(event) = self.rx.try_recv() {
-            match event {
-                Event::SavedRecordings(rows) => {
-                    if !rows.is_empty() {
-                        for (k, v) in rows {
-                            self.library.recordings.entry(k).or_insert(v);
-                        }
-                        self.dirty();
-                    }
-                }
-                Event::Probe(result) => {
-                    self.checking = false;
-                    self.report = result.unwrap_or_else(|e| vec![("Python".into(), e)]);
-                }
-                Event::Cached(track, result) => self.cache_result(track, result),
-                Event::EarlyResults(id, rows) if id == self.search_id && self.searching => {
-                    self.results = rows;
-                }
-                Event::Results(id, result) if id == self.search_id => {
-                    self.searching = false;
-                    match result {
-                        Ok(list) => self.results = list,
-                        Err(msg) => self.notify(msg),
-                    }
-                }
-                Event::Audio(id, result) if id == self.audio_id => self.audio_result(result),
-                Event::Choices(id, result) if id == self.finder_id => self.show_choices(result),
-                Event::Words(id, true, result) if id == self.words_id => {
-                    self.finish_lyric_refresh(result)
-                }
-                Event::Words(id, false, result) if id == self.words_id => {
-                    self.lyrics = result.unwrap_or_else(|msg| Lyrics {
-                        source: msg,
-                        ..Default::default()
-                    });
-                }
-                Event::Cover(key, version, cover) => {
-                    let current = self.current.key();
-                    let active = key == current;
-                    if self.artwork_cache.finish(key, version, cover, &current) && active {
-                        self.lyric_tint = None;
-                        self.big_art = None;
-                        if self.library.discord {
-                            self.presence.cover_ready(&self.current);
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
+        self.poll_events();
         self.check_idle();
         self.prepare_next();
         if self.deck.sink.as_ref().is_some_and(|s| s.empty()) {
             self.deck.stop();
             self.advance(1, true)
         }
-        if let Some(changed) = self.pending_save {
-            let remaining = Duration::from_millis(300).saturating_sub(changed.elapsed());
-            if remaining.is_zero() {
-                self.pending_save = None;
-                if self.library.save().is_err() {
-                    self.notify(msg::LIBRARY_SAVE_ERROR)
-                } else {
-                    self.services.library_saved(&self.library);
-                }
-            } else {
-                // Early frames (e.g. cover loads) can consume a delayed repaint.
-                self.ctx.request_repaint_after(remaining);
-            }
-        }
+        self.flush_if_due();
         if self
             .toast
             .as_ref()
@@ -341,11 +262,12 @@ impl App {
         {
             self.toast = None
         }
-        if self.playing() || self.busy || self.searching {
+        let playing = self.playing();
+        if playing || self.busy || self.searching {
             self.ctx
                 .request_repaint_after(Duration::from_millis(if self.tray.hidden {
                     250
-                } else if self.playing() {
+                } else if playing {
                     45
                 } else {
                     100

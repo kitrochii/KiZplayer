@@ -45,13 +45,13 @@ impl App {
                     action = Some((i, command));
                 }
                 let thumb = rect(area.left() + 6., area.center().y - 17., 34., 34.);
-                if self.thumb(ui, t, thumb) {
-                    covers.push(t.clone());
+                if let Some(key) = self.thumb(ui, t, thumb) {
+                    covers.push((i, key));
                 }
             }
         });
-        for t in covers {
-            self.request_cover(&t);
+        for (i, key) in covers {
+            self.request_row_cover(i, key);
         }
         if let Some((i, command)) = action {
             self.apply_row_action(i, command);
@@ -95,7 +95,7 @@ impl App {
             ui,
             pos2(x + 50., cy + 9.),
             main.width() - 104.,
-            &format!("{} · {}", t.artist, tr(t.origin())),
+            &format!("{} · {}", t.display_artist(), tr(t.origin())),
             11.7,
             false,
             muted(ui),

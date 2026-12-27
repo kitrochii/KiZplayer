@@ -1,5 +1,6 @@
 use super::{App, Event};
 use crate::catalog::{self, Track};
+use crate::lang::{msg, tr};
 use eframe::egui::{ColorImage, Context, TextureHandle, TextureOptions};
 use image::RgbaImage;
 use std::{
@@ -113,7 +114,7 @@ impl Artwork {
         }
     }
 
-    fn enqueue(&mut self, key: String, track: &Track, custom: Option<&PathBuf>, current: bool) {
+    fn enqueue(&mut self, key: String, track: Track, custom: Option<&PathBuf>, current: bool) {
         if !self.needed(&key, current) {
             return;
         }
@@ -132,7 +133,7 @@ impl Artwork {
         let job = Request {
             version: self.version,
             key,
-            track: track.clone(),
+            track,
             custom: custom.cloned(),
         };
         if current {
@@ -159,7 +160,6 @@ impl Artwork {
         self.entries.remove(key);
         self.failed.remove(key);
         self.waiting.retain(|job| job.key != key);
-        // Устаревший запрос по-прежнему занимает рабочий поток до его ответа.
         for active in self.running.values_mut() {
             if active.as_deref() == Some(key) {
                 *active = None;
@@ -211,112 +211,45 @@ impl App {
         self.has_cover_source(t, key) && self.artwork_cache.needed(key, t.same(&self.current))
     }
 
-    pub fn request_cover(&mut self, t: &Track) {
-        let key = t.key();
-        if !self.has_cover_source(t, &key) {
+    pub fn request_current_cover(&mut self) {
+        let key = self.current.key();
+        if self.needs_cover(&self.current, &key) {
+            let custom = self.library.custom_art.get(&key);
+            self.artwork_cache
+                .enqueue(key, self.current.clone(), custom, true);
+        }
+    }
+
+    pub fn request_row_cover(&mut self, index: usize, key: String) {
+        let t = self.library.selected(&self.tracks()[index]);
+        let current = t.same(&self.current);
+        if !self.artwork_cache.needed(&key, current) {
             return;
         }
+        let track = t.clone();
         let custom = self.library.custom_art.get(&key);
-        self.artwork_cache
-            .enqueue(key, t, custom, t.same(&self.current));
+        self.artwork_cache.enqueue(key, track, custom, current);
+    }
+
+    pub fn choose_cover(&mut self, reset: bool) {
+        let key = self.current.key();
+        if reset {
+            self.library.custom_art.remove(&key);
+        } else if let Some(file) = rfd::FileDialog::new()
+            .add_filter(tr(msg::COVER), &["png", "jpg", "jpeg", "webp"])
+            .pick_file()
+        {
+            self.library.custom_art.insert(key.clone(), file);
+        } else {
+            return;
+        }
+        self.artwork_cache.invalidate(&key);
+        self.lyric_tint = None;
+        self.big_art = None;
+        self.request_current_cover();
+        self.dirty();
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn setup() -> (Artwork, mpsc::Receiver<Request>) {
-        let (tx, rx) = mpsc::channel();
-        (Artwork::with_sender(tx), rx)
-    }
-
-    fn request(cache: &mut Artwork, key: &str, current: bool) {
-        assert!(cache.needed(key, current));
-        cache.enqueue(key.to_owned(), &Track::default(), None, current);
-    }
-
-    #[test]
-    fn replacement_ignores_old_jobs_and_evicts_only_the_coldest_thumbnail() {
-        let ctx = Context::default();
-        let (mut cache, rx) = setup();
-        let make = || Some(Cover::new(&ctx, "test", RgbaImage::new(4, 4)));
-        for i in 0..CAPACITY {
-            request(&mut cache, &i.to_string(), false);
-            let job = rx.try_recv().unwrap();
-            assert!(cache.finish(job.key, job.version, make(), "0"));
-        }
-        let old = Instant::now() - Duration::from_secs(10);
-        for key in ["0", "1", "2"] {
-            cache.entries[key].used.set(old);
-        }
-        assert!(cache.get("1").is_some());
-        request(&mut cache, "new", true);
-        let first = rx.try_recv().unwrap();
-        cache.invalidate("new");
-        request(&mut cache, "new", true);
-        let second = rx.try_recv().unwrap();
-        assert!(!cache.finish(first.key, first.version, None, "0"));
-        assert!(cache.finish(second.key, second.version, make(), "0"));
-        assert_eq!(cache.entries.len(), CAPACITY);
-        for key in ["0", "1", "new"] {
-            assert!(cache.get(key).is_some());
-        }
-        assert!(cache.get("2").is_none());
-    }
-
-    #[test]
-    fn backlog_reserves_playback_and_failures_can_retry() {
-        let (mut cache, rx) = setup();
-        for i in 0..WORKERS * 2 {
-            request(&mut cache, &i.to_string(), false);
-        }
-        assert!(!cache.needed("next", false));
-        cache.enqueue("next".into(), &Track::default(), None, false);
-        assert_eq!(cache.waiting.len(), WORKERS);
-        assert!(cache.needed("next", true));
-        assert!(!cache.needed("0", true));
-        let job = rx.try_recv().unwrap();
-        assert!(!cache.finish(job.key, job.version, None, "next"));
-        assert!(!cache.needed("0", false));
-        cache.failed.insert("0".into(), Instant::now() - RETRY);
-        assert!(cache.needed("0", false));
-    }
-
-    #[test]
-    fn rapid_switches_keep_only_a_bounded_backlog_and_prioritize_the_latest() {
-        let (mut cache, rx) = setup();
-        for i in 0..1000 {
-            request(&mut cache, &i.to_string(), true);
-            assert!(cache.running.len() <= WORKERS);
-            assert!(cache.waiting.len() <= WORKERS);
-        }
-        let running: Vec<_> = rx.try_iter().collect();
-        assert_eq!(running.len(), WORKERS);
-        let first = &running[0];
-        assert!(!cache.finish(first.key.clone(), first.version, None, "999"));
-        assert_eq!(rx.try_recv().unwrap().key, "999");
-        assert!(cache.needed("4", false));
-    }
-
-    #[test]
-    fn queued_thumbnail_can_be_promoted_and_a_stale_reply_releases_its_slot() {
-        let (mut cache, rx) = setup();
-        for i in 0..WORKERS {
-            request(&mut cache, &i.to_string(), false);
-        }
-        let running: Vec<_> = rx.try_iter().collect();
-        request(&mut cache, "row", false);
-        request(&mut cache, "selected", false);
-        request(&mut cache, "selected", true);
-        assert_eq!(cache.waiting.len(), 2);
-        assert!(!cache.needed("selected", true));
-        cache.invalidate("0");
-        assert!(rx.try_recv().is_err());
-        assert!(!cache.finish("0".into(), running[0].version, None, "selected"));
-        assert_eq!(rx.try_recv().unwrap().key, "selected");
-        assert!(cache.needed("0", false));
-        cache.invalidate("row");
-        assert!(cache.waiting.is_empty());
-    }
-}
+mod tests;

@@ -36,7 +36,7 @@ impl App {
         self.deck.duration = t.duration as f64;
         self.busy = true;
         self.error.clear();
-        self.request_cover(&t);
+        self.request_current_cover();
         self.load_lyrics();
         let quality = self.library.quality;
         let recording = self.library.recording(&t);

@@ -78,7 +78,6 @@ fn restore_files(from: &[Track], to: &mut Vec<Track>) {
 }
 
 fn restore_lists(from: &[List], to: &mut Vec<List>) {
-    // Telegram distinguishes equal names by their occurrence in each library.
     let mut slots: HashMap<_, VecDeque<_>> = HashMap::new();
     for list in to.iter_mut() {
         slots

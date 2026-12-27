@@ -4,11 +4,59 @@ import time
 from unittest.mock import Mock, patch
 
 import music_cache
-from sources import playback
+from sources import playback, providers
 from . import AdapterTests
 
 
 class PlaybackTests(AdapterTests):
+    def test_downloader_reports_codes_for_the_interface(self):
+        for stderr, code in [
+            (b"Sign in to confirm", "login"),
+            (b"login_required", "login"),
+            (b"HTTP Error 429", "429"),
+            (b"unknown", "unavailable"),
+        ]:
+            with (
+                self.subTest(stderr=stderr),
+                patch.object(
+                    music_cache, "run_downloader", return_value=Mock(returncode=1, stderr=stderr)
+                ),
+            ):
+                with self.assertRaises(music_cache.Unavailable) as error:
+                    music_cache.download("A1234567890", "best")
+                self.assertEqual(playback.reason(error.exception), code)
+
+    def test_streams_are_checked_before_publishing(self):
+        track = dict(id="abc", duration=123)
+        with (
+            patch.object(providers.requests, "get") as get,
+            patch.object(providers, "MAX_AUDIO_BYTES", 4),
+            patch.object(music_cache, "store_audio") as publish,
+        ):
+            response = get.return_value.__enter__.return_value
+            for kind, chunks, error in [
+                ("text/html", [b"a"], "audio"),
+                ("audio/mpeg", [], "empty"),
+                ("audio/mpeg", [b"1234", b"5"], "size"),
+            ]:
+                response.headers = {"Content-Type": kind}
+                response.iter_content.return_value = chunks
+                with self.assertRaisesRegex(ValueError, error):
+                    providers.audius_audio(track, "best")
+                publish.assert_not_called()
+                self.assertEqual(list(self.cache.iterdir()), [])
+            response.iter_content.return_value = [b"12", b"34"]
+            publish.side_effect = lambda path, *args: (path.read_bytes(), args)
+            self.assertEqual(providers.audius_audio(track, "96"), (b"1234", ("au-abc", "96", 123)))
+
+    def test_cache_age_handles_identical_timestamps_and_expiry_boundaries(self):
+        written = 1_800_000_000_123_456_700
+        path = Mock()
+        path.stat.return_value.st_mtime_ns = written
+        for delta, seconds in [(-1, -1), (0, 0), (89_999_999_999, 89), (90_000_000_000, 90)]:
+            with patch.object(time, "time_ns", return_value=written + delta):
+                self.assertEqual(music_cache.age_seconds(path), seconds)
+
     def test_candidate_metadata_expires_and_is_scoped_to_route(self):
         rows = [dict(source="yt", id="first", artist="a", title="b", duration=120, url="private")]
         search = Mock(return_value=rows)

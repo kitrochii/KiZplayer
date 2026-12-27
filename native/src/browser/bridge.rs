@@ -166,7 +166,6 @@ impl Bridge {
                 let _ = send(&mut stream, &json!({"target": self.target}));
             } else {
                 let delivered = send(&mut stream, &self.pending).is_ok();
-                // Пока вкладка ждёт загрузки, расширение ещё не применяет команды.
                 if state.status == Playback::Waiting {
                     continue;
                 }

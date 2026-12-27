@@ -2,6 +2,20 @@ use super::*;
 use std::fs;
 
 #[test]
+fn export_checks_the_cache_again_after_a_track_change_or_timeout() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = Track::local(dir.path().join("first.wav"));
+    let second = Track::local(dir.path().join("second.wav"));
+    let mut export = Export::default();
+    assert!(!export.cached_audio_ready(&first.key(), &first));
+    fs::write(&first.id, b"test").unwrap();
+    assert!(!export.cached_audio_ready(&first.key(), &first));
+    export.availability.as_mut().unwrap().checked -= Duration::from_secs(2);
+    assert!(export.cached_audio_ready(&first.key(), &first));
+    assert!(!export.cached_audio_ready(&second.key(), &second));
+}
+
+#[test]
 fn cover_colors() {
     let mut art = image::RgbaImage::from_pixel(20, 20, image::Rgba([90, 90, 90, 255]));
     let theme = ACCENTS[5];
@@ -52,6 +66,28 @@ fn failed_or_cancelled_export_preserves_destination() {
     assert_eq!(job.encode().unwrap_err(), msg::EXPORT_CANCELLED);
     assert_eq!(fs::read(path).unwrap(), b"old");
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn incremental_export_matches_a_fresh_frame_after_seeks() {
+    use crate::spectrum::BANDS;
+    let mut job = demo_job(PathBuf::new());
+    job.h = 720;
+    job.words.lines = vec![
+        (0., "Первая строка".into()),
+        (1., "Длинная строка с переносом и пробелами".into()),
+        (2., String::new()),
+    ];
+    job.words.timed = true;
+    let mut renderer = render::Renderer::new(&job, 3.).unwrap();
+    let mut fresh = render::Renderer::new(&job, 3.).unwrap();
+    let levels = std::array::from_fn(|i| (i % 5) as f32 * 0.25);
+    let expected = fresh.frame(1.42, levels);
+    for t in [0., 0.8, 1.4, 1.41, 1.8, 2.9, 0.2] {
+        renderer.frame(t, [1.; BANDS]);
+        renderer.frame(t, [0.; BANDS]);
+        assert!(renderer.frame(1.42, levels) == expected, "t={t}");
+    }
 }
 
 #[test]

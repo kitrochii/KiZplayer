@@ -1,15 +1,15 @@
+mod lyrics;
+
 use super::{Job, WIDTH};
 use crate::{
     catalog::Res,
     lang::msg,
     spectrum::BANDS,
-    ui::{
-        clock, font_bytes,
-        terminal::{raster, reveal, wrap},
-    },
+    ui::{clock, font_bytes, terminal::raster},
 };
 use ab_glyph::{point, Font, FontArc, PxScale, ScaleFont};
 use image::{Rgb, RgbImage};
+use lyrics::LyricLayout;
 
 const DARK: [u8; 3] = [0; 3];
 const CENTER: f32 = WIDTH as f32 * 0.5;
@@ -29,14 +29,8 @@ struct SpectrumLayout {
     bar_width: u32,
     start: u32,
     font_size: f32,
-}
-
-struct LyricLayout {
-    top: u32,
-    bottom: u32,
-    side: u32,
-    font_size: f32,
-    limit: usize,
+    heights: [u32; BANDS],
+    second: Option<u64>,
 }
 
 impl<'a> Renderer<'a> {
@@ -104,13 +98,7 @@ impl<'a> Renderer<'a> {
             job.colors.accent,
         );
         let font_size = sz * job.scale.clamp(0.8, 1.45);
-        let lyrics = LyricLayout {
-            top: ly,
-            bottom: ly + lh,
-            side,
-            font_size,
-            limit: ((side - 40) as f32 / (font_size * 0.56)) as usize,
-        };
+        let lyrics = LyricLayout::new(ly, lh, side, font_size);
         let base = info + ih - (2.45 * sz) as u32;
         let bar_width = (side - 52) / BANDS as u32;
         let spectrum = SpectrumLayout {
@@ -119,6 +107,8 @@ impl<'a> Renderer<'a> {
             bar_width,
             start: (WIDTH - bar_width * BANDS as u32) / 2,
             font_size: sz,
+            heights: [0; BANDS],
+            second: None,
         };
         Ok(Self {
             job,
@@ -133,130 +123,51 @@ impl<'a> Renderer<'a> {
     pub(super) fn frame(&mut self, time: f64, levels: [f32; BANDS]) -> &[u8] {
         let left = (WIDTH - self.lyrics.side) / 2;
         let width = self.lyrics.side - 6;
-        let bars = &self.spectrum;
-        block(
-            &mut self.canvas,
-            left + 3,
-            bars.base - bars.height,
-            width,
-            bars.height + (1.16 * bars.font_size) as u32,
-            DARK,
-        );
-        for (i, level) in levels.iter().enumerate() {
-            let n = (level * bars.height as f32).max(2.) as u32;
+        let bars = &mut self.spectrum;
+        for (i, (level, old)) in levels.iter().zip(&mut bars.heights).enumerate() {
+            let height = (level * bars.height as f32).max(2.) as u32;
+            if height == *old {
+                continue;
+            }
+            let color = if height > *old {
+                self.job.colors.accent
+            } else {
+                DARK
+            };
             block(
                 &mut self.canvas,
                 bars.start + i as u32 * bars.bar_width,
-                bars.base - n,
+                bars.base - height.max(*old),
                 bars.bar_width,
-                n,
+                height.abs_diff(*old),
+                color,
+            );
+            *old = height;
+        }
+        let second = time as u64;
+        if bars.second != Some(second) {
+            bars.second = Some(second);
+            block(
+                &mut self.canvas,
+                left + 3,
+                bars.base,
+                width,
+                (1.16 * bars.font_size) as u32,
+                DARK,
+            );
+            text(
+                &mut self.canvas,
+                &self.font,
+                &format!("{}  /  {}", clock(time), clock(self.duration)),
+                CENTER,
+                bars.base as f32 + bars.font_size * 0.6,
+                bars.font_size * 0.94,
                 self.job.colors.accent,
-            )
+            );
         }
-        text(
-            &mut self.canvas,
-            &self.font,
-            &format!("{}  /  {}", clock(time), clock(self.duration)),
-            CENTER,
-            bars.base as f32 + bars.font_size * 0.6,
-            bars.font_size * 0.94,
-            self.job.colors.accent,
-        );
-        block(
-            &mut self.canvas,
-            left + 3,
-            self.lyrics.top + 14,
-            width,
-            self.lyrics.bottom - self.lyrics.top - 18,
-            DARK,
-        );
-        self.job.draw_words(
-            &mut self.canvas,
-            &self.font,
-            time,
-            self.duration,
-            &self.lyrics,
-        );
+        self.lyrics
+            .draw(self.job, &mut self.canvas, &self.font, time, self.duration);
         self.canvas.as_raw()
-    }
-}
-
-impl Job {
-    fn draw_words(
-        &self,
-        canvas: &mut RgbImage,
-        font: &FontArc,
-        t: f64,
-        dur: f64,
-        layout: &LyricLayout,
-    ) {
-        let rows = &self.words.lines;
-        let colors = self.lyric_colors.as_ref().unwrap_or(&self.colors);
-        if rows.is_empty() {
-            return;
-        }
-        let step = dur / rows.len() as f64;
-        let current = if self.words.timed {
-            rows.partition_point(|l| l.0 <= t).saturating_sub(1)
-        } else {
-            ((t / step) as usize).min(rows.len() - 1)
-        };
-        let time = |i: usize| {
-            if self.words.timed {
-                rows.get(i).map(|s| s.0).unwrap_or(dur)
-            } else {
-                i as f64 * step
-            }
-        };
-        let fraction =
-            (t - time(current)) / ((time(current + 1) - time(current)) * 0.82).clamp(0.15, 6.);
-        let shown = reveal(&rows[current].1, fraction, self.mode);
-        let sz = layout.font_size;
-        let mut y = layout.bottom as f32 - sz * 0.88;
-        for i in (0..=current).rev() {
-            let s = if i == current { &shown } else { &rows[i].1 };
-            let parts = wrap(if s.is_empty() { "♪" } else { s }, layout.limit);
-            for (k, line) in parts.iter().rev().enumerate() {
-                if y < layout.top as f32 + 15. + sz * 0.45 {
-                    return;
-                }
-                let w = line.chars().count() as f32 * sz * 0.55;
-                let span = (layout.side as f32 - w) * 0.5 - 18.;
-                let cx = CENTER
-                    + match self.align {
-                        0 => -span,
-                        2 => span,
-                        _ => 0.,
-                    };
-                text(
-                    canvas,
-                    font,
-                    line,
-                    cx,
-                    y,
-                    sz,
-                    if i == current {
-                        colors.text
-                    } else {
-                        colors.dim
-                    },
-                );
-                if i == current && k == 0 && t.fract() < 0.74 {
-                    block(
-                        canvas,
-                        (cx + w / 2. + 1.) as u32,
-                        (y - sz * 0.5) as u32,
-                        (sz * 0.42) as u32,
-                        sz as u32,
-                        colors.accent,
-                    )
-                }
-                y -= sz * 1.14;
-            }
-            if i == current {
-                y -= sz * 0.55
-            }
-        }
     }
 }
 

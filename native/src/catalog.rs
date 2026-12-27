@@ -21,7 +21,9 @@ pub use download::download;
 pub use library::{CustomTheme, Library, List, Repeat};
 pub use lyrics::{lyric_search, lyrics, LyricChoice, LyricLookup, Lyrics};
 pub use runtime::{data, encoder, music_command, python, root};
-pub use search::{combined, search, suggestions, ALL, SOURCES};
+#[cfg(test)]
+pub use search::search;
+pub use search::{interactive_search, suggestions, ALL, SOURCES};
 pub use track::{Track, AUDIO_EXTENSIONS};
 
 use serde_json::Value;

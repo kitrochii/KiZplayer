@@ -92,9 +92,7 @@ impl App {
             }
             Image::from_texture(&self.big_art.as_ref().unwrap().2).paint_at(ui, r)
         } else {
-            if self.needs_cover(&self.current, &key) {
-                self.request_cover(&self.current.clone());
-            }
+            self.request_current_cover();
             for j in 0..25 {
                 let d = r.width() / 35.;
                 let dot = (d - 2.).max(d * 0.6);

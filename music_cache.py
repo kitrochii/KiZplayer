@@ -1,4 +1,3 @@
-"""Audio download and local cache for KiZplayer."""
 import os
 import re
 import shutil
@@ -22,6 +21,11 @@ SLOTS = threading.BoundedSemaphore(2)
 
 class Unavailable(Exception):
     pass
+
+
+def age_seconds(path):
+    written = path.stat().st_mtime_ns
+    return (time.time_ns() - written) // 1_000_000_000
 
 
 def check_audio(path, expected=0):
@@ -73,7 +77,7 @@ def run_downloader(args, tmp, env):
     details=result.stderr.decode("utf8","replace").lower()
     if any(s in details for s in ("http error 403","http error 429","sign in","login_required")):
         return result
-    from native.youtube import tls_reason, transient
+    from sources.errors import tls_reason, transient
     error=ValueError(details)
     retry=args.copy()
     if tls_reason(error)=="tls-trust":
@@ -89,11 +93,7 @@ def run_downloader(args, tmp, env):
 
 def download(video, quality=None, expected=0):
     if not re.fullmatch(r"[a-zA-Z0-9_-]{11}", video):
-        raise Unavailable("YouTube: неверный ID")
-    # The original project already includes the demo recording.
-    demo = ROOT / "web" / "api" / "media" / "Barry_Dylan.m4a"
-    if video == "thIdYTuAr0M" and demo.is_file():
-        return demo
+        raise Unavailable("track")
     CACHE.mkdir(parents=True, exist_ok=True)
     with LOCKS[hash(video) % len(LOCKS)]:
         for ext in AUDIO_EXTENSIONS:
@@ -132,9 +132,9 @@ def download(video, quality=None, expected=0):
                     raise Unavailable("403")
                 if b"http error 429" in details:
                     raise Unavailable("429")
-                if any(key in result.stderr.lower() for key in (b"sign in",b"login_required",b"login required",b"requires authentication")):
-                    raise Unavailable("YouTube требует входа для этой записи.")
-                raise Unavailable("YouTube не отдал аудиодорожку.")
+                if any(key in details for key in (b"sign in", b"login_required", b"login required", b"requires authentication")):
+                    raise Unavailable("login")
+                raise Unavailable("unavailable")
             for ext in AUDIO_EXTENSIONS:
                 audio = Path(tmp) / f"track.{ext}"
                 if audio.is_file() and audio.stat().st_size:
@@ -143,4 +143,4 @@ def download(video, quality=None, expected=0):
                     dest = CACHE / f"{video}.{ext}"
                     audio.replace(dest)
                     return dest
-            raise Unavailable("Нет подходящего аудио до 100 МБ.")
+            raise Unavailable("unavailable")

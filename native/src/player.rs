@@ -1,7 +1,12 @@
 use crate::catalog::Res;
 use crate::lang::msg;
 use rodio::{Decoder, OutputStream, OutputStreamBuilder, Sink, Source};
-use std::{fs::File, io::BufReader, path::Path, time::Duration};
+use std::{
+    fs::File,
+    io::BufReader,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 fn decode(path: &Path) -> Res<Decoder<BufReader<File>>> {
     let file = File::open(path).map_err(|_| msg::FILE_MISSING)?;
@@ -19,6 +24,7 @@ pub struct Deck {
     pub tab: Option<crate::browser::Tab>,
     stream: Option<OutputStream>,
     pub sink: Option<Sink>,
+    opened: Option<PathBuf>,
     preview: Option<Preview>,
     pub duration: f64,
     pub spectrum: crate::spectrum::Spectrum,
@@ -38,6 +44,9 @@ impl Deck {
     }
     pub fn preview_key(&self) -> Option<&str> {
         self.preview.as_ref().map(|p| p.key.as_str())
+    }
+    pub fn opened_path(&self) -> Option<&Path> {
+        self.opened.as_deref()
     }
     pub fn preview(&mut self, key: String, path: &Path, volume: f32) -> Res<()> {
         let decoder = decode(path)?;
@@ -102,6 +111,7 @@ impl Deck {
             sink.play();
         }
         self.sink = Some(sink);
+        self.opened = Some(path.to_owned());
         Ok(())
     }
     pub fn stop(&mut self) {
@@ -109,6 +119,7 @@ impl Deck {
         self.tab = None;
         self.spectrum.reset();
         self.sink = None;
+        self.opened = None;
     }
     pub fn active(&self) -> bool {
         self.sink.is_some() || self.tab.as_ref().is_some_and(|t| t.connected)
@@ -131,6 +142,7 @@ fn preview_only_resumes_previously_playing_sink() {
         }
         let mut deck = Deck {
             sink: Some(main),
+            opened: Some("main.wav".into()),
             ..Default::default()
         };
         for key in ["first", "second"] {
@@ -141,7 +153,10 @@ fn preview_only_resumes_previously_playing_sink() {
         }
         deck.poll_preview(0.);
         assert!(deck.preview_key().is_none());
+        assert_eq!(deck.opened_path(), Some(Path::new("main.wav")));
         assert_eq!(deck.sink.as_ref().unwrap().is_paused(), !resume);
+        deck.stop();
+        assert!(deck.opened_path().is_none());
     }
 }
 

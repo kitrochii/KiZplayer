@@ -16,7 +16,6 @@ pub(super) fn public_url(t: &Track) -> Option<String> {
 
 fn spotify_art(url: &str) -> Option<String> {
     let id = url.rsplit('/').next()?;
-    // У миниатюры и обложки одного альбома совпадает суффикс идентификатора.
     if id.len() != 40 || !id.starts_with("ab67616d") || !id.bytes().all(|c| c.is_ascii_hexdigit()) {
         return None;
     }
@@ -149,7 +148,6 @@ pub(super) fn cover(t: &Track) -> Option<Vec<u8>> {
         let _ = crate::storage::bytes(&path, &bytes);
         return Some(bytes);
     }
-    // Миниатюра не должна мешать следующей попытке загрузить обложку в полном размере.
     fs::read(data().join(format!("cover-sp-{}", t.safe_id())))
         .ok()
         .or_else(|| {

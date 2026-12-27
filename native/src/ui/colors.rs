@@ -284,10 +284,7 @@ impl App {
                         }
                         ui.colored_label(c.accent, RichText::new("KiZplayer").monospace());
                     });
-                    ui.colored_label(
-                        c.text,
-                        format!("{} — {}", self.current.artist, self.current.title),
-                    );
+                    ui.colored_label(c.text, self.current.display_title());
                 });
             if !c.readable() {
                 ui.label(tr(msg::LOW_CONTRAST));

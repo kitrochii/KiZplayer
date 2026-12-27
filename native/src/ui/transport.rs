@@ -51,7 +51,7 @@ impl App {
         } else if self.busy {
             tr(msg::LOADING)
         } else {
-            &t.artist
+            t.display_artist()
         };
         let width = |text: &str, size, bold| {
             ui.painter()
@@ -83,8 +83,8 @@ impl App {
             false,
             muted(ui),
         );
-        if request_cover {
-            self.request_cover(&self.current.clone());
+        if request_cover.is_some() {
+            self.request_current_cover();
         }
         if toggle_like {
             self.like(self.original().clone());

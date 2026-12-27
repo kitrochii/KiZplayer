@@ -11,7 +11,7 @@ use std::{
         atomic::{AtomicBool, AtomicU32, Ordering},
         mpsc, Arc,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const WIDTH: u32 = 720;
@@ -31,7 +31,6 @@ struct Palette {
 }
 
 pub(super) fn artwork_accent(art: &image::RgbaImage) -> Option<C> {
-    // Объединяем оттенки одного цвета независимо от яркости.
     let mut bins = [[0f32; 4]; 24];
     for pixel in art.pixels().step_by((art.len() / 4 / 12000).max(1)) {
         let [r, g, b, a] = pixel.0;
@@ -77,9 +76,31 @@ pub(crate) struct Export {
     cancel: Arc<AtomicBool>,
     running: Option<mpsc::Receiver<Res<()>>>,
     status: String,
+    availability: Option<Availability>,
+}
+
+struct Availability {
+    key: String,
+    checked: Instant,
+    ready: bool,
 }
 
 impl Export {
+    fn cached_audio_ready(&mut self, key: &str, track: &Track) -> bool {
+        if let Some(last) = &self.availability {
+            if last.key == key && last.checked.elapsed() < Duration::from_secs(1) {
+                return last.ready;
+            }
+        }
+        let ready = track.cached().is_some_and(|path| path.is_file());
+        self.availability = Some(Availability {
+            key: key.to_owned(),
+            checked: Instant::now(),
+            ready,
+        });
+        ready
+    }
+
     pub(super) fn poll(&mut self, ctx: &Context) {
         if let Some(rx) = &self.running {
             match rx.try_recv() {
@@ -123,20 +144,8 @@ impl App {
         {
             self.dirty();
         }
-        let track = self.current.clone();
-        let key = track.key();
-        let ready = track.cached().filter(|p| p.is_file());
-        let disabled = if matches!(track.source.as_str(), "it" | "dz") {
-            msg::NO_PREVIEW_EXPORT
-        } else if ready.is_none() {
-            msg::LOAD_AUDIO_FIRST
-        } else if self.artwork_cache.get(&key).is_none() {
-            msg::ADD_COVER_HINT
-        } else if self.lyrics.source == msg::LOOKING_FOR_LYRICS {
-            msg::LYRICS_SEARCH
-        } else {
-            ""
-        };
+        let key = self.current.key();
+        let disabled = self.export_blocker(&key);
         let h = FORMATS[self.export.format].1;
         ui.horizontal(|ui| {
             if ui
@@ -148,54 +157,7 @@ impl App {
                 )
                 .clicked()
             {
-                let title = format!("{} — {}", track.artist, track.title);
-                let mut file = title.replace(['\\', '/', ':', '*', '?', '"', '<', '>', '|'], "_");
-                file.push_str(".mp4");
-                if let Some(path) = rfd::FileDialog::new()
-                    .add_filter(tr(msg::MP4_VIDEO), &["mp4"])
-                    .set_file_name(&file)
-                    .save_file()
-                {
-                    let out = path.with_extension("mp4");
-                    let audio = ready.unwrap();
-                    if out == audio {
-                        self.export.status = msg::PICK_ANOTHER_FILE.into();
-                        return;
-                    }
-                    let Some(art) = self.artwork_cache.get(&key).map(|c| &c.image) else {
-                        return;
-                    };
-                    let (tx, rx) = mpsc::channel();
-                    self.export.cancel.store(false, Ordering::Relaxed);
-                    self.export.progress.store(0, Ordering::Relaxed);
-                    self.export.running = Some(rx);
-                    let job = Job {
-                        lyric_colors: (self.library.adaptive_lyrics
-                            && !self.library.adaptive_export)
-                            .then(|| Palette::new(self.accent(), Some(art))),
-                        colors: Palette::new(
-                            self.accent(),
-                            self.library.adaptive_export.then_some(art),
-                        ),
-                        audio,
-                        out,
-                        title,
-                        h,
-                        words: self.lyrics.clone(),
-                        art: art.clone(),
-                        style: self.library.art,
-                        density: self.library.density,
-                        scale: self.library.scale,
-                        align: self.library.align,
-                        mode: self.library.reveal,
-                        captions: self.library.captions,
-                        progress: self.export.progress.clone(),
-                        cancel: self.export.cancel.clone(),
-                    };
-                    std::thread::spawn(move || {
-                        let _ = tx.send(job.encode());
-                    });
-                }
+                self.save_video(&key, h);
             }
             ui.small(format!("{WIDTH} × {h}  ·  {FPS} fps"));
         });
@@ -206,6 +168,80 @@ impl App {
         } else if self.lyrics.lines.is_empty() {
             ui.small(tr(msg::ADD_LYRICS_HINT));
         }
+    }
+
+    fn export_blocker(&mut self, key: &str) -> &'static str {
+        if matches!(self.current.source.as_str(), "it" | "dz") {
+            msg::NO_PREVIEW_EXPORT
+        } else if self.deck.opened_path().is_none()
+            && !self.export.cached_audio_ready(key, &self.current)
+        {
+            msg::LOAD_AUDIO_FIRST
+        } else if self.artwork_cache.get(key).is_none() {
+            msg::ADD_COVER_HINT
+        } else if self.lyrics.source == msg::LOOKING_FOR_LYRICS {
+            msg::LYRICS_SEARCH
+        } else {
+            ""
+        }
+    }
+
+    fn save_video(&mut self, key: &str, h: u32) {
+        let title = self.current.display_title();
+        let mut file = title.replace(['\\', '/', ':', '*', '?', '"', '<', '>', '|'], "_");
+        file.push_str(".mp4");
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter(tr(msg::MP4_VIDEO), &["mp4"])
+            .set_file_name(&file)
+            .save_file()
+        else {
+            return;
+        };
+        let out = path.with_extension("mp4");
+        let Some(audio) = self
+            .deck
+            .opened_path()
+            .map(PathBuf::from)
+            .or_else(|| self.current.cached())
+            .filter(|p| p.is_file())
+        else {
+            self.export.availability = None;
+            self.export.status = msg::LOAD_AUDIO_FIRST.into();
+            return;
+        };
+        if out == audio {
+            self.export.status = msg::PICK_ANOTHER_FILE.into();
+            return;
+        }
+        let Some(art) = self.artwork_cache.get(key).map(|c| &c.image) else {
+            return;
+        };
+        let (tx, rx) = mpsc::channel();
+        self.export.cancel.store(false, Ordering::Relaxed);
+        self.export.progress.store(0, Ordering::Relaxed);
+        self.export.running = Some(rx);
+        let job = Job {
+            lyric_colors: (self.library.adaptive_lyrics && !self.library.adaptive_export)
+                .then(|| Palette::new(self.accent(), Some(art))),
+            colors: Palette::new(self.accent(), self.library.adaptive_export.then_some(art)),
+            audio,
+            out,
+            title,
+            h,
+            words: self.lyrics.clone(),
+            art: art.clone(),
+            style: self.library.art,
+            density: self.library.density,
+            scale: self.library.scale,
+            align: self.library.align,
+            mode: self.library.reveal,
+            captions: self.library.captions,
+            progress: self.export.progress.clone(),
+            cancel: self.export.cancel.clone(),
+        };
+        std::thread::spawn(move || {
+            let _ = tx.send(job.encode());
+        });
     }
 }
 

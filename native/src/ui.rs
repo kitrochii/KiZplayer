@@ -137,7 +137,6 @@ impl App {
                 self.library.zoom * 100.
             ))
         }
-        // При уменьшении окна временно ограничиваем масштаб, сохраняя выбор пользователя.
         let overflow = relative > 1.001 && (size.x * BASE_ZOOM < 498. || size.y * BASE_ZOOM < 538.);
         if size.x > 1. && size.y > 1. && (self.zoom_pending || overflow) {
             let requested = if self.zoom_pending {

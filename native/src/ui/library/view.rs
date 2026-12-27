@@ -79,10 +79,10 @@ impl Filter {
                 .iter()
                 .map(|original| {
                     let t = library.selected(original);
-                    let mut text = format!("{} {}", t.artist, t.title);
+                    let mut text = format!("{} {}", t.display_artist(), t.title);
                     if !t.same(original) {
                         text.push(' ');
-                        text.push_str(&original.artist);
+                        text.push_str(original.display_artist());
                         text.push(' ');
                         text.push_str(&original.title);
                     }

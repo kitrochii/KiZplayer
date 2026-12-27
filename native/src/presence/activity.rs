@@ -66,7 +66,8 @@ fn activity(
     now: u64,
 ) -> Value {
     let cut = |s: &str| s.chars().take(120).collect::<String>();
-    let mut a = json!({"type": 2, "details": cut(&t.title), "state": cut(&t.artist)});
+    let artist = t.display_artist();
+    let mut a = json!({"type": 2, "details": cut(&t.title), "state": cut(artist)});
     if playing {
         let start = now.saturating_sub((pos * 1000.) as u64);
         a["timestamps"] = json!({"start":start});
@@ -79,7 +80,7 @@ fn activity(
             tr(msg::PAUSED),
             time(pos),
             time(duration),
-            t.artist.chars().take(80).collect::<String>()
+            artist.chars().take(80).collect::<String>()
         ));
     }
     if let Some(url) = t.link() {
@@ -171,9 +172,15 @@ mod tests {
         assert_eq!(a["assets"]["large_text"], "github.com/kitrochii/KiZplayer");
         assert_eq!(a["assets"]["large_url"], PROJECT);
         assert_eq!(a["buttons"][1]["url"], PROJECT);
+        let local = Track::local("song.mp3".into());
         crate::lang::set(true);
         let english = activity(&t, None, false, 53., 107., 100000);
+        let local_playing = activity(&local, None, true, 0., 0., 100000);
+        let local_paused = activity(&local, None, false, 0., 0., 100000);
         crate::lang::set(false);
+        assert_eq!(local_playing["state"], "Local file");
+        assert_eq!(local_paused["state"], "Paused 00:00 / 00:00 · Local file");
+        assert_eq!(local.display_artist(), msg::LOCAL_FILE);
         assert_eq!(english["buttons"][0]["label"], "Open track");
         assert_eq!(english["buttons"][1]["label"], "KiZplayer on GitHub");
         assert!(english["state"].as_str().unwrap().starts_with("Paused "));

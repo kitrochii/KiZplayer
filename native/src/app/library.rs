@@ -1,6 +1,6 @@
 use super::{App, Event, Page};
 use crate::{
-    catalog::{self, suggestions, Track, ALL, AUDIO_EXTENSIONS},
+    catalog::{self, suggestions, Track, AUDIO_EXTENSIONS},
     lang::{msg, tr},
 };
 use std::{collections::HashMap, path::PathBuf};
@@ -59,26 +59,7 @@ impl App {
                 let _ = tx.send(Event::EarlyResults(id, rows));
                 ctx.request_repaint();
             };
-            let text = !q.contains("://") && !q.starts_with("spotify:");
-            if source == ALL && text {
-                return Event::Results(id, catalog::combined(&q, "", early));
-            }
-            let result = catalog::search(&q, source);
-            if fallback
-                && matches!(source, 0 | 2 | 5)
-                && result.as_ref().map_or(true, |v| v.is_empty())
-                && text
-            {
-                let exclude = match source {
-                    0 => "yt",
-                    2 => "sc",
-                    _ => "bc",
-                };
-                let other = catalog::combined(&q, exclude, early);
-                if other.as_ref().is_ok_and(|v| !v.is_empty()) || result.is_ok() {
-                    return Event::Results(id, other);
-                }
-            }
+            let result = catalog::interactive_search(&q, source, fallback, early);
             Event::Results(id, result)
         });
     }

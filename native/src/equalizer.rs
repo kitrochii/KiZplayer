@@ -97,7 +97,6 @@ impl Equalizer {
             };
             active += 1;
         }
-        // При смене набора полос сохраняем историю каждой частоты отдельно для каждого канала.
         for channel in &mut self.channels {
             let mut updated = filters;
             for filter in &mut updated[..active] {

@@ -1,11 +1,10 @@
-"""Сортировка результатов поиска и сопоставление разных вариантов записи."""
-
 import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from urllib.parse import urlsplit
 
-from playlists import norm, score
-from .providers import NAMES, VERSION, lookup, reason
+from .errors import reason
+from .providers import NAMES, VERSION, lookup
+from .records import norm, score
 
 ARTIST_NAMES = {"плм": "полматери"}
 
@@ -13,6 +12,20 @@ ARTIST_NAMES = {"плм": "полматери"}
 def artist_name(value):
     name = norm(value)
     return ARTIST_NAMES.get(name, name)
+
+
+def search_preferred(source, query, partial):
+    try:
+        rows = lookup(source, query, interactive=True)
+    except Exception as primary:
+        try:
+            alternatives = search(query, partial, exclude=source)
+        except Exception:
+            raise primary from None
+        if not alternatives:
+            raise
+        return alternatives
+    return rows or search(query, partial, exclude=source)
 
 
 def search(query, partial=None, exclude=None):
@@ -56,7 +69,6 @@ def search(query, partial=None, exclude=None):
             for item in rows:
                 items.setdefault((item["source"], item["id"]), item)
             if partial and rows and not pinned and index + 1 < len(jobs):
-                # Сохраняем первый точный результат на месте, пока отвечают другие каталоги.
                 best = max(items.values(), key=relevance)
                 pinned = [best] if relevance(best)[0] else []
                 if pinned:

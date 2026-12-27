@@ -28,8 +28,12 @@ class DistributionTests(unittest.TestCase):
             self.assertEqual((installed / file.name).read_bytes(), file.read_bytes())
         subprocess.run(
             [
-                sys.executable, "-B", "-c",
-                "import youtube, sources; from pathlib import Path; "
+                sys.executable,
+                "-B",
+                "-c",
+                "import runpy, sys; from pathlib import Path; "
+                "runpy.run_path('youtube.py'); import sources, playlists; "
+                "assert 'youtube' not in sys.modules; "
                 "assert Path(sources.__file__).resolve() == Path('sources/__init__.py').resolve(); "
                 "from sources import bandcamp, lookup, probe, reason, resolve, search",
             ],

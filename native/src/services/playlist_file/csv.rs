@@ -8,7 +8,6 @@ fn csv_id(artist: &str, title: &str, seconds: Option<f64>) -> String {
     use ring::digest::{digest, SHA256};
     use std::fmt::Write;
 
-    // Старые CSV используют json.dumps с ASCII-экранированием и точной длительностью.
     let mut key = String::with_capacity(artist.len() + title.len() + 24);
     key.push('[');
     for field in [artist, title] {

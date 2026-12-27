@@ -83,7 +83,6 @@ impl App {
         let width = outer.width();
         let text_size = (width * 0.036).clamp(12.5, 14.);
         let mut info = rect(outer.left(), outer.bottom() - info_h, width, info_h);
-        // Вручную расширенная панель использует ту же раскладку, что и режим фокуса.
         let missing = self.lyrics.missing();
         let collapsed = self.library.hide_lyrics || missing;
         let spread = !collapsed
@@ -174,7 +173,6 @@ impl App {
                 text_size,
                 a,
             );
-            // Строки с тайм-кодами обрабатывают нажатие поверх фона.
             if hit(ui, lyric.expand(3.))
                 .on_hover_text(tr(msg::MANAGE_LYRICS))
                 .clicked()
@@ -224,7 +222,7 @@ impl App {
     fn track_info(&mut self, ui: &mut Ui, info: Rect, text_size: f32, a: C) {
         frame(ui, info, "", text_size, a);
         let width = info.width();
-        let title = format!("{} — {}", self.current.artist, self.current.title);
+        let title = self.current.display_title();
         let title_size = text_size
             .min((width - 12.) / (title.chars().count().max(1) as f32 * 0.56))
             .max(9.);

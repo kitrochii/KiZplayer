@@ -253,17 +253,17 @@ impl App {
     pub(super) fn tint(&self) -> C {
         self.colors().selection()
     }
-    pub(super) fn thumb(&self, ui: &Ui, t: &Track, r: Rect) -> bool {
+    pub(super) fn thumb(&self, ui: &Ui, t: &Track, r: Rect) -> Option<String> {
         let key = t.key();
         if let Some(cover) = self.artwork_cache.get(&key) {
             Image::from_texture(&cover.thumbnail)
                 .corner_radius(7)
                 .paint_at(ui, r);
-            false
+            None
         } else {
             fill(ui, r, 7, soft(ui));
             icon(ui, r.center(), MUSIC, r.width() * 0.39, self.accent());
-            self.needs_cover(t, &key)
+            self.needs_cover(t, &key).then_some(key)
         }
     }
 }

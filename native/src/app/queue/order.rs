@@ -25,7 +25,6 @@ impl ShuffleHistory {
         } else {
             (&mut self.forward, &mut self.back)
         };
-        // После остановки текущий трек может остаться на вершине истории.
         while current.is_some() && from.last().copied() == current {
             from.pop();
         }
@@ -116,7 +115,6 @@ pub(super) fn next_index(
         let eligible =
             |i: &usize| (n == 1 || Some(*i) != current) && (restart || !seen.contains(i));
         let rng = RandomState::new();
-        // Пока свободных строк много, обычно достаточно одной пробы без обхода очереди.
         for trial in 0..4 {
             let i = rng.hash_one(trial) as usize % n;
             if eligible(&i) {

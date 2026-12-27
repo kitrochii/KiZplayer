@@ -41,7 +41,6 @@ impl<S: Source> Iterator for Tap<S> {
             self.channel = 0;
             self.index += 1;
             if self.index == N {
-                // Аудиопоток отдаёт только целое окно и никогда не ждёт отрисовки.
                 if let Ok(mut block) = self.shared.try_lock() {
                     std::mem::swap(&mut block.samples, &mut self.window);
                     block.ready = true;

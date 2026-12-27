@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, Mock, patch
 import requests
 import sources
 import youtube
+from sources import artwork, soundcloud
 from . import AdapterTests
 
 
@@ -24,7 +25,7 @@ class SoundCloudTests(AdapterTests):
         with patch.object(requests, "Session") as session:
             get = session.return_value.__enter__.return_value.get
             get.side_effect = [meta, missing, ok]
-            self.assertEqual(youtube.sc_cover("123", "https://i1.sndcdn.com.evil/test"), b"image")
+            self.assertEqual(artwork.sc_cover("123", "https://i1.sndcdn.com.evil/test"), b"image")
             self.assertEqual(
                 get.call_args_list[0].kwargs["params"]["url"], "https://api.soundcloud.com/tracks/123"
             )
@@ -38,12 +39,12 @@ class SoundCloudTests(AdapterTests):
             return b"\xff\n\0"
 
         output = io.BytesIO()
-        with patch.object(youtube, "configure_proxy"), patch.object(
-            youtube, "sc_cover", cover
-        ), patch.object(youtube.sys, "argv", ["youtube.py", "sc-cover", "42", url]), patch.object(
-            youtube.sys, "stdout", Mock(buffer=output)
-        ), self.assertRaises(
-            SystemExit
+        with (
+            patch.object(youtube, "configure_proxy"),
+            patch.object(artwork, "sc_cover", cover),
+            patch.object(youtube.sys, "argv", ["youtube.py", "sc-cover", "42", url]),
+            patch.object(youtube.sys, "stdout", Mock(buffer=output)),
+            self.assertRaises(SystemExit),
         ):
             youtube.run()
         header, data = output.getvalue().split(b"\n", 1)
@@ -54,7 +55,7 @@ class SoundCloudTests(AdapterTests):
         url = "https://i1.sndcdn.com/artworks-current-large.jpg"
         records = [dict(hydratable="sound", data=dict(id=42, artwork_url=url))]
         html = "<script>window.__sc_hydration = " + json.dumps(records) + ";</script>"
-        self.assertIsNone(youtube.page_artwork(html, "43"))
+        self.assertIsNone(artwork.page_artwork(html, "43"))
         page, pic = MagicMock(), MagicMock()
         page.__enter__.return_value.status_code = 200
         page.__enter__.return_value.raw.read.return_value = html.encode()
@@ -65,28 +66,28 @@ class SoundCloudTests(AdapterTests):
         with patch.object(requests, "Session") as session:
             get = session.return_value.__enter__.return_value.get
             get.side_effect = [page, pic]
-            self.assertEqual(youtube.sc_cover("42", "", "https://soundcloud.com/u/track?si=x"), b"image")
+            self.assertEqual(artwork.sc_cover("42", "", "https://soundcloud.com/u/track?si=x"), b"image")
             self.assertEqual(get.call_args_list[0].args[0], "https://soundcloud.com/u/track")
             self.assertEqual(get.call_args.args[0], url.replace("large", "t500x500"))
 
     def test_sc_tun_retry_cache_and_diagnostics(self):
         rows = [dict(id="123", artist="Singer", title="Song", source="sc")]
-        with patch.object(youtube, "_soundcloud", side_effect=[TimeoutError(), rows]) as run:
-            self.assertEqual(youtube.soundcloud("sc-search", "song"), rows)
+        with patch.object(soundcloud, "_request", side_effect=[TimeoutError(), rows]) as run:
+            self.assertEqual(soundcloud.request("sc-search", "song"), rows)
             self.assertTrue(run.call_args.kwargs["ipv4"])
-            self.assertEqual(youtube.soundcloud("sc-search", "song"), rows)
+            self.assertEqual(soundcloud.request("sc-search", "song"), rows)
             self.assertEqual(run.call_count, 2)
         path = next((self.data / "sc-search").glob("*.json"))
         os.utime(path, (time.time() - 3600,) * 2)
-        with patch.object(youtube, "_soundcloud", side_effect=TimeoutError()):
-            self.assertEqual(youtube.soundcloud("sc-search", "song"), rows)
+        with patch.object(soundcloud, "_request", side_effect=TimeoutError()):
+            self.assertEqual(soundcloud.request("sc-search", "song"), rows)
             with self.assertRaises(TimeoutError):
-                youtube.soundcloud("sc-search", "song", diagnostic={})
+                soundcloud.request("sc-search", "song", diagnostic={})
             with self.assertRaises(TimeoutError):
-                youtube.soundcloud("sc-search", "other")
-        with patch.object(youtube, "_soundcloud", side_effect=Exception("certificate has expired")):
+                soundcloud.request("sc-search", "other")
+        with patch.object(soundcloud, "_request", side_effect=Exception("certificate has expired")):
             with self.assertRaisesRegex(Exception, "expired"):
-                youtube.soundcloud("sc-search", "song")
+                soundcloud.request("sc-search", "song")
 
     def test_tls_diagnostics(self):
         for error, code in [
@@ -100,11 +101,11 @@ class SoundCloudTests(AdapterTests):
     def test_sc_trust_retry_and_terminal_certificate_errors(self):
         prefix = "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: "
         with patch.object(
-            youtube,
-            "_soundcloud",
+            soundcloud,
+            "_request",
             side_effect=[Exception(prefix + "unable to get local issuer certificate"), ["ok"]],
         ) as run:
-            self.assertEqual(youtube.soundcloud("sc-search", "song", diagnostic={}), ["ok"])
+            self.assertEqual(soundcloud.request("sc-search", "song", diagnostic={}), ["ok"])
             self.assertEqual([x.kwargs["compat"] for x in run.call_args_list], [(), ("no-certifi",)])
         for text, code in [
             ("hostname mismatch", "tls-host"),
@@ -113,7 +114,7 @@ class SoundCloudTests(AdapterTests):
         ]:
             error = Exception(prefix + text)
             self.assertEqual(sources.reason(error), code)
-            with patch.object(youtube, "_soundcloud", side_effect=error) as run:
+            with patch.object(soundcloud, "_request", side_effect=error) as run:
                 with self.assertRaises(Exception):
-                    youtube.soundcloud("sc-audio", "123")
+                    soundcloud.request("sc-audio", "123")
                 self.assertEqual(run.call_count, 1)

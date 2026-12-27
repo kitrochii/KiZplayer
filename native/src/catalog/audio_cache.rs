@@ -119,7 +119,6 @@ pub(super) fn recording_id(path: &Path) -> Option<String> {
     }
 }
 
-// Старые версии сохраняли выбранные записи только в файлах Music/*.alt.
 pub fn saved_recordings(keys: Vec<String>) -> Vec<(String, String)> {
     read_recordings(&data().join("Music"), keys)
 }

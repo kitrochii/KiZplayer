@@ -16,7 +16,7 @@ impl App {
         if s.reading.is_some() {
             if ui.button(tr(msg::CANCEL)).clicked() {
                 s.reading = None;
-                s.import_status.clear();
+                s.import_status = Default::default();
             }
         } else if let Some(task) = &s.task {
             if task.action.is_import() {
@@ -27,7 +27,7 @@ impl App {
         } else if self.import_controls(ui) {
             return true;
         }
-        ui.label(tr(&self.services.import_status));
+        ui.label(self.services.import_status.label().as_ref());
         false
     }
 
@@ -43,7 +43,7 @@ impl App {
         {
             s.preview = None;
             s.choices.clear();
-            s.import_status.clear()
+            s.import_status = Default::default();
         }
         let Some(list) = &mut s.preview else {
             if s.choices.is_empty() {

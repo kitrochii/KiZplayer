@@ -152,7 +152,7 @@ impl App {
         if let Some(left) = self.skip_seconds() {
             ui.small(format!("{} {left} {}", tr(msg::NEXT_IN), tr(msg::SECONDS)));
         }
-        ui.label(RichText::new(format!("{} — {}", t.artist, t.title)).strong());
+        ui.label(RichText::new(t.display_title()).strong());
         ui.label(RichText::new(tr(reason)).color(muted(ui)));
         if crate::browser::target(t).is_some() && ui.button(tr(msg::BROWSER_LOGIN)).clicked() {
             self.dialog = Some(Dialog::Accounts);
@@ -188,7 +188,7 @@ impl App {
                 .max_height(240.)
                 .show(ui, |ui| {
                     for (t, error) in &job.failed {
-                        let title = format!("{} — {}", t.artist, t.title);
+                        let title = t.display_title();
                         if let Some(url) = t.link() {
                             ui.hyperlink_to(title, url);
                         } else {

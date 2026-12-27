@@ -49,7 +49,6 @@ fn send(pipe: &mut impl Write, op: u32, data: &Value) -> io::Result<()> {
     pipe.write_all(&frame)
 }
 
-// На Windows читаем только готовые байты, соблюдая общий тайм-аут ответа с учётом пингов.
 fn receive(pipe: &mut Pipe, mut buf: &mut [u8], deadline: Instant) -> io::Result<()> {
     while !buf.is_empty() {
         if Instant::now() >= deadline {
@@ -169,7 +168,6 @@ impl Worker {
                         last = v;
                     }
                 }
-                // При смене трека даём декодеру время открыться, чтобы не отправлять пустой статус.
                 if last.is_null() && pipe.is_some() {
                     match rx.recv_timeout(Duration::from_millis(300)) {
                         Ok(v) => last = v,

@@ -78,7 +78,6 @@ pub struct Library {
     pub lists: Vec<List>,
     pub liked: Vec<Track>,
     pub replacements: BTreeMap<String, Track>,
-    // Локальные замены не попадают в облачную копию.
     pub local_choices: BTreeMap<String, Track>,
     pub recordings: BTreeMap<String, String>,
     pub files: Vec<Track>,
@@ -152,7 +151,6 @@ impl Default for Library {
 
 impl Library {
     pub fn recording(&self, t: &Track) -> String {
-        // Сначала пробуем ручную замену, даже если для неё уже нашли другую запись.
         if matches!(t.source.as_str(), "yt" | "sc" | "bc")
             && self.replacements.values().any(|chosen| chosen.same(t))
         {

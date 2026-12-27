@@ -2,11 +2,7 @@ use super::*;
 use egui::cache::{ComputerMut, FrameCache};
 use std::sync::Arc;
 
-pub(in crate::ui) fn reveal(line: &str, fraction: f64, mode: usize) -> String {
-    revealed(line, fraction, mode).to_owned()
-}
-
-fn revealed(line: &str, fraction: f64, mode: usize) -> &str {
+pub(in crate::ui) fn reveal(line: &str, fraction: f64, mode: usize) -> &str {
     if mode == 2 || fraction >= 1. {
         return line;
     }
@@ -152,7 +148,7 @@ impl App {
         let active = if !playing && pos == 0. {
             text.as_str()
         } else {
-            revealed(text, (pos - start) / duration, self.library.reveal)
+            reveal(text, (pos - start) / duration, self.library.reveal)
         };
         let mut y = r.bottom() - pitch * 0.55;
         let mut last = current;
@@ -261,11 +257,11 @@ mod tests {
             (1., 0, text),
             (0.1, 2, text),
         ] {
-            let part = revealed(text, fraction, mode);
+            let part = reveal(text, fraction, mode);
             assert_eq!(part, expected);
             assert_eq!(part.as_ptr(), text.as_ptr());
         }
-        assert_eq!(revealed("", 0., 1), "");
+        assert_eq!(reveal("", 0., 1), "");
     }
 
     #[test]

@@ -1,5 +1,3 @@
-"""Запросы к каталогам, загрузка записей и диагностика подключения."""
-
 import html
 import json
 import os
@@ -13,36 +11,13 @@ from urllib.parse import urlsplit
 import requests
 import music_cache
 from live import search as yt_search
-from youtube import soundcloud, tls_reason, transient
+from .errors import reason, transient
+from .soundcloud import request as soundcloud
 
 BC_SEARCH = "https://bandcamp.com/api/bcsearch_public_api/1/autocomplete_elastic"
+MAX_AUDIO_BYTES = 120_000_000
 BC_LINK = re.compile(r"https://[a-z0-9-]+\.bandcamp\.com/track/[\w-]+/?")
 NAMES = {"sc": "SoundCloud", "yt": "YouTube Music", "bc": "Bandcamp"}
-
-
-def reason(error):
-    text = str(error).lower()
-    if text == "tls" and error.__cause__:
-        return tls_reason(error.__cause__) or "tls"
-    if "требует входа" in text or "sign in" in text:
-        return "login"
-    if code := tls_reason(error):
-        return code
-    if "proxy" in text:
-        return "proxy"
-    if any(s in text for s in ("getaddrinfo", "name resolution", "resolve host")):
-        return "dns"
-    if "timed out" in text or "timeout" in text or isinstance(error, subprocess.TimeoutExpired):
-        return "timeout"
-    if "429" in text:
-        return "429"
-    if "403" in text or "not available in your country" in text:
-        return "403"
-    if isinstance(error, PermissionError):
-        return "disk"
-    if isinstance(error, subprocess.CalledProcessError) or "ffmpeg" in text:
-        return "ffmpeg"
-    return "unavailable"
 
 
 def bandcamp(query):
@@ -84,19 +59,25 @@ def bc_audio(track, quality):
     media = (entry.get("file") or {}).get("mp3-128", "")
     if not media.startswith("https://") or not (urlsplit(media).hostname or "").endswith(".bcbits.com"):
         raise ValueError("stream")
+    return store_stream(media, "bc-" + key, quality, track.get("duration", 0), timeout=(5, 15))
+
+
+def store_stream(url, stem, quality, duration, *, timeout):
     with tempfile.TemporaryDirectory(dir=music_cache.CACHE) as tmp:
         path = Path(tmp) / "track.mp3"
-        with requests.get(media, stream=True, timeout=(5, 15)) as audio, path.open("wb") as dest:
+        with requests.get(url, stream=True, timeout=timeout) as audio, path.open("wb") as dest:
             audio.raise_for_status()
             if not audio.headers.get("Content-Type", "").startswith("audio/"):
                 raise ValueError("audio")
+            size = 0
             for block in audio.iter_content(65536):
-                if dest.tell() + len(block) > 120_000_000:
+                size += len(block)
+                if size > MAX_AUDIO_BYTES:
                     raise ValueError("size")
                 dest.write(block)
-            if not dest.tell():
+            if not size:
                 raise ValueError("empty")
-        return music_cache.store_audio(path, "bc-" + key, quality, track.get("duration", 0))
+        return music_cache.store_audio(path, stem, quality, duration)
 
 
 VERSION = re.compile(
@@ -126,22 +107,8 @@ def audius_audio(track, quality):
     key = track["id"]
     if not re.fullmatch(r"[a-zA-Z0-9]+", key):
         raise ValueError("track")
-    with tempfile.TemporaryDirectory(dir=music_cache.CACHE) as tmp:
-        path = Path(tmp) / "track.mp3"
-        with (
-            requests.get(
-                f"https://api.audius.co/v1/tracks/{key}/stream", stream=True, timeout=(4, 10)
-            ) as r,
-            path.open("wb") as out,
-        ):
-            r.raise_for_status()
-            if not r.headers.get("Content-Type", "").startswith("audio/"):
-                raise ValueError("audio")
-            for block in r.iter_content(65536):
-                if out.tell() + len(block) > 120_000_000:
-                    raise ValueError("size")
-                out.write(block)
-        return music_cache.store_audio(path, "au-" + key, quality, track["duration"])
+    url = f"https://api.audius.co/v1/tracks/{key}/stream"
+    return store_stream(url, "au-" + key, quality, track["duration"], timeout=(4, 10))
 
 
 def lookup(source, query, *, interactive=False):
@@ -262,7 +229,6 @@ def probe():
     )
     network = {"HTTPS": mode}
 
-    # Проверка должна обращаться к каталогу, даже когда трек уже есть в кэше.
     def check(source):
         try:
             items = (

@@ -42,17 +42,22 @@ fn parse_output(action: &str, output: &[u8]) -> Res<Value> {
     let Some(code) = value["error"].as_str() else {
         return Ok(value);
     };
-    let message = match action {
+    Err(service_error(action, code).into())
+}
+
+fn service_error(action: &str, code: &str) -> &'static str {
+    match action {
         _ if code != "unavailable" => explanation(code),
+        "combined-live" | "resolve" => explanation(code),
         "lyrics" | "lyric-search" => msg::LRCLIB_ERROR,
         _ if action.starts_with("sc-") => msg::SOUNDCLOUD_UNAVAILABLE,
         "combined" | "bandcamp" => msg::CATALOG_UNAVAILABLE,
         _ => msg::YOUTUBE_TIMEOUT,
-    };
-    Err(message.into())
+    }
 }
 
 pub(super) fn stream(args: &[&str], partial: impl FnMut(Vec<Track>)) -> Res<Value> {
+    let action = *args.first().ok_or(NO_RESPONSE)?;
     let mut child = command()
         .args(args)
         .stdin(Stdio::null())
@@ -61,14 +66,17 @@ pub(super) fn stream(args: &[&str], partial: impl FnMut(Vec<Track>)) -> Res<Valu
         .spawn()
         .map_err(|_| LAUNCH_ERROR)?;
     let reader = BufReader::new(child.stdout.take().unwrap());
-    // Первый результат бывает готов до завершения остальных сетевых запросов адаптера.
     std::thread::spawn(move || {
         let _ = child.wait();
     });
-    read_stream(reader, partial)
+    read_stream(action, reader, partial)
 }
 
-fn read_stream(mut reader: impl BufRead, mut partial: impl FnMut(Vec<Track>)) -> Res<Value> {
+fn read_stream(
+    action: &str,
+    mut reader: impl BufRead,
+    mut partial: impl FnMut(Vec<Track>),
+) -> Res<Value> {
     let mut line = Vec::new();
     loop {
         line.clear();
@@ -83,7 +91,7 @@ fn read_stream(mut reader: impl BufRead, mut partial: impl FnMut(Vec<Track>)) ->
             continue;
         };
         if let Some(code) = value["error"].as_str() {
-            return Err(explanation(code).into());
+            return Err(service_error(action, code).into());
         }
         if let Some(rows) = value.get_mut("partial") {
             if let Ok(rows) = serde_json::from_value(rows.take()) {
@@ -159,7 +167,7 @@ mod tests {
 {"error":"late"}
 "#;
         let mut early = Vec::new();
-        let result = read_stream(&input[..], |rows| early.extend(rows)).unwrap();
+        let result = read_stream("combined-live", &input[..], |rows| early.extend(rows)).unwrap();
         assert_eq!(early.len(), 1);
         assert_eq!(early[0].key(), "sc:one");
         assert_eq!(result, json!([{"id":"two","source":"yt"}]));
@@ -167,13 +175,22 @@ mod tests {
 
     #[test]
     fn stream_handles_resolved_path_failure_and_missing_result() {
-        let read = |input: &str| read_stream(input.as_bytes(), |_| panic!());
+        let read = |input: &str| read_stream("resolve", input.as_bytes(), |_| panic!());
         assert_eq!(read(r#""song.m4a""#).unwrap(), "song.m4a");
         assert_eq!(
             read(r#"{"error":"disk"}"#).unwrap_err(),
             explanation("disk")
         );
         assert_eq!(read("diagnostic\n").unwrap_err(), NO_RESPONSE);
+    }
+
+    #[test]
+    fn streaming_search_keeps_the_selected_catalog_error() {
+        let input = br#"{"error":"unavailable"}"#;
+        for action in ["sc-search", "search", "bandcamp"] {
+            let result = read_stream(action, &input[..], |_| panic!());
+            assert_eq!(result, parse_output(action, input));
+        }
     }
 
     #[test]

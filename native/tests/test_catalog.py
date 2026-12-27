@@ -1,12 +1,46 @@
+import sys
 import threading
 from unittest.mock import patch
 
 import sources
+import youtube
 from sources import matching, providers
 from . import AdapterTests
 
 
 class CatalogTests(AdapterTests):
+    def test_selected_catalog_stops_on_a_hit_and_only_retries_on_request(self):
+        for action, source in [("search", "yt"), ("sc-search", "sc"), ("bandcamp", "bc")]:
+            with (
+                self.subTest(source=source),
+                patch.object(youtube, "configure_proxy"),
+                patch.object(sys, "argv", ["youtube.py", action, "example", "--fallback"]),
+                patch.object(matching, "lookup", return_value=[{"id": "one"}]) as primary,
+                patch.object(matching, "search", return_value=[{"id": "two"}]) as other,
+            ):
+                self.assertEqual(youtube.run(), [{"id": "one"}])
+                primary.assert_called_once_with(source, "example", interactive=True)
+                other.assert_not_called()
+                primary.return_value = []
+                self.assertEqual(youtube.run(), [{"id": "two"}])
+                other.assert_called_once_with("example", youtube.emit_partial, exclude=source)
+                sys.argv.pop()
+                self.assertEqual(youtube.run(), [])
+                other.assert_called_once()
+
+    def test_search_reports_original_error_if_alternatives_fail(self):
+        error = TimeoutError("first request")
+        hit = dict(source="yt", id="song", artist="Singer", title="Song")
+        with (
+            patch.object(matching, "lookup", side_effect=error),
+            patch.object(matching, "search", side_effect=[[hit], [], ValueError("other")]),
+        ):
+            self.assertEqual(matching.search_preferred("sc", "Singer Song", None), [hit])
+            for _ in range(2):
+                with self.assertRaises(TimeoutError) as failure:
+                    matching.search_preferred("sc", "Singer Song", None)
+                self.assertIs(failure.exception, error)
+
     def test_sc_hyphenated_title_and_artist_alias(self):
         row = ("плм", "кхм-кхм", 123, None)
         for who, title in [

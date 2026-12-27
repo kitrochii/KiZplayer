@@ -36,7 +36,7 @@ impl App {
 
     pub(super) fn add_to_playlist(&mut self, ui: &mut Ui, t: &Track) -> bool {
         let mut close = false;
-        ui.label(format!("{} — {}", t.artist, t.title));
+        ui.label(t.display_title());
         ScrollArea::vertical().max_height(255.).show(ui, |ui| {
             for l in &mut self.library.lists {
                 let exists = l.tracks.iter().any(|x| x.same(t));

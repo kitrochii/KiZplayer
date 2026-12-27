@@ -1,4 +1,4 @@
-use crate::lang::msg;
+use crate::lang::{msg, tr};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -41,6 +41,24 @@ impl Track {
 
     pub fn same(&self, t: &Self) -> bool {
         self.source == t.source && self.id == t.id
+    }
+
+    pub fn display_artist(&self) -> &str {
+        if self.source == "file"
+            && self.artist == msg::LOCAL_FILE
+            && Path::new(&self.id)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .is_some_and(|name| !name.contains(" - "))
+        {
+            tr(msg::LOCAL_FILE)
+        } else {
+            &self.artist
+        }
+    }
+
+    pub fn display_title(&self) -> String {
+        format!("{} — {}", self.display_artist(), self.title)
     }
 
     pub fn origin(&self) -> &str {
@@ -114,6 +132,24 @@ fn bandcamp_track(url: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn artist_labels_preserve_names_and_saved_metadata() {
+        let saved = serde_json::json!({
+            "id": "song.mp3", "title": "song", "artist": msg::LOCAL_FILE, "source": "file"
+        });
+        let mut track: Track = serde_json::from_value(saved).unwrap();
+        let before = track.clone();
+        let label = track.display_title();
+        assert!(label == format!("{} — song", msg::LOCAL_FILE) || label == "Local file — song");
+        assert_eq!(track, before);
+        track.source = "sp".into();
+        assert_eq!(track.display_artist(), msg::LOCAL_FILE);
+        let named = Track::local(format!("{} - song.mp3", msg::LOCAL_FILE).into());
+        assert_eq!(named.display_artist(), msg::LOCAL_FILE);
+        let other = Track::local(format!("{} - song.mp3", msg::QUEUE).into());
+        assert_eq!(other.display_artist(), msg::QUEUE);
+    }
 
     #[test]
     fn identity_ignores_metadata_but_equality_includes_it() {

@@ -15,8 +15,34 @@ pub const ALL: usize = 6;
 
 const INVALID_CATALOG: &str = msg::CATALOG_ERROR;
 
-pub fn combined(q: &str, exclude: &str, partial: impl FnMut(Vec<Track>)) -> Res<Vec<Track>> {
-    let tracks = adapter::stream(&["combined-live", q, exclude], partial)?;
+fn streaming_action(
+    query: &str,
+    source: usize,
+    fallback: bool,
+) -> Option<(&'static str, &'static str)> {
+    if query.contains("://") || query.starts_with("spotify:") {
+        return None;
+    }
+    match source {
+        ALL => Some(("combined-live", "")),
+        0 if fallback => Some(("search", "--fallback")),
+        2 if fallback => Some(("sc-search", "--fallback")),
+        5 if fallback => Some(("bandcamp", "--fallback")),
+        _ => None,
+    }
+}
+
+pub fn interactive_search(
+    q: &str,
+    source: usize,
+    fallback: bool,
+    partial: impl FnMut(Vec<Track>),
+) -> Res<Vec<Track>> {
+    let q = q.trim();
+    let Some((action, option)) = streaming_action(q, source, fallback) else {
+        return search(q, source);
+    };
+    let tracks = adapter::stream(&[action, q, option], partial)?;
     serde_json::from_value(tracks).map_err(|_| INVALID_CATALOG.into())
 }
 
@@ -163,6 +189,31 @@ pub fn suggestions() -> Vec<Track> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn only_keyword_searches_can_try_other_catalogs() {
+        assert_eq!(
+            streaming_action("test", ALL, false),
+            Some(("combined-live", ""))
+        );
+        for (source, action) in [(0, "search"), (2, "sc-search"), (5, "bandcamp")] {
+            assert_eq!(
+                streaming_action("test", source, true),
+                Some((action, "--fallback"))
+            );
+            assert_eq!(streaming_action("test", source, false), None);
+        }
+        for source in 0..=ALL {
+            assert_eq!(
+                streaming_action("https://example.com/song", source, true),
+                None
+            );
+            assert_eq!(streaming_action("spotify:track:abc", source, true), None);
+        }
+        for source in [1, 3, 4] {
+            assert_eq!(streaming_action("test", source, true), None);
+        }
+    }
 
     #[test]
     fn previews_require_https_and_keep_provider_metadata() {

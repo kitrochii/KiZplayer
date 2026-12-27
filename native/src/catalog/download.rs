@@ -27,7 +27,6 @@ pub fn download(t: &Track, quality: u8, recording: &str) -> Res<PathBuf> {
     if !uses_resolver(&t.source) {
         return direct(t);
     }
-    // Воспроизведение, предзагрузка и кэширование плейлиста могут запросить один трек одновременно.
     let key = format!(
         "{}:{}:{}:{}:{}:{recording}",
         t.key(),
@@ -155,7 +154,6 @@ fn save_stream(reader: impl Read, dir: &Path) -> Res<TempPath> {
 }
 
 fn decode_preview(input: &Path, dir: &Path) -> Res<TempPath> {
-    // У некоторых превью нет таблицы перемотки, поэтому сохраняем их в WAV.
     let decoded = tempfile::Builder::new()
         .suffix(".wav")
         .tempfile_in(dir)

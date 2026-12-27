@@ -123,7 +123,7 @@ pub struct Services {
     link: String,
     choices: Vec<playlist_file::Preview>,
     reading: Option<ExportRead>,
-    import_status: String,
+    import_status: import::ImportStatus,
     cloud_status: String,
     preview: Option<List>,
     missing: Vec<(usize, String, u64)>,
@@ -148,26 +148,26 @@ impl Services {
         if self.task.is_some() {
             return;
         }
-        let status = if action.is_import() {
-            &mut self.import_status
-        } else {
-            &mut self.cloud_status
-        };
-        match Task::spawn(action, input) {
+        let status = match Task::spawn(action, input) {
             Ok(task) => {
                 if let Some(sent) = &task.snapshot {
                     self.previous = Some(Arc::clone(sent));
                 }
                 self.task = Some(task);
-                *status = msg::LOADING.into();
+                msg::LOADING
             }
-            Err(error) => *status = error.into(),
+            Err(error) => error,
+        };
+        if action.is_import() {
+            self.import_status = import::ImportStatus::Message(status);
+        } else {
+            self.cloud_status = status.into();
         }
     }
 
     fn cancel(&mut self) {
         self.task = None;
-        self.import_status.clear();
+        self.import_status = Default::default();
         self.cloud_status.clear();
         self.prompt.clear();
         self.answer.clear();

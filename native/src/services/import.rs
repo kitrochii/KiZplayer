@@ -6,9 +6,29 @@ use crate::{
 };
 use serde::Deserialize;
 use serde_json::Value;
-use std::{path::PathBuf, sync::mpsc};
+use std::{borrow::Cow, path::PathBuf, sync::mpsc};
 
 pub(super) const PLAYLIST_EXTENSIONS: &[&str] = &["csv", "json", "m3u", "m3u8"];
+
+#[derive(Default, Debug, PartialEq, Eq)]
+pub(super) enum ImportStatus {
+    #[default]
+    Idle,
+    Message(&'static str),
+    Skipped(usize),
+    Progress(&'static str, u64, u64),
+}
+
+impl ImportStatus {
+    pub(super) fn label(&self) -> Cow<'static, str> {
+        match self {
+            Self::Idle => "".into(),
+            Self::Message(message) => tr(message).into(),
+            Self::Skipped(count) => format!("{}: {count}", tr(msg::SKIPPED)).into(),
+            Self::Progress(phase, done, total) => format!("{}  {done} / {total}", tr(phase)).into(),
+        }
+    }
+}
 
 fn is_playlist_drop(paths: &[PathBuf]) -> bool {
     let [path] = paths else {
@@ -41,9 +61,9 @@ impl Services {
         self.preview = Some(selected.list);
         self.missing = selected.missing;
         self.import_status = if selected.skipped > 0 {
-            format!("{}: {}", tr(msg::SKIPPED), selected.skipped)
+            ImportStatus::Skipped(selected.skipped)
         } else {
-            String::new()
+            ImportStatus::Idle
         };
     }
 
@@ -54,7 +74,7 @@ impl Services {
         self.link.clear();
         let (tx, rx) = mpsc::channel();
         self.reading = Some(rx);
-        self.import_status = msg::LOADING.into();
+        self.import_status = ImportStatus::Message(msg::LOADING);
         std::thread::spawn(move || {
             let _ = tx.send(playlist_file::read(&path));
         });
@@ -66,13 +86,13 @@ impl Services {
             Err(mpsc::TryRecvError::Empty) => return,
             Ok(Ok(groups)) => {
                 self.choices = groups;
-                self.import_status.clear();
+                self.import_status = ImportStatus::Idle;
                 if self.choices.len() == 1 {
                     self.select_export(0);
                 }
             }
-            Ok(Err(message)) => self.import_status = message.into(),
-            Err(_) => self.import_status = msg::FILE_OPEN_ERROR.into(),
+            Ok(Err(message)) => self.import_status = ImportStatus::Message(message),
+            Err(_) => self.import_status = ImportStatus::Message(msg::FILE_OPEN_ERROR),
         }
         self.reading = None;
     }
@@ -87,7 +107,6 @@ impl Services {
     pub fn fill_missing(&mut self, index: usize, t: Track) {
         if let Some(list) = &mut self.preview {
             let (original, ..) = self.missing.remove(index);
-            // Earlier unresolved rows are not in the compact preview yet.
             list.tracks.insert(original - index, t);
         }
     }
@@ -110,7 +129,10 @@ impl Services {
             _ => msg::MATCHING,
         };
         let progress = &event["progress"];
-        self.import_status = format!("{}  {} / {}", tr(phase), progress[0], progress[1]);
+        self.import_status = match (progress[0].as_u64(), progress[1].as_u64()) {
+            (Some(done), Some(total)) => ImportStatus::Progress(phase, done, total),
+            _ => ImportStatus::Message(phase),
+        };
     }
 
     pub(super) fn finish_import(&mut self, value: &Value) -> &'static str {
@@ -118,19 +140,19 @@ impl Services {
         self.preview = List::deserialize(result).ok();
         self.missing = Vec::deserialize(&result["missing"]).unwrap_or_default();
         if self.preview.is_some() {
-            self.import_status.clear();
+            self.import_status = ImportStatus::Idle;
             msg::IMPORT_DONE
         } else {
-            self.import_status = import_error(value["error"].as_str()).into();
+            self.import_status = ImportStatus::Message(import_error(value["error"].as_str()));
             msg::IMPORT_ERROR
         }
     }
 
     pub(super) fn finish_replacements(&mut self, success: bool) -> &'static str {
         self.import_status = if success {
-            String::new()
+            ImportStatus::Idle
         } else {
-            msg::SOUNDCLOUD_SEARCH_ERROR.into()
+            ImportStatus::Message(msg::SOUNDCLOUD_SEARCH_ERROR)
         };
         msg::MATCH_COMPLETE
     }
@@ -157,6 +179,27 @@ impl App {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn import_keeps_counts_separate_from_translations() {
+        let mut s = Services::default();
+        s.choices.push(playlist_file::Preview {
+            list: List {
+                name: "Mix".into(),
+                tracks: vec![],
+            },
+            skipped: 3,
+            missing: vec![],
+        });
+        s.select_export(0);
+        assert_eq!(s.import_status, ImportStatus::Skipped(3));
+        assert!(s.import_status.label().ends_with(": 3"));
+        s.import_progress(&json!({"phase":"read", "progress":[5,8]}));
+        assert_eq!(s.import_status, ImportStatus::Progress(msg::LOADING, 5, 8));
+        assert!(s.import_status.label().ends_with("  5 / 8"));
+        s.import_progress(&json!({"phase":"read", "progress":[]}));
+        assert_eq!(s.import_status, ImportStatus::Message(msg::LOADING));
+    }
 
     #[test]
     fn single_playlist_drop_opens_import_only_for_supported_extensions() {
@@ -238,6 +281,6 @@ mod tests {
             msg::IMPORT_ERROR
         );
         assert!(s.preview.is_none() && s.missing.is_empty());
-        assert_eq!(s.import_status, msg::EMPTY_LIST);
+        assert_eq!(s.import_status, ImportStatus::Message(msg::EMPTY_LIST));
     }
 }

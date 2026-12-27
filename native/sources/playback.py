@@ -1,5 +1,3 @@
-"""Подбор источника с учётом ручных замен и недавних результатов."""
-
 import hashlib
 import json
 import os
@@ -11,9 +9,10 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 import music_cache
-from playlists import song
+from .errors import reason
 from .matching import clean_title, match_import
-from .providers import fetch, lookup, reason, youtube_uploads
+from .providers import fetch, lookup, youtube_uploads
+from .records import song
 
 
 def resolve(track, quality, auto):
@@ -52,7 +51,7 @@ def candidate_batches(source, query, searcher, kind):
     ).hexdigest()
     path = music_cache.CACHE / (".candidates-" + token[:2] + ".json")
     try:
-        if 0 <= time.time() - path.stat().st_mtime < 90:
+        if 0 <= music_cache.age_seconds(path) < 90:
             data = json.loads(path.read_bytes())
             if (
                 data["key"] == token
@@ -69,7 +68,6 @@ def candidate_batches(source, query, searcher, kind):
     except (OSError, ValueError, TypeError, KeyError):
         pass
 
-    # Выполняем живой поиск, только если вызывающий код не принял кэшированные результаты.
     rows = searcher(source, query)
     if rows:
         public = [
@@ -98,7 +96,7 @@ def resolve_online(track, quality, auto):
 
     restricted = music_cache.CACHE / ".youtube-restricted"
     try:
-        recent_block = 0 <= time.time() - restricted.stat().st_mtime < 180
+        recent_block = 0 <= music_cache.age_seconds(restricted) < 180
     except OSError:
         recent_block = False
     if auto and original == "yt" and recent_block and artist and title:
@@ -114,7 +112,6 @@ def resolve_online(track, quality, auto):
     started = time.monotonic()
     errors = {}
 
-    # Ручная замена получает первую попытку без одновременного запуска других источников.
     manual = preferred == f"{original}:{track['id']}"
     if manual:
         try:
