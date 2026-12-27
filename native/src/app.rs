@@ -1,11 +1,17 @@
 mod artwork;
+mod audio;
 mod cache;
-use crate::lang::msg;
-use cache::CacheJob;
+mod library;
+mod lyrics;
+mod playback;
 mod queue;
 mod session;
+
+use crate::lang::msg;
 use crate::{catalog, catalog::*, player::*};
+use cache::CacheJob;
 use eframe::egui::{self, Context, TextureHandle};
+use lyrics::LyricFinder;
 use queue::{ShuffleHistory, Upcoming};
 use std::{
     cell::OnceCell,
@@ -37,14 +43,6 @@ pub enum Dialog {
     Add(Track),
     Lyrics,
     Import,
-}
-#[derive(Default)]
-pub struct LyricFinder {
-    pub title: String,
-    pub artist: String,
-    pub results: Vec<LyricChoice>,
-    pub status: String,
-    pub pending: bool,
 }
 enum Event {
     SavedRecordings(Vec<(String, String)>),
@@ -190,7 +188,7 @@ impl App {
                 .liked
                 .iter()
                 .chain(app.library.lists.iter().flat_map(|l| &l.tracks))
-                .filter(|t| matches!(t.source.as_str(), "sp" | "yt" | "bc" | "sc"))
+                .filter(|t| uses_resolver(&t.source))
                 .map(Track::key)
                 .collect();
             if !keys.is_empty() {
@@ -225,101 +223,9 @@ impl App {
             self.services.library_saved(&self.library);
         }
     }
-    pub fn original(&self) -> &Track {
-        self.cursor
-            .and_then(|i| self.queue.get(i))
-            .filter(|t| self.library.selected(t).same(&self.current))
-            .unwrap_or(&self.current)
-    }
-    pub fn replacement_query(&self) -> &Track {
-        self.replacement_seed
-            .as_ref()
-            .unwrap_or_else(|| self.original())
-    }
-    pub fn start_replacement(&mut self, track: Track, source: Track) {
-        let seed = self.replacement_seed.take().unwrap_or(source);
-        self.start_exact(track);
-        self.replacement_seed = Some(seed);
-    }
     pub fn notify(&mut self, text: impl Into<String>) {
         self.toast = Some((text.into(), Instant::now()));
         self.ctx.request_repaint_after(Duration::from_secs(4))
-    }
-    pub fn go(&mut self, page: Page) {
-        if self.page != page {
-            self.library_view.close_filter();
-        }
-        self.narrow_cover = false;
-        self.solo = false;
-        self.page = page;
-        self.studio = false;
-        self.focus_search = page == Page::Search
-    }
-    pub fn tracks(&self) -> &[Track] {
-        match self.page {
-            Page::Home => self.home.get_or_init(|| {
-                let mut tracks = self.library.recent.clone();
-                for t in suggestions() {
-                    if !tracks.iter().any(|x| x.same(&t)) {
-                        tracks.push(t)
-                    }
-                }
-                tracks
-            }),
-            Page::Search => &self.results,
-            Page::Liked => &self.library.liked,
-            Page::Files => &self.library.files,
-            Page::Queue => &self.queue,
-            Page::List(i) => self
-                .library
-                .lists
-                .get(i)
-                .map(|p| p.tracks.as_slice())
-                .unwrap_or_default(),
-        }
-    }
-    pub fn search(&mut self) {
-        let q = self.query.trim().to_string();
-        self.go(Page::Search);
-        self.focus_search = false;
-        self.search_id += 1;
-        let id = self.search_id;
-        self.results.clear();
-        self.searching = !q.is_empty();
-        if q.is_empty() {
-            return;
-        }
-        let source = self.library.source;
-        let fallback = self.library.fallback;
-        let tx = self.tx.clone();
-        let ctx = self.ctx.clone();
-        self.job(move || {
-            let early = |rows| {
-                let _ = tx.send(Event::EarlyResults(id, rows));
-                ctx.request_repaint();
-            };
-            let text = !q.contains("://") && !q.starts_with("spotify:");
-            if source == ALL && text {
-                return Event::Results(id, catalog::combined(&q, "", early));
-            }
-            let result = catalog::search(&q, source);
-            if fallback
-                && matches!(source, 0 | 2 | 5)
-                && result.as_ref().map_or(true, |v| v.is_empty())
-                && text
-            {
-                let exclude = match source {
-                    0 => "yt",
-                    2 => "sc",
-                    _ => "bc",
-                };
-                let other = catalog::combined(&q, exclude, early);
-                if other.as_ref().is_ok_and(|v| !v.is_empty()) || result.is_ok() {
-                    return Event::Results(id, other);
-                }
-            }
-            Event::Results(id, result)
-        });
     }
     pub fn check_network(&mut self) {
         if self.checking {
@@ -328,20 +234,6 @@ impl App {
         self.checking = true;
         self.report.clear();
         self.job(|| Event::Probe(catalog::probe()))
-    }
-    pub fn liked(&self, t: &Track) -> bool {
-        self.library_view.liked(&self.library, t)
-    }
-    pub fn like(&mut self, t: Track) {
-        if self.liked(&t) {
-            let mut liked = std::mem::take(&mut self.library.liked);
-            liked.retain(|x| !x.same(&t) && !self.library.selected(x).same(&t));
-            self.library.liked = liked;
-        } else {
-            self.library.liked.insert(0, t)
-        }
-        self.library_view.invalidate();
-        self.dirty()
     }
     pub fn choose_cover(&mut self, reset: bool) {
         let key = self.current.key();
@@ -360,354 +252,6 @@ impl App {
         self.big_art = None;
         self.request_cover(&self.current.clone());
         self.dirty();
-    }
-    pub fn load_lyrics(&mut self) {
-        self.finder_id += 1;
-        self.finder = LyricFinder {
-            title: self.current.title.clone(),
-            ..Default::default()
-        };
-        self.refresh_lyrics(false)
-    }
-    pub fn find_words(&mut self) {
-        let title = self.finder.title.trim().to_owned();
-        if title.is_empty() || self.finder.pending {
-            return;
-        }
-        let artist = self.finder.artist.trim().to_owned();
-        let duration = self.current.duration;
-        self.finder.pending = true;
-        self.finder.status = msg::LOOKING_FOR_LYRICS.into();
-        self.finder.results.clear();
-        self.finder_id += 1;
-        let id = self.finder_id;
-        self.job(move || Event::Choices(id, catalog::lyric_search(&title, &artist, duration)));
-    }
-    pub fn select_words(&mut self, index: usize) {
-        let choice = &self.finder.results[index];
-        let path = data().join(format!("selected-{:016x}.lrc", {
-            use std::hash::{Hash, Hasher};
-            let mut h = std::collections::hash_map::DefaultHasher::new();
-            self.current.key().hash(&mut h);
-            h.finish()
-        }));
-        if crate::storage::bytes(&path, &choice.text).is_err() {
-            self.finder.status = msg::CACHE_ERROR.into();
-            return;
-        }
-        self.words_id += 1;
-        self.lyrics = Lyrics::parse(&choice.text, "LRCLIB");
-        self.library.custom_text.insert(self.current.key(), path);
-        self.finder.results.clear();
-        self.finder.status.clear();
-        self.dirty();
-    }
-    pub fn refresh_lyrics(&mut self, refresh: bool) {
-        self.words_id += 1;
-        let id = self.words_id;
-        if refresh {
-            self.finder_id += 1;
-            self.finder.results.clear();
-            self.finder.pending = true;
-            self.finder.status = msg::LOOKING_FOR_LYRICS.into();
-        } else {
-            self.lyrics = Lyrics {
-                source: msg::LOOKING_FOR_LYRICS.into(),
-                ..Default::default()
-            };
-        }
-        let t = self.current.clone();
-        let custom = self.library.custom_text.get(&t.key()).cloned();
-        let mode = if refresh {
-            LyricLookup::Refresh
-        } else if !self.library.auto_lyrics || (self.busy && t.source == "file" && t.duration == 0)
-        {
-            LyricLookup::Offline
-        } else {
-            LyricLookup::Automatic
-        };
-        self.job(move || {
-            Event::Words(
-                id,
-                refresh,
-                match custom.filter(|p| !refresh && p.is_file()) {
-                    Some(p) => Lyrics::file(&p),
-                    None => catalog::lyrics(&t, mode),
-                },
-            )
-        });
-    }
-    pub fn import_lyrics(&mut self) {
-        if let Some(p) = rfd::FileDialog::new()
-            .add_filter(crate::lang::tr(msg::LYRIC_FILES), &["lrc", "txt"])
-            .pick_file()
-        {
-            match Lyrics::file(&p) {
-                Ok(l) => {
-                    self.words_id += 1;
-                    self.finder_id += 1;
-                    self.finder.pending = false;
-                    self.finder.status.clear();
-                    self.finder.results.clear();
-                    self.library.custom_text.insert(self.current.key(), p);
-                    self.lyrics = l;
-                    self.dirty()
-                }
-                Err(msg) => self.notify(msg),
-            }
-        }
-    }
-    pub fn files(&mut self, paths: Vec<PathBuf>) {
-        if let Some(t) = append_files(&mut self.library.files, &paths) {
-            self.go(Page::Files);
-            self.play(t, self.library.files.clone());
-            self.dirty()
-        }
-    }
-    pub fn file_dialog(&mut self) {
-        if let Some(paths) = rfd::FileDialog::new()
-            .add_filter(crate::lang::tr(msg::MUSIC), AUDIO_EXTENSIONS)
-            .pick_files()
-        {
-            self.files(paths)
-        }
-    }
-    fn play(&mut self, t: Track, queue: Vec<Track>) {
-        self.cursor = queue.iter().position(|item| item.same(&t));
-        self.queue = queue;
-        self.reset_shuffle();
-        self.start(t)
-    }
-    pub fn start(&mut self, t: Track) {
-        let selected = self.library.selected(&t).clone();
-        self.start_exact(selected)
-    }
-    pub fn start_exact(&mut self, t: Track) {
-        if !self.current.same(&t) {
-            self.replacement_seed = None;
-        }
-        self.idle_since = None;
-        self.automatic = false;
-        self.skipped = 0;
-        self.resume = 0.;
-        self.deck.stop();
-        self.audio_id += 1;
-        let id = self.audio_id;
-        self.current = t.clone();
-        self.deck.duration = t.duration as f64;
-        self.busy = true;
-        self.error.clear();
-        self.request_cover(&t);
-        self.load_lyrics();
-        let quality = self.library.quality;
-        let recording = self.library.recording(&t);
-        let prepared = self.take_preload(&t, &recording);
-        self.job(move || {
-            let result = prepared
-                .and_then(|job| job.join().ok()?.ok())
-                .filter(|path| path.metadata().is_ok_and(|m| m.is_file() && m.len() > 0))
-                .map(Ok)
-                .unwrap_or_else(|| catalog::download(&t, quality, &recording));
-            Event::Audio(id, result)
-        })
-    }
-    pub fn playing(&self) -> bool {
-        if let Some(tab) = &self.deck.tab {
-            return tab.playing;
-        }
-        self.deck
-            .sink
-            .as_ref()
-            .is_some_and(|s| !s.is_paused() && !s.empty())
-    }
-    pub fn pos(&self) -> f64 {
-        if let Some(tab) = &self.deck.tab {
-            return tab.pos;
-        }
-        self.deck
-            .sink
-            .as_ref()
-            .map(|s| s.get_pos().as_secs_f64())
-            .unwrap_or(self.resume)
-    }
-    pub fn toggle(&mut self) {
-        if self.deck.preview_key().is_some() {
-            self.deck.end_preview();
-            return;
-        }
-        if self.busy {
-            self.deck.tab = None;
-            self.audio_id += 1;
-            self.busy = false;
-            return;
-        }
-        if let Some(tab) = &mut self.deck.tab {
-            tab.toggle();
-        } else if let Some(s) = &self.deck.sink {
-            if s.is_paused() {
-                s.play()
-            } else {
-                s.pause()
-            }
-        } else {
-            let selected = self
-                .cursor
-                .and_then(|i| self.queue.get(i))
-                .map(|raw| self.library.selected(raw))
-                .unwrap_or(&self.current)
-                .clone();
-            let resume = if selected.same(&self.current) {
-                self.resume
-            } else {
-                0.
-            };
-            self.start_exact(selected);
-            self.resume = resume;
-        }
-    }
-    pub fn seek(&mut self, pos: f64) {
-        let time = pos.clamp(0., self.deck.duration);
-        if let Some(tab) = &mut self.deck.tab {
-            tab.seek(time);
-        } else if self.deck.sink.is_none() && self.deck.duration > 0. {
-            self.resume = time;
-        } else if !self.deck.seek(time) {
-            self.notify(msg::PLAY_FIRST)
-        } else {
-            self.presence.invalidate();
-        }
-    }
-    pub fn volume(&mut self, v: f32) {
-        if v <= 0. && self.library.volume > 0. {
-            self.stored_volume = self.library.volume;
-        }
-        self.library.volume = (v.clamp(0., 1.) * 100.).round() / 100.;
-        if let Some(tab) = &mut self.deck.tab {
-            tab.volume(self.library.volume);
-        }
-        if let Some(s) = &self.deck.sink {
-            s.set_volume(self.library.volume)
-        }
-        self.dirty()
-    }
-    pub fn browser_play(&mut self) -> bool {
-        let Some(url) = crate::browser::target(&self.current) else {
-            return false;
-        };
-        let pos = self.pos();
-        let Ok(tab) = crate::browser::Tab::open(self.ctx.clone(), url, pos, self.library.volume)
-        else {
-            self.notify(msg::TAB_START_ERROR);
-            return false;
-        };
-        self.audio_id += 1;
-        self.deck.stop();
-        self.deck.tab = Some(tab);
-        self.busy = true;
-        self.error.clear();
-        true
-    }
-    fn poll_tab(&mut self) {
-        use crate::browser::Status;
-        let Some(tab) = &mut self.deck.tab else {
-            return;
-        };
-        match tab.poll(&mut self.deck.duration) {
-            Status::Active => {
-                if self.busy && tab.connected {
-                    self.busy = false;
-                    self.resume = 0.;
-                    self.presence.invalidate();
-                    if !tab.playing {
-                        self.notify(msg::TAB_PLAY_HINT);
-                    }
-                }
-            }
-            Status::Ended => {
-                self.busy = false;
-                self.deck.stop();
-                self.advance(1, true);
-            }
-            Status::Lost => {
-                let connected = tab.connected;
-                let attached = tab.attached;
-                self.resume = tab.pos;
-                self.busy = false;
-                self.deck.stop();
-                if !attached {
-                    self.library.browser_fallback = false;
-                    self.dirty();
-                }
-                self.notify(if connected {
-                    msg::TAB_LOST
-                } else if attached {
-                    msg::TAB_PLAY_ERROR
-                } else {
-                    msg::TAB_NO_EXTENSION
-                });
-            }
-        }
-    }
-    fn can_skip(&self) -> bool {
-        self.library.repeat != Repeat::One
-            && self.skipped < 2
-            && self.queue.len() > self.skipped + 1
-            && self.cursor.is_some_and(|i| {
-                i < self.queue.len()
-                    && (self.library.repeat == Repeat::All
-                        || if self.library.shuffle {
-                            !self.history.forward.is_empty()
-                                || self.shuffled.len() + 1 < self.queue.len()
-                        } else {
-                            i + 1 < self.queue.len()
-                        })
-            })
-    }
-    pub fn skip_seconds(&self) -> Option<u64> {
-        self.idle_since
-            .map(|since| 30u64.saturating_sub(since.elapsed().as_secs()))
-    }
-    fn check_idle(&mut self) {
-        let waiting = match &self.dialog {
-            Some(Dialog::Unavailable(t, _)) => t.same(&self.current),
-            None => self.busy && self.deck.tab.is_none(),
-            _ => false,
-        };
-        if !waiting || !self.can_skip() || self.deck.sink.is_some() {
-            self.idle_since = None;
-            return;
-        }
-        let active = self.ctx.input(|i| {
-            i.pointer.any_down()
-                || i.events.iter().any(|e| {
-                    matches!(
-                        e,
-                        egui::Event::PointerMoved(_)
-                            | egui::Event::PointerButton { .. }
-                            | egui::Event::MouseWheel { .. }
-                            | egui::Event::Key { .. }
-                            | egui::Event::Text(_)
-                    )
-                })
-        });
-        if active || self.idle_since.is_none() {
-            self.idle_since = Some(Instant::now());
-        }
-        if self.skip_seconds() == Some(0) {
-            self.dialog = None;
-            self.skip_failed();
-        } else {
-            self.ctx.request_repaint_after(Duration::from_secs(1));
-        }
-    }
-    fn skip_failed(&mut self) {
-        self.notify(format!(
-            "{}: {}",
-            crate::lang::tr(msg::SKIPPED),
-            self.current.title
-        ));
-        self.skipped += 1;
-        self.advance_from(1, true, false);
     }
     pub fn update(&mut self) {
         self.poll_tab();
@@ -745,135 +289,10 @@ impl App {
                         Err(msg) => self.notify(msg),
                     }
                 }
-                Event::Audio(id, result) if id == self.audio_id => {
-                    self.busy = false;
-                    let file = result.as_ref().ok().cloned();
-                    let origin = file.as_deref().map(audio_origin);
-                    match result
-                        .and_then(|path| self.deck.open(&path, self.library.volume, self.resume))
-                    {
-                        Ok(()) => {
-                            if let Some(path) = file {
-                                self.library.remember_audio(&self.current, &path);
-                            }
-                            self.skipped = 0;
-                            self.presence.invalidate();
-                            self.resume = 0.;
-                            if matches!(self.current.source.as_str(), "yt" | "sc" | "bc") {
-                                if let Some(other) = origin.filter(|s| *s != self.current.origin())
-                                {
-                                    self.notify(format!(
-                                        "{}: {other}",
-                                        crate::lang::tr(msg::FALLBACK_SOURCE)
-                                    ))
-                                }
-                            }
-                            let need_duration = matches!(
-                                self.current.source.as_str(),
-                                "sp" | "yt" | "sc" | "bc" | "file" | "au"
-                            ) && (self.current.duration == 0
-                                || self
-                                    .current
-                                    .duration
-                                    .abs_diff(self.deck.duration.round() as u64)
-                                    > 3);
-                            self.current.duration = self.deck.duration.round() as u64;
-                            if need_duration
-                                && (self.current.duration > 0 || self.current.source == "file")
-                                && !self.finder.pending
-                                && self.library.auto_lyrics
-                            {
-                                self.refresh_lyrics(false);
-                            }
-                            if self.current.source == "file" {
-                                for t in &mut self.library.files {
-                                    if t.same(&self.current) {
-                                        t.duration = self.current.duration
-                                    }
-                                }
-                            }
-                            self.library.last = self.current.clone();
-                            let original = self.original().clone();
-                            self.library
-                                .recent
-                                .retain(|x| !x.same(&original) && !x.same(&self.current));
-                            self.library.recent.insert(0, original);
-                            self.library.recent.truncate(30);
-                            self.home.take();
-                            self.dirty()
-                        }
-                        Err(msg) => {
-                            if self.library.browser_fallback
-                                && msg != msg::NO_OUTPUT
-                                && self.current.cached().is_none()
-                                && self.browser_play()
-                            {
-                                continue;
-                            }
-                            if self.automatic
-                                && matches!(self.current.source.as_str(), "sp" | "yt" | "sc" | "bc")
-                                && self.can_skip()
-                                && ![
-                                    explanation("disk"),
-                                    explanation("proxy"),
-                                    explanation("ffmpeg"),
-                                    explanation("dns"),
-                                    explanation("tls"),
-                                    explanation("tls-reset"),
-                                    explanation("tls-protocol"),
-                                    explanation("tls-date"),
-                                    explanation("tls-host"),
-                                    explanation("tls-trust"),
-                                ]
-                                .contains(&msg.as_str())
-                                && msg != msg::NO_OUTPUT
-                            {
-                                self.skip_failed();
-                                continue;
-                            }
-                            self.error = msg.clone();
-                            if matches!(self.current.source.as_str(), "yt" | "sc" | "bc" | "sp")
-                                && self.dialog.is_none()
-                                && msg != msg::NO_OUTPUT
-                            {
-                                self.dialog = Some(Dialog::Unavailable(self.current.clone(), msg))
-                            } else {
-                                self.notify(msg)
-                            }
-                        }
-                    }
-                }
-                Event::Choices(id, result) if id == self.finder_id => {
-                    self.finder.pending = false;
-                    match result {
-                        Ok(rows) => {
-                            self.finder.status = if rows.is_empty() {
-                                msg::NO_MATCHES.into()
-                            } else {
-                                String::new()
-                            };
-                            self.finder.results = rows;
-                        }
-                        Err(msg) => self.finder.status = msg,
-                    }
-                }
+                Event::Audio(id, result) if id == self.audio_id => self.audio_result(result),
+                Event::Choices(id, result) if id == self.finder_id => self.show_choices(result),
                 Event::Words(id, true, result) if id == self.words_id => {
-                    self.finder.pending = false;
-                    self.finder.status.clear();
-                    match result {
-                        Ok(words)
-                            if !words.lines.is_empty() && words.lines != self.lyrics.lines =>
-                        {
-                            self.lyrics = words;
-                            self.library.custom_text.remove(&self.current.key());
-                            self.dirty();
-                        }
-                        other => {
-                            let msg = other.err().unwrap_or_else(|| msg::NO_OTHER_LYRICS.into());
-                            self.finder.status = msg.clone();
-                            self.notify(msg);
-                        }
-                    }
+                    self.finish_lyric_refresh(result)
                 }
                 Event::Words(id, false, result) if id == self.words_id => {
                     self.lyrics = result.unwrap_or_else(|msg| Lyrics {
@@ -934,48 +353,6 @@ impl App {
         }
     }
 }
-fn append_files(files: &mut Vec<Track>, paths: &[PathBuf]) -> Option<Track> {
-    use std::borrow::Cow;
-    let mut known: HashSet<_> = files
-        .iter()
-        .filter(|t| t.source == "file")
-        .map(|t| Cow::Borrowed(t.id.as_str()))
-        .collect();
-    let mut added = Vec::new();
-    let mut first = None;
-    for path in paths {
-        let Some(ext) = path.extension().and_then(|ext| ext.to_str()) else {
-            continue;
-        };
-        if !AUDIO_EXTENSIONS.iter().any(|e| ext.eq_ignore_ascii_case(e)) {
-            continue;
-        }
-        let new = known.insert(path.to_string_lossy());
-        if new || first.is_none() {
-            let track = Track::local(path.clone());
-            first.get_or_insert_with(|| track.clone());
-            if new {
-                added.push(track);
-            }
-        }
-    }
-    files.extend(added);
-    first
-}
-
-#[test]
-fn append_files_keeps_order_and_can_replay_an_existing_file() {
-    let first = PathBuf::from("one.Mp3");
-    let second = PathBuf::from("two.flac");
-    let mut files = vec![Track::local(first.clone())];
-    let input = [PathBuf::from("notes.txt"), first, second.clone(), second];
-    let replay = append_files(&mut files, &input).unwrap();
-    assert!(replay.same(&files[0]));
-    assert_eq!(files.len(), 2);
-    assert_eq!(files[1].id, "two.flac");
-    assert!(append_files(&mut files, &input[..1]).is_none());
-}
-
 impl Drop for App {
     fn drop(&mut self) {
         self.save_session();

@@ -6,7 +6,7 @@ use std::{
     sync::atomic::Ordering,
 };
 
-pub(super) fn uses_resolver(source: &str) -> bool {
+pub(crate) fn uses_resolver(source: &str) -> bool {
     matches!(source, "yt" | "sp" | "sc" | "bc")
 }
 

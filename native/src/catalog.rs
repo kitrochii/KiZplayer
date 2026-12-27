@@ -11,8 +11,9 @@ mod track;
 #[cfg(test)]
 mod tests;
 
-pub use adapter::{explanation, probe};
+pub use adapter::probe;
 pub use artwork::{cover, public_artwork, warm_art};
+pub(crate) use audio_cache::uses_resolver;
 pub use audio_cache::{audio_origin, saved_recordings};
 #[cfg(test)]
 pub use download::audio;

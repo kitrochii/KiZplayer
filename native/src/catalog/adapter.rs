@@ -95,7 +95,7 @@ fn read_stream(mut reader: impl BufRead, mut partial: impl FnMut(Vec<Track>)) ->
     }
 }
 
-pub fn explanation(code: &str) -> &'static str {
+fn explanation(code: &str) -> &'static str {
     match code {
         "OK" => "OK",
         "direct" => msg::DIRECT,

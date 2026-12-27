@@ -155,15 +155,7 @@ impl App {
     fn apply_row_action(&mut self, i: usize, action: RowAction) {
         let original = &self.tracks()[i];
         match action {
-            RowAction::Play => {
-                let selected = self.library.selected(original).clone();
-                self.select_row(i);
-                if self.current.same(&selected) && self.deck.active() {
-                    self.toggle();
-                } else {
-                    self.start_exact(selected);
-                }
-            }
+            RowAction::Play => self.play_row(i),
             RowAction::Restore => {
                 let key = original.key();
                 let restart = self.original().same(original).then(|| original.clone());

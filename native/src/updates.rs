@@ -5,10 +5,21 @@ use crate::{
 use eframe::egui::{self, Ui};
 use serde_json::Value;
 use std::{
-    path::PathBuf,
+    ffi::OsStr,
+    path::{Path, PathBuf},
     sync::mpsc::{self, Receiver},
     time::{Duration, Instant},
 };
+
+const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 3600);
+
+fn supports_updates(install: &Path, windows: bool, appimage: Option<&OsStr>) -> bool {
+    if windows {
+        install.join("portable.txt").is_file() && !install.join(".git").exists()
+    } else {
+        appimage.is_some_and(|path| !path.is_empty())
+    }
+}
 
 #[derive(Default)]
 pub struct Updates {
@@ -22,11 +33,20 @@ pub struct Updates {
 
 impl Updates {
     fn check(&mut self, ctx: &egui::Context) {
+        self.tag.clear();
+        if !supports_updates(
+            root(),
+            cfg!(windows),
+            std::env::var_os("APPIMAGE").as_deref(),
+        ) {
+            self.status = msg::UPDATE_REQUIREMENTS;
+            self.next = Some(Instant::now() + CHECK_INTERVAL);
+            return;
+        }
         let ctx = ctx.clone();
         let (tx, rx) = mpsc::channel();
         self.pending = Some(rx);
         self.status = msg::CHECKING_UPDATES;
-        self.tag.clear();
         std::thread::spawn(move || {
             let result = python()
                 .args(["-I", "-B", "-X", "utf8"])
@@ -52,7 +72,7 @@ impl Updates {
                 Err(_) => Value::Null,
             };
             self.pending = None;
-            self.next = Some(Instant::now() + Duration::from_secs(6 * 3600));
+            self.next = Some(Instant::now() + CHECK_INTERVAL);
             self.tag = v["tag"].as_str().unwrap_or_default().into();
             self.status = match v["status"].as_str() {
                 Some("current") => msg::UP_TO_DATE,
@@ -149,5 +169,37 @@ impl Updates {
                 .spawn()
                 .is_ok()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_updates_require_a_portable_install_outside_a_checkout() {
+        let install = tempfile::tempdir().unwrap();
+        let dir = install.path();
+        assert!(!supports_updates(
+            dir,
+            true,
+            Some(OsStr::new("other.AppImage"))
+        ));
+        std::fs::write(dir.join("portable.txt"), "1.7.3a").unwrap();
+        assert!(supports_updates(dir, true, None));
+        std::fs::create_dir(dir.join(".git")).unwrap();
+        assert!(!supports_updates(dir, true, None));
+    }
+
+    #[test]
+    fn linux_updates_require_an_appimage() {
+        let dir = Path::new("/example");
+        assert!(!supports_updates(dir, false, None));
+        assert!(!supports_updates(dir, false, Some(OsStr::new(""))));
+        assert!(supports_updates(
+            dir,
+            false,
+            Some(OsStr::new("/opt/KiZplayer.AppImage"))
+        ));
     }
 }

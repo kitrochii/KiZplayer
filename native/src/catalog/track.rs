@@ -1,6 +1,6 @@
 use crate::lang::msg;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub const AUDIO_EXTENSIONS: &[&str] = &["mp3", "flac", "wav", "ogg", "m4a", "aac"];
 
@@ -71,20 +71,24 @@ impl Track {
     pub fn local(path: PathBuf) -> Self {
         let name = path.file_stem().unwrap_or_default().to_string_lossy();
         let (artist, title) = name.split_once(" - ").unwrap_or((msg::LOCAL_FILE, &name));
-        let image = ["jpg", "png", "webp", "jpeg"]
-            .iter()
-            .map(|ext| path.with_extension(ext))
-            .find(|p| p.exists())
-            .unwrap_or_default();
         Self {
             id: path.to_string_lossy().into(),
             title: title.into(),
             artist: artist.into(),
             source: "file".into(),
-            image: image.to_string_lossy().into(),
+            image: Self::local_image(&path),
             duration: 0,
             url: String::new(),
         }
+    }
+
+    pub fn local_image(path: &Path) -> String {
+        ["jpg", "png", "webp", "jpeg"]
+            .iter()
+            .map(|ext| path.with_extension(ext))
+            .find(|p| p.is_file())
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default()
     }
 
     pub fn safe_id(&self) -> String {

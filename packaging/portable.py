@@ -63,6 +63,20 @@ def prepare():
     shutil.copy(gpl,base / "tools")
 
 
+def copy_adapters(destination):
+    native = destination / "native"
+    sources = native / "sources"
+    sources.mkdir(parents=True, exist_ok=True)
+    for old in ("drive.py", "google-desktop.json", "browsers.py", "bridge.py", "sources.py"):
+        (native / old).unlink(missing_ok=True)
+    for name in ("live.py", "music_cache.py"):
+        shutil.copyfile(root / name, destination / name)
+    for name in ("spotify.cjs", "youtube.py", "services.py", "playlists.py", "cloud.py", "update.py"):
+        shutil.copyfile(root / "native" / name, native / name)
+    for path in (root / "native/sources").glob("*.py"):
+        shutil.copyfile(path, sources / path.name)
+
+
 def package():
     cache.mkdir(parents=True,exist_ok=True)
     browser = fetch("https://registry.npmjs.org/playwright-core/-/playwright-core-1.66.0.tgz",
@@ -89,8 +103,7 @@ def package():
     (base/"KiZplayer-DX12.cmd").write_text(
         (root/"packaging/KiZplayer-DX12.cmd").read_text("ascii"), encoding="ascii", newline="\r\n")
     shutil.rmtree(base / "media_lib/bin", ignore_errors=True)
-    for old in ("drive.py","google-desktop.json","browsers.py","bridge.py"):
-        (base/"native"/old).unlink(missing_ok=True)
+    copy_adapters(base)
     desktop = root / "native/telegram-api.json"
     target = base / "native/telegram-api.json"
     if desktop.is_file():
@@ -98,9 +111,9 @@ def package():
     else:
         target.unlink(missing_ok=True)
     (base/"portable.txt").write_text("1.7.3a",encoding="ascii")
-    for filename in ["KiZplayer.exe","native/spotify.cjs","native/youtube.py","native/sources.py","native/services.py","native/playlists.py","native/cloud.py","native/update.py","live.py","music_cache.py","RELEASE.md","packaging/NOTICE.txt"]:
-        dest = base / ("NOTICE.txt" if filename.startswith("packaging/") else filename)
-        shutil.copyfile(binary if filename=="KiZplayer.exe" else root / filename,dest)
+    shutil.copyfile(binary, base / "KiZplayer.exe")
+    shutil.copyfile(root / "RELEASE.md", base / "RELEASE.md")
+    shutil.copyfile(root / "packaging/NOTICE.txt", base / "NOTICE.txt")
     with zipfile.ZipFile(archive,"w",compression=zipfile.ZIP_DEFLATED,compresslevel=6) as z:
         for p in sorted(base.rglob("*")):
             if p.is_file() and "__pycache__" not in p.parts and not p.relative_to(base).parts[0].startswith(".kiz-update-"):
