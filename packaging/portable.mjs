@@ -67,6 +67,7 @@ export async function createWindowsZip(root, work, exe, reuse) {
   checkBinary(exe);
   for (const file of [
     'tools/node.exe', 'tools/ffmpeg.exe', 'native/update.mjs', 'native/package.json',
+    'native/media.mjs', 'native/services.mjs', 'native/import/spotify/archive.mjs',
     'native/node_modules/yauzl/index.js', 'native/node_modules/pend/index.js',
   ]) {
     const info = statSync(join(app, file));

@@ -85,7 +85,7 @@ The player can use only audio streams the service makes publicly available. A se
 
 ## Network, sync and storage
 
-Search and playback run on your computer. The player starts Node.js adapters on demand to contact catalogs and lyrics services directly. **Network and diagnostics → Apply and test** checks whether each catalog responds, whether it provides a public audio stream URL and whether FFmpeg starts. This check does not download tracks.
+Search and playback run on your computer. KiZplayer requests lyrics from LRCLIB directly in Rust. It starts Node.js adapters on demand for YouTube Music and other online catalogs. **Network and diagnostics → Apply and test** checks whether each catalog responds, whether it provides a public audio stream URL and whether FFmpeg starts. This check does not download tracks.
 
 A TUN VPN normally needs no port. If an unwanted system proxy is detected, try direct mode. For an explicit local HTTP/Mixed proxy, enter its port.
 
@@ -96,6 +96,8 @@ SoundCloud covers use the same network settings. If a cover is missing, keep the
 Settings and playlists live in `native.json`, the session in `session.json`, and audio in `Music` under `%LOCALAPPDATA%\KiZplayer` or `${XDG_DATA_HOME:-~/.local/share}/KiZplayer`.
 
 Portable builds check GitHub Releases on startup and every six hours, verify SHA-256 and offer installation in **Studio**. Updates need write access to the application folder. Source checkouts are protected.
+
+On Windows the installer checks and unpacks the archive, waits for the running copy to exit and preserves `native\telegram-api.json`. On Linux the player replaces the AppImage in its current directory. Both installers keep the previous version until the new window and player initialize. If startup fails, the installer tries to restore the previous version. If a file blocks the rollback, the backup remains in `.kiz-update-*/previous` beside the executable or AppImage.
 
 ## Build from source
 
@@ -136,9 +138,11 @@ The executable is `dist\KiZplayer\KiZplayer.exe`. The versioned ZIP and `SHA256S
 | Path | Responsibility |
 | --- | --- |
 | `native/src/` | Rust UI (egui), playback (rodio), spectrum (rustfft), local playlist import, browser controls and video rendering |
-| `native/media.mjs` | Catalogs and lyrics in `native/catalog/` and `native/lyrics/` |
+| `native/src/catalog/lyrics/` | LRCLIB requests, matching and the YouTube Music adapter connection |
+| `native/src/updates/` | GitHub release checks, downloads, installation and rollback |
+| `native/media.mjs` | Catalogs and YouTube Music lyrics in `native/catalog/` |
 | `native/services.mjs` | Online playlist import in `native/import/` and Telegram sync in `native/cloud/` |
-| `native/update.mjs` | Release checks and installation in `native/update/` |
+| `native/update.mjs` | Verified browser download for Spotify playlist imports |
 | [`native/locales/`](native/locales/) | Russian and English CSV files validated and embedded by Cargo |
 
 The portable packages use `tools/node` and `tools/ffmpeg` (both with `.exe` on Windows). [Third-party components and licenses](packaging/NOTICE.txt) are listed alongside the packaging scripts.

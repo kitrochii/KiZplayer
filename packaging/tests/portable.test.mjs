@@ -5,7 +5,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
-import { extract } from '../../native/update/archive.mjs';
+import { unpack as extract } from '../../native/import/spotify/archive.mjs';
 import { createWindowsZip } from '../portable.mjs';
 import { sha256 } from '../tools.mjs';
 
@@ -29,14 +29,15 @@ function fixture(t) {
   put(root, 'RELEASE.md');
   const exe = put(root, 'KiZplayer.exe', 'MZ test');
   for (const name of [
-    'tools/node.exe', 'tools/ffmpeg.exe', 'native/update.mjs', 'native/update/image.mjs',
+    'tools/node.exe', 'tools/ffmpeg.exe', 'native/update.mjs', 'native/import/spotify/archive.mjs',
+    'native/media.mjs', 'native/services.mjs',
     'native/package.json', 'native/package-lock.json', 'native/node_modules/yauzl/index.js',
     'native/node_modules/pend/index.js',
   ]) put(app, name);
   return { root, dist, work, app, old, exe };
 }
 
-test('ZIP открывается обновлятором, переиспользование убирает старые модули только из сборки', async t => {
+test('ZIP распаковывается, повторная сборка удаляет старые модули только из поставки', async t => {
   const { root, dist, work, old, exe } = fixture(t);
   const config = 'native/telegram-api.json';
   const legacy = [
@@ -54,7 +55,7 @@ test('ZIP открывается обновлятором, переисполь�
     hash + '  KiZplayer-1.7.3a-windows-x64.zip\n');
   const unpack = join(root, 'unpack');
   mkdirSync(unpack);
-  const staged = await extract(zip, unpack);
+  const staged = await extract(zip, unpack, 'KiZplayer');
   assert.equal(readFileSync(join(staged, 'portable.txt'), 'ascii'), '1.7.3a');
   assert.equal(readFileSync(join(staged, 'KiZplayer-DX12.cmd'), 'ascii'), 'one\r\ntwo\r\n');
   assert.equal(readFileSync(join(old, config), 'utf8'), 'existing');
@@ -63,7 +64,7 @@ test('ZIP открывается обновлятором, переисполь�
   assert.ok(!existsSync(join(staged, 'file.txt')));
   for (const dir of [staged, old]) {
     for (const name of legacy) assert.ok(!existsSync(join(dir, name)), name);
-    assert.ok(existsSync(join(dir, 'native/update/image.mjs')));
+    assert.ok(existsSync(join(dir, 'native/import/spotify/archive.mjs')));
   }
 });
 
@@ -75,7 +76,7 @@ test('конфигурация сборки имеет приоритет и в�
   const zip = await createWindowsZip(root, work, exe, true);
   const unpack = join(root, 'unpack');
   mkdirSync(unpack);
-  const staged = await extract(zip, unpack);
+  const staged = await extract(zip, unpack, 'KiZplayer');
   assert.equal(readFileSync(join(staged, config), 'utf8'), 'supplied');
   assert.equal(readFileSync(join(old, config), 'utf8'), 'supplied');
 });

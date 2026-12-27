@@ -1,66 +1,44 @@
-import { spawn } from 'node:child_process'
-import { once } from 'node:events'
-import { realpath, rm, writeFile } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
-import { applyImage, imagePath } from './update/image.mjs'
-import { download, latest } from './update/release.mjs'
-import { cleanWork, createWork, portable, validateWork } from './update/work.mjs'
+import { createHash } from 'node:crypto';
+import { open } from 'node:fs/promises';
 
-const ROOT = dirname(import.meta.dirname)
+async function fetchArchive(url, request, signal) {
+  let next = new URL(url);
+  for (let i = 0; i <= 6; i++) {
+    if (next.protocol !== 'https:' || next.username || next.password) throw Error('transport');
+    const headers = { 'User-Agent': 'KiZplayer' };
+    const response = await request(next.href, { headers, signal, redirect: 'manual' });
+    if (response.status === 200 && response.body) return response.body;
+    await response.body?.cancel();
+    if (![301, 302, 303, 307, 308].includes(response.status)) throw Error('http');
+    const location = response.headers.get('location');
+    if (!location) throw Error('redirect');
+    next = new URL(location, next);
+  }
+  throw Error('redirect');
+}
 
-export async function check(current, {
-  root = ROOT,
-  windows = process.platform === 'win32',
-  image = process.env.APPIMAGE,
-  request = fetch,
-} = {}) {
-  if (windows ? !await portable(root) : !image) return { status: 'manual' }
-  const folder = windows ? await realpath(root) : dirname(await imagePath(image))
-  await cleanWork(folder)
-  const asset = await latest(current, windows, request)
-  if (!asset) return { status: 'current' }
-  const work = await createWork(folder)
+export async function download(asset, path, request, progress) {
+  const file = await open(path, 'wx', 0o600);
+  const hash = createHash('sha256');
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30_000);
+  let size = 0;
   try {
-    await download(asset, join(work, 'release.zip'), request)
-    if (windows) {
-      const { prepareWindows } = await import('./update/windows.mjs')
-      await prepareWindows(folder, work)
+    const body = await fetchArchive(asset.url, request, controller.signal);
+    for await (const chunk of body) {
+      size += chunk.length;
+      if (size > asset.size) throw Error('size');
+      timer.refresh();
+      hash.update(chunk);
+      await file.writeFile(chunk);
+      progress?.(size, asset.size);
     }
-    return { status: 'ready', tag: asset.tag, work, digest: asset.digest }
-  } catch (error) {
-    await rm(work, { recursive: true, force: true, maxRetries: 3 })
-    throw error
+    if (size !== asset.size) throw Error('truncated');
+    if (hash.digest('hex') !== asset.digest) throw Error('checksum');
+    await file.sync();
+  } finally {
+    clearTimeout(timer);
+    controller.abort();
+    await file.close();
   }
-}
-
-async function apply(digest, pid, tag) {
-  const work = await validateWork(import.meta.dirname, ROOT)
-  try {
-    const { applyWindows, waitForPlayer } = await import('./update/windows.mjs')
-    await waitForPlayer(Number(pid))
-    const executable = await applyWindows(work, digest, tag)
-    const child = spawn(executable, [], { cwd: ROOT, detached: true, stdio: 'ignore' })
-    await once(child, 'spawn')
-    child.unref()
-  } catch (error) {
-    await writeFile(join(work, 'install-error.txt'), error.code || error.name, { flag: 'wx' })
-    throw error
-  }
-}
-
-async function main([action, ...args]) {
-  if (action === 'apply' && process.platform === 'win32') {
-    await apply(...args)
-  } else if (action === 'image' && process.env.APPIMAGE) {
-    await applyImage(process.env.APPIMAGE, ...args)
-  } else {
-    console.log(JSON.stringify(await check(action)))
-  }
-}
-
-if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
-  main(process.argv.slice(2)).catch(error => {
-    console.log(JSON.stringify({ status: 'error', reason: error.code || error.name }))
-    process.exitCode = 1
-  })
 }

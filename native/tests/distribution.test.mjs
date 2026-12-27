@@ -12,19 +12,16 @@ test('переносимые адаптеры загружаются из пос
   t.after(() => rm(work, { recursive: true, force: true }));
   const app = join(work, 'KiZplayer');
   copyAdapters(root, app);
-  for (const file of ['spotify.cjs', 'cloud/merge.mjs', 'update.mjs', 'update/image.mjs']) {
+  for (const file of ['spotify.cjs', 'cloud/merge.mjs', 'update.mjs', 'import/spotify/archive.mjs']) {
     const source = await readFile(join(root, 'native', file));
     assert.deepEqual(await readFile(join(app, 'native', file)), source);
   }
   const check = `
-    import { check } from './KiZplayer/native/update.mjs';
+    import { download } from './KiZplayer/native/update.mjs';
     import { merge } from './KiZplayer/native/cloud/merge.mjs';
-    if (typeof merge !== 'function') throw Error('merge');
-    const request = () => { throw Error('network'); };
-    console.log(JSON.stringify(await check('1.0.0', { windows: true, request })));
+    if (typeof merge !== 'function' || typeof download !== 'function') throw Error('adapter');
   `;
-  const output = execFileSync(process.execPath, ['--input-type=module', '-e', check], {
+  execFileSync(process.execPath, ['--input-type=module', '-e', check], {
     cwd: work, encoding: 'utf8', windowsHide: true, timeout: 10000,
   });
-  assert.deepEqual(JSON.parse(output), { status: 'manual' });
 });

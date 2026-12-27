@@ -2,7 +2,7 @@
 
 [Русский](https://github.com/kitrochii/KiZplayer/blob/v1.7.3a/docs/release.ru.md) · [Setup guide](https://github.com/kitrochii/KiZplayer/blob/v1.7.3a/README.md)
 
-- **Portable builds** include Node.js and FFmpeg. Rust handles local playlist imports. Catalogs, lyrics, sync and updates use Node.js adapters on demand. See the bundled `NOTICE.txt` for component licenses.
+- **Portable builds** include Node.js and FFmpeg. Rust handles local playlist imports, LRCLIB searches and app updates. The installer keeps the previous version until the new player starts. Online catalogs, YouTube Music lyrics and Telegram sync use Node.js adapters on demand. See the bundled `NOTICE.txt` for component licenses.
 - **Online playback** uses publicly available audio streams. Availability depends on the service and your region. Turn on **Automatically find another source** in **Studio → Services → Network and diagnostics** to search for another recording when needed.
 - **Network diagnostics** checks catalog responses, public stream URLs and FFmpeg startup without downloading tracks.
 - **Discord RPC** refreshes on seeks, track changes, pause and resume. Activity clears after five minutes on pause. Discord can now use recovered SoundCloud and Spotify artwork.

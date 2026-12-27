@@ -2,7 +2,7 @@ import { chmod, lstat, mkdir, mkdtemp, rename, rm } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { data } from '../../catalog/cache.mjs';
 import { timedFetch } from '../../catalog/http.mjs';
-import { download } from '../../update/release.mjs';
+import { download } from '../../update.mjs';
 
 const VERSION = '160.0.8195.19';
 const builds = {
@@ -50,7 +50,7 @@ export async function portableShell(progress, {
         if (next !== percent) progress(next, 100, 'engine');
         percent = next;
       });
-    const { unpack } = await import('../../update/archive.mjs');
+    const { unpack } = await import('./archive.mjs');
     const unpacked = await unpack(archive, temp, name);
     await chmod(join(unpacked, build.exe), 0o755);
     try {

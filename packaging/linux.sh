@@ -24,7 +24,7 @@ NODE
 "$app/tools/node" --test native/test_extension.cjs
 (
   cd "$app/native"
-  ../tools/node --input-type=module -e "import './update/image.mjs'; import './update/archive.mjs'"
+  ../tools/node --input-type=module -e "import './update.mjs'; import './import/spotify/archive.mjs'"
 )
 cp /usr/share/fonts/truetype/dejavu/DejaVuSans{,Mono}{,-Bold}.ttf "$app/fonts/"
 cp /usr/share/doc/fonts-dejavu-core/copyright "$app/fonts/"
