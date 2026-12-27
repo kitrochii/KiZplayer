@@ -6,7 +6,7 @@ mod sync;
 use crate::lang::msg;
 use crate::{
     app::{App, Dialog},
-    catalog::{music_command, python, root, List},
+    catalog::{media_command, node, List},
 };
 use serde_json::{json, Value};
 use std::{
@@ -54,13 +54,12 @@ struct Task {
 impl Task {
     fn spawn(action: Action, input: Value) -> Result<Self, &'static str> {
         let mut cmd = if action.is_import() {
-            music_command()
+            media_command()
         } else {
-            python()
+            node()
         };
         let child = cmd
-            .args(["-B", "-X", "utf8"])
-            .arg(root().join("native/services.py"))
+            .arg("native/services.mjs")
             .arg(action.argument())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

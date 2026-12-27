@@ -3,20 +3,19 @@ mod spotify;
 
 pub use spotify::warm_art;
 
-use super::{adapter, data, get, val, Track};
+use super::{data, get, Track};
 use std::{fs, io::Read, path::PathBuf, time::Duration};
 
 const MAX_IMAGE_BYTES: u64 = 6_000_000;
 
-fn read_image(reader: impl Read) -> Option<Vec<u8>> {
+fn read_limited(reader: impl Read, limit: u64) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
-    reader
-        .take(MAX_IMAGE_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    if bytes.len() as u64 > MAX_IMAGE_BYTES {
-        return None;
-    }
+    reader.take(limit + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= limit).then_some(bytes)
+}
+
+fn read_image(reader: impl Read) -> Option<Vec<u8>> {
+    let bytes = read_limited(reader, MAX_IMAGE_BYTES)?;
     image::guess_format(&bytes).ok()?;
     Some(bytes)
 }
@@ -36,7 +35,10 @@ fn artwork_link(t: &Track) -> PathBuf {
 }
 
 pub fn public_artwork(t: &Track) -> Option<String> {
-    if !matches!(t.source.as_str(), "sp" | "sc") {
+    if t.source == "sc" {
+        return soundcloud::public_url(t);
+    }
+    if t.source != "sp" {
         return None;
     }
     let path = artwork_link(t);
@@ -45,14 +47,7 @@ pub fn public_artwork(t: &Track) -> Option<String> {
             return Some(url);
         }
     }
-    let url = if t.source == "sc" {
-        if soundcloud::image_url(t).is_some() {
-            return Some(t.image.clone());
-        }
-        val(&adapter::request(&["sc-cover-url", &t.id, &t.image, &t.url]).ok()?)
-    } else {
-        spotify::public_url(t)?
-    };
+    let url = spotify::public_url(t)?;
     if !url.starts_with("https://") {
         return None;
     }
@@ -67,7 +62,7 @@ pub fn cover(t: &Track, custom: Option<PathBuf>) -> Option<image::RgbaImage> {
     match t.source.as_str() {
         "demo" => Some(crate::demo::art()),
         "sp" => decode_cover(spotify::cover(t)?),
-        "sc" => cached_cover(t, "sc"),
+        "sc" => soundcloud::cover(t),
         source if t.image.starts_with("https://") => {
             let prefix = match source {
                 "yt" | "bc" | "it" | "dz" => source,
@@ -80,22 +75,18 @@ pub fn cover(t: &Track, custom: Option<PathBuf>) -> Option<image::RgbaImage> {
     }
 }
 
+fn cache_path(t: &Track, prefix: &str) -> PathBuf {
+    data().join(format!("cover-{prefix}-{}", t.safe_id()))
+}
+
 fn cached_cover(t: &Track, prefix: &str) -> Option<image::RgbaImage> {
-    let path = data().join(format!("cover-{prefix}-{}", t.safe_id()));
+    let path = cache_path(t, prefix);
     if let Some(image) = fs::read(&path).ok().and_then(decode_cover) {
         return Some(image);
     }
-    let (bytes, link) = if prefix == "sc" {
-        let (bytes, url) = soundcloud::download(t)?;
-        (bytes, Some(url))
-    } else {
-        (artwork_bytes(&t.image)?, None)
-    };
+    let bytes = artwork_bytes(&t.image)?;
     let image = decode_cover(&bytes)?;
     let _ = crate::storage::bytes(&path, &bytes);
-    if let Some(url) = link {
-        let _ = crate::storage::bytes(&artwork_link(t), url);
-    }
     Some(image)
 }
 

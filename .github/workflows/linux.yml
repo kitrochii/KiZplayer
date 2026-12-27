@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['native/**', 'packaging/linux.sh', 'packaging/requirements.txt', '*.py', 'player.ico', '.github/workflows/linux.yml']
+    paths: ['native/**', 'packaging/**', 'RELEASE.md', 'player.ico', '.github/workflows/linux.yml']
 permissions:
   contents: read
 jobs:
@@ -12,10 +12,18 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.24.0'
+          cache: npm
+          cache-dependency-path: native/package-lock.json
       - run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev libgl1-mesa-dev fonts-dejavu-core imagemagick xvfb xauth xdotool libxkbcommon-x11-0 libgl1-mesa-dri dbus-x11 openbox
+          sudo apt-get install -y ffmpeg libasound2-dev libgl1-mesa-dev fonts-dejavu-core imagemagick libarchive-tools xvfb xauth xdotool libxkbcommon-x11-0 libgl1-mesa-dri dbus-x11 openbox
           rustup update stable --no-self-update
+      - run: npm ci --prefix native --omit=dev --ignore-scripts --no-audit --no-fund
+      - run: npm test --prefix native
+      - run: node --test packaging/tests/*.test.mjs
       - uses: actions/cache/restore@v4
         id: cache
         with:
@@ -28,15 +36,16 @@ jobs:
       - run: bash packaging/linux.sh
       - name: Verify AppImage replacement before launch
         run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          from native.update import install_image
-          target = Path("dist/KiZplayer-x86_64.AppImage")
-          staged = target.with_suffix(".new")
-          target.rename(staged)
-          target.write_bytes(b"old")
-          install_image(target, staged)
-          PY
+          node --input-type=module <<'NODE'
+          import { rename, writeFile } from 'node:fs/promises';
+          import { installImage } from './native/update/image.mjs';
+
+          const target = 'dist/KiZplayer-x86_64.AppImage';
+          const staged = target + '.new';
+          await rename(target, staged);
+          await writeFile(target, 'old');
+          await installImage(target, staged);
+          NODE
       - uses: actions/cache/save@v4
         if: steps.cache.outputs.cache-hit != 'true'
         with:

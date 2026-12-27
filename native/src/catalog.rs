@@ -4,6 +4,7 @@ mod audio_cache;
 mod download;
 mod library;
 mod lyrics;
+mod proxy;
 mod runtime;
 mod search;
 mod track;
@@ -20,7 +21,7 @@ pub use download::audio;
 pub use download::download;
 pub use library::{CustomTheme, Library, List, Repeat};
 pub use lyrics::{lyric_search, lyrics, LyricChoice, LyricLookup, Lyrics};
-pub use runtime::{data, encoder, music_command, python, root};
+pub use runtime::{data, encoder, media_command, node, root};
 #[cfg(test)]
 pub use search::search;
 pub use search::{interactive_search, suggestions, ALL, SOURCES};

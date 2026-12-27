@@ -2,8 +2,11 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
 import test from 'node:test';
+import { execute } from '../cloud/index.mjs';
 import { createVault, credentials, decodeState } from '../cloud/vault.mjs';
+import { exchange } from '../services.mjs';
 
 function temporary(t) {
   const dir = mkdtempSync(join(tmpdir(), 'kiz-vault-'));
@@ -32,6 +35,39 @@ test('API приложения читается из каталога данны
   assert.deepEqual(credentials(data, bundled), { apiId: 1, apiHash: api_hash });
   writeFileSync(join(data, 'telegram-api.json'), '\uFEFF' + JSON.stringify({ api_id: '2', api_hash }));
   assert.deepEqual(credentials(data, bundled), { apiId: 2, apiHash: api_hash });
+});
+
+test('некорректный пользовательский файл не подменяется ключами из поставки', t => {
+  const data = temporary(t);
+  const bundled = temporary(t);
+  const api_hash = 'b'.repeat(32);
+  const path = join(data, 'telegram-api.json');
+  writeFileSync(join(bundled, 'telegram-api.json'), JSON.stringify({ api_id: 1, api_hash }));
+  for (const file of [
+    '{', 'null', '{}', JSON.stringify({ api_id: 2, api_hash: 'invalid' }),
+    JSON.stringify({ api_id: true, api_hash }), JSON.stringify({ api_id: '0x10', api_hash }),
+  ]) {
+    writeFileSync(path, file);
+    assert.throws(() => credentials(data, bundled), { message: 'client' });
+    assert.equal(readFileSync(path, 'utf8'), file);
+  }
+});
+
+test('повреждённая сессия предлагает повторный вход без удаления токена и базы', async t => {
+  const root = temporary(t);
+  const token = join(root, 'telegram.bin');
+  const base = join(root, 'telegram-base.json');
+  writeFileSync(token, 'sealed');
+  writeFileSync(base, '{"lists":[],"liked":[]}');
+  const vault = createVault(root, 'win32', () => ({ status: 0, stdout: Buffer.from('{"session":') }));
+  const output = [];
+  await exchange('sync', Readable.from(['{}\n']), event => output.push(event),
+    (action, data, { prompt }) => execute(action, data, prompt, {
+      vault, makeClient: () => assert.fail('соединение не требуется'),
+    }));
+  assert.deepEqual(output, [{ error: 'relogin' }]);
+  assert.equal(readFileSync(token, 'utf8'), 'sealed');
+  assert.equal(readFileSync(base, 'utf8'), '{"lists":[],"liked":[]}');
 });
 
 test('DPAPI видит данные только через каналы процесса и не портит старый токен при ошибке', t => {

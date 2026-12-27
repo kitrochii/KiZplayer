@@ -13,13 +13,21 @@ function optionalJson(path) {
 
 export function credentials(root, bundled = join(import.meta.dirname, '..')) {
   for (const dir of [root, bundled]) {
-    const config = optionalJson(join(dir, 'telegram-api.json'));
-    const apiId = Number(config?.api_id);
+    let config;
+    try {
+      config = optionalJson(join(dir, 'telegram-api.json'));
+    } catch {
+      throw Error('client');
+    }
+    if (config === undefined) continue;
+    const raw = config?.api_id;
+    const apiId = typeof raw === 'string' && /^\d+$/.test(raw) ? Number(raw) : raw;
     const apiHash = config?.api_hash;
     if (Number.isInteger(apiId) && apiId > 0 && apiId <= 0x7fffffff &&
         typeof apiHash === 'string' && /^[a-f0-9]{32}$/i.test(apiHash)) {
       return { apiId, apiHash };
     }
+    throw Error('client');
   }
   throw Error('client');
 }
@@ -41,13 +49,17 @@ function sessionState(value) {
 }
 
 export function decodeState(bytes) {
-  const state = JSON.parse(bytes.toString('utf8'), (key, value, context) => {
-    if ((key === 'group' || key === 'access') && typeof value === 'number') {
-      return context.source;
-    }
-    return value;
-  });
-  return sessionState(state);
+  try {
+    const state = JSON.parse(bytes.toString('utf8'), (key, value, context) => {
+      if ((key === 'group' || key === 'access') && typeof value === 'number') {
+        return context.source;
+      }
+      return value;
+    });
+    return sessionState(state);
+  } catch {
+    throw Error('relogin');
+  }
 }
 
 function windowsCommand(action) {

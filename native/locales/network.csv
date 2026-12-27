@@ -1,5 +1,5 @@
 key,ru,en
-ADAPTER_START_ERROR,Не удалось запустить модуль поиска. Проверьте папку runtime.,Cannot launch the search component. Check the runtime folder.
+ADAPTER_START_ERROR,Не удалось запустить Node.js. Проверьте папку tools или установку Node.js.,Cannot start Node.js. Check the tools folder or your Node.js installation.
 APPLY_TEST,Применить и проверить,Apply and test
 AUDIO,Аудио,Audio
 AUDIO_PROCESSING_ERROR,Ошибка обработки аудио FFmpeg,FFmpeg audio processing failed
@@ -15,7 +15,7 @@ FALLBACK_SOURCE,Резервный источник,Alternative source
 FORBIDDEN,Сервис ограничил доступ (403),Service denied access (403)
 HTTP_PROXY,Локальный HTTP-прокси VPN,Local VPN HTTP proxy
 NETWORK,Сеть и диагностика,Network and diagnostics
-NETWORK_TEST_HINT,Проверка временно скачает по одной записи из трёх каталогов.,The check temporarily downloads one track from each of three catalogs.
+NETWORK_TEST_HINT,Проверка запросит адреса потоков и запустит FFmpeg без скачивания треков.,Checks stream addresses and runs FFmpeg without downloading tracks.
 PLAYER_PROXY,Прокси плеера,Player proxy
 PORT_RANGE,Порт от 1 до 65535,Port must be 1–65535
 PROXY_ERROR,Нет соединения с прокси,Proxy connection failed

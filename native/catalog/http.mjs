@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { Agent, EnvHttpProxyAgent, ProxyAgent, setGlobalDispatcher } from 'undici';
 import { transient } from './errors.mjs';
 
@@ -30,17 +31,26 @@ function dispatcher(ipv4) {
 }
 
 let agent, fallback;
+const useIPv4 = new AsyncLocalStorage();
 
-export function configureNetwork() {
-  setGlobalDispatcher(agent ??= dispatcher(false));
+function connection(ipv4 = useIPv4.getStore()) {
+  return ipv4 ? fallback ??= dispatcher(true) : agent ??= dispatcher(false);
 }
 
-export function timedFetch(url, options = {}, timeout = 15000, ipv4 = false) {
+export function configureNetwork() {
+  setGlobalDispatcher({
+    dispatch(options, handler) {
+      return connection().dispatch({ ...options, headersTimeout: 15000, bodyTimeout: 20000 }, handler);
+    },
+  });
+}
+
+export function timedFetch(url, options = {}, timeout = 15000, ipv4) {
   const limit = AbortSignal.timeout(timeout);
   const signal = options.signal ? AbortSignal.any([options.signal, limit]) : limit;
   return fetch(url, {
     ...options, signal,
-    dispatcher: ipv4 ? fallback ??= dispatcher(true) : agent ??= dispatcher(false),
+    dispatcher: connection(ipv4),
   });
 }
 
@@ -83,7 +93,7 @@ export async function retryNetwork(operation) {
     return await operation(false);
   } catch (error) {
     if (!transient(error)) throw error;
-    return operation(true);
+    return useIPv4.run(true, () => operation(true));
   }
 }
 

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 
 const skip = new Set(['node_modules', 'target', 'tests', 'test', '__tests__', '__pycache__']);
@@ -34,11 +34,24 @@ export function copyAdapters(root, destination) {
 }
 
 export function installDependencies(destination) {
-  const args = ['ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund', '--prefer-offline'];
+  const args = ['ci', '--omit=dev', '--ignore-scripts', '--no-bin-links', '--no-audit', '--no-fund', '--prefer-offline'];
   const options = { cwd: join(destination, 'native'), stdio: 'inherit', windowsHide: true };
   if (process.platform === 'win32') {
     execFileSync('cmd.exe', ['/d', '/c', 'npm.cmd', ...args], options);
   } else {
     execFileSync('npm', args, options);
+  }
+  const modules = join(options.cwd, 'node_modules');
+  if (existsSync(modules)) trimDependencies(modules);
+}
+
+export function trimDependencies(modules) {
+  const installers = join(modules, 'playwright-core', 'bin');
+  for (const file of readdirSync(modules, { recursive: true, withFileTypes: true })) {
+    if (!file.isFile()) continue;
+    if (/\.py[co]?$/i.test(file.name) ||
+        (file.parentPath === installers && /\.(sh|ps1)$/i.test(file.name))) {
+      unlinkSync(join(file.parentPath, file.name));
+    }
   }
 }

@@ -1,21 +1,24 @@
-KiZplayer for Windows x64
+KiZplayer for Windows x64 and Linux x86_64
 https://github.com/kitrochii/KiZplayer
 
 Inspired by ZergonPlayer by NaixZergon: https://player.zergon.win/
 The native renderer and player are written in Rust. Dependencies and versions
 are listed in native/Cargo.toml and Cargo.lock in the source repository.
 
-The portable package includes CPython 3.12.10 (see runtime/LICENSE.txt),
-ytmusicapi, yt-dlp, Telethon and dependencies (see media_lib/*.dist-info).
-Node.js v22.24.0 is bundled for yt-dlp (tools/NODE-LICENSE.txt, https://nodejs.org/).
-Playwright Core 1.66.0 (Apache-2.0, tools/playwright-core/LICENSE) reads public Spotify playlists in a portable Chrome Headless Shell.
-FFmpeg is a separate, unmodified executable, Gyan.dev essentials build 9.0.2,
-distributed via imageio-ffmpeg 0.8.2, licensed under GPL v3 or later.
-License: tools/COPYING.GPLv3. FFmpeg is invoked as a command-line process.
-Sources: https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz
-Build configuration and external libraries: https://www.gyan.dev/ffmpeg/builds/
-https://github.com/GyanD/codexffmpeg
-To inspect the exact configuration run tools\ffmpeg.exe -buildconf.
+Node.js v22.24.0 runs the adapters in native/ (tools/NODE-LICENSE.txt,
+https://nodejs.org/). Their dependencies are listed in native/package-lock.json.
+See native/node_modules/ for each package's license and notices.
+Playwright Core reads public Spotify playlists using Chrome Headless Shell.
+The Linux build includes DejaVu fonts and their license in fonts/copyright.
+
+FFmpeg runs as a separate, unmodified executable under GPL v3 or later.
+See tools/COPYING.GPLv3 and tools/FFMPEG-README.txt for details.
+The binaries come from https://github.com/eugeneware/ffmpeg-static/releases/tag/b6.1.1
+Windows uses the Gyan.dev 6.1.1 essentials build.
+https://ffmpeg.org/releases/ffmpeg-6.1.1.tar.xz
+Linux uses the 7.0.2 AMD64 static build.
+https://ffmpeg.org/releases/ffmpeg-7.0.2.tar.xz
+Run the bundled FFmpeg with -buildconf for the exact build configuration.
 
 Music services, lyrics and cover artwork belong to their respective owners.
 No user music library or account credentials are included.

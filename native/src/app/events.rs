@@ -37,7 +37,7 @@ impl App {
                 }
                 Event::Probe(result) => {
                     self.checking = false;
-                    self.report = result.unwrap_or_else(|e| vec![("Python".into(), e)]);
+                    self.report = result.unwrap_or_else(|e| vec![("Node.js".into(), e)]);
                 }
                 Event::Cached(track, result) => self.cache_result(track, result),
                 Event::EarlyResults(id, rows) if id == self.search_id && self.searching => {

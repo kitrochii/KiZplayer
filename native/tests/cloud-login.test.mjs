@@ -47,10 +47,13 @@ function fixture(overrides = {}) {
   };
 }
 
+function legacySession(address) {
+  const data = Buffer.concat([Buffer.of(2), Buffer.from(address, 'hex'), Buffer.of(1, 187), Buffer.alloc(256, 0xfb)]);
+  return '1' + data.toString('base64').replaceAll('+', '-').replaceAll('/', '_');
+}
+
 test('штатный StringSession читает синтетическую строку Telethon без соединения', async () => {
-  const data = Buffer.concat([Buffer.from([2, 192, 0, 2, 1, 1, 187]), Buffer.alloc(256, 0xfb)]);
-  const legacy = '1' + data.toString('base64').replaceAll('+', '-').replaceAll('/', '_');
-  const old = createClient(legacy, api);
+  const old = createClient(legacySession('c0000201'), api);
   try {
     await old.session.load();
     assert.equal(old.session.dcId, 2);
@@ -64,6 +67,17 @@ test('штатный StringSession читает синтетическую ст�
     await old.destroy();
   }
   assert.throws(() => createClient('unknown-session', api), /relogin/);
+});
+
+test('корректный IPv6 читается, ошибочная двойная компрессия ведёт к повторному входу', async () => {
+  const current = createClient(legacySession('20010db8000000000000000000000001'), api);
+  try {
+    assert.equal(current.session.serverAddress, '2001:db8::1');
+  } finally {
+    await current.destroy();
+  }
+  const ambiguous = legacySession('20010db8000100000001000000000001');
+  assert.throws(() => createClient(ambiguous, api), { message: 'relogin' });
 });
 
 test('код и второй фактор читаются через переданный диалог, хранится только сеанс', async () => {
@@ -136,6 +150,7 @@ test('отключение очищает токен при подтвержде
 test('проверка авторизации различает отозванный токен и временную ошибку', async () => {
   for (const [error, message] of [
     [new errors.AuthKeyUnregisteredError({}), /relogin/],
+    [new errors.AuthKeyDuplicatedError({}), /relogin/],
     [new errors.FloodWaitError({ capture: 8 }), /wait/],
     [Error('network'), /network/],
   ]) {

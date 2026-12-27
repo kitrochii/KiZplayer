@@ -6,20 +6,23 @@ use std::{
     sync::{atomic::Ordering, LazyLock},
 };
 
-pub fn music_command() -> Command {
-    let mut cmd = python();
-    cmd.env("KIZ_HTTP_PORT", PROXY.load(Ordering::Relaxed).to_string());
+pub fn media_command() -> Command {
+    let mut cmd = node();
+    let port = PROXY.load(Ordering::Relaxed);
+    cmd.env_remove("KIZ_SYSTEM_PROXY");
     if DIRECT.load(Ordering::Relaxed) {
         cmd.env("KIZ_HTTP_PORT", "direct");
+    } else {
+        cmd.env("KIZ_HTTP_PORT", port.to_string());
+        if port == 0 {
+            if let Some(server) = super::proxy::system() {
+                cmd.env("KIZ_SYSTEM_PROXY", server);
+            }
+        }
     }
-    // A launcher or IDE may supply options meant for its own runtimes.
-    cmd.current_dir(root())
-        .env_remove("NODE_OPTIONS")
-        .env_remove("NODE_PATH")
-        .env_remove("PYTHONHOME")
-        .env_remove("PYTHONPATH");
     cmd
 }
+
 pub fn root() -> &'static Path {
     static ROOT: LazyLock<PathBuf> = LazyLock::new(|| {
         let path = std::env::current_exe()
@@ -77,10 +80,15 @@ pub fn encoder() -> Command {
     }
 }
 
-pub fn python() -> Command {
-    if cfg!(windows) {
-        tool_command("runtime/python.exe", "python.exe")
+pub fn node() -> Command {
+    let mut cmd = if cfg!(windows) {
+        tool_command("tools/node.exe", "node.exe")
     } else {
-        tool_command("runtime/bin/python3", "python3")
-    }
+        tool_command("tools/node", "node")
+    };
+    cmd.current_dir(root())
+        .env_remove("NODE_OPTIONS")
+        .env_remove("NODE_PATH")
+        .arg("--use-system-ca");
+    cmd
 }

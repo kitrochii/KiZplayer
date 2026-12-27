@@ -85,7 +85,7 @@ export async function latest(current, windows, request = fetch) {
   return releaseAsset(JSON.parse(Buffer.concat(chunks).toString('utf8')), current, windows)
 }
 
-export async function download(asset, path, request = fetch) {
+export async function download(asset, path, request = fetch, progress) {
   const file = await open(path, 'wx', 0o600)
   const hash = createHash('sha256')
   let size = 0
@@ -94,6 +94,7 @@ export async function download(asset, path, request = fetch) {
       size += chunk.length
       hash.update(chunk)
       await file.writeFile(chunk)
+      progress?.(size, asset.size)
     }
     if (size !== asset.size) throw new Error('truncated')
     if (hash.digest('hex') !== asset.digest) throw new Error('checksum')

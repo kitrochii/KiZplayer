@@ -1,5 +1,5 @@
 use crate::{
-    catalog::{python, root},
+    catalog::{node, root},
     lang::{msg, tr},
 };
 use eframe::egui::{self, Ui};
@@ -19,6 +19,42 @@ fn supports_updates(install: &Path, windows: bool, appimage: Option<&OsStr>) -> 
     } else {
         appimage.is_some_and(|path| !path.is_empty())
     }
+}
+
+fn prepared_update(value: &Value) -> Option<(PathBuf, String)> {
+    let work = PathBuf::from(value["work"].as_str()?);
+    let digest = value["digest"].as_str()?;
+    let name = work.file_name()?.to_str()?.strip_prefix(".kiz-update-")?;
+    if !work.is_absolute()
+        || !(6..=12).contains(&name.len())
+        || !name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+        || digest.len() != 64
+        || !digest
+            .bytes()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+        || value["tag"].as_str()?.is_empty()
+    {
+        return None;
+    }
+    Some((work, digest.into()))
+}
+
+#[cfg(any(windows, test))]
+fn staged_helper(install: &Path, work: &Path) -> bool {
+    let (Ok(root), Ok(resolved)) = (install.canonicalize(), work.canonicalize()) else {
+        return false;
+    };
+    resolved.parent() == Some(root.as_path())
+        && work.symlink_metadata().is_ok_and(|info| info.is_dir())
+        && ["staging", "node.exe", "update.mjs", "release.zip"]
+            .iter()
+            .all(|path| {
+                work.join(path)
+                    .symlink_metadata()
+                    .is_ok_and(|info| info.is_file())
+            })
 }
 
 #[derive(Default)]
@@ -48,12 +84,12 @@ impl Updates {
         self.pending = Some(rx);
         self.status = msg::CHECKING_UPDATES;
         std::thread::spawn(move || {
-            let result = python()
-                .args(["-I", "-B", "-X", "utf8"])
-                .arg(root().join("native/update.py"))
+            let result = node()
+                .arg("native/update.mjs")
                 .arg(env!("CARGO_PKG_VERSION").replace('+', ""))
                 .output()
                 .ok()
+                .filter(|o| o.status.success())
                 .and_then(|o| serde_json::from_slice::<Value>(&o.stdout).ok())
                 .unwrap_or_default();
             let _ = tx.send(result);
@@ -78,11 +114,12 @@ impl Updates {
                 Some("current") => msg::UP_TO_DATE,
                 Some("manual") => msg::UPDATE_REQUIREMENTS,
                 Some("ready") => {
-                    self.ready = Some((
-                        PathBuf::from(v["work"].as_str().unwrap_or_default()),
-                        v["digest"].as_str().unwrap_or_default().into(),
-                    ));
-                    msg::UPDATE_READY
+                    self.ready = prepared_update(&v);
+                    if self.ready() {
+                        msg::UPDATE_READY
+                    } else {
+                        msg::UPDATE_FAILED
+                    }
                 }
                 _ => msg::UPDATE_FAILED,
             };
@@ -140,9 +177,8 @@ impl Updates {
             return false;
         };
         #[cfg(not(windows))]
-        return python()
-            .args(["-I", "-B", "-X", "utf8"])
-            .arg(root().join("native/update.py"))
+        return node()
+            .arg("native/update.mjs")
             .arg("image")
             .arg(work)
             .arg(digest)
@@ -151,19 +187,14 @@ impl Updates {
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
-            if work.parent().and_then(|p| p.canonicalize().ok()) != root().canonicalize().ok()
-                || !work
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .starts_with(".kiz-update-")
-            {
+            if !staged_helper(root(), &work) {
                 return false;
             }
-            std::process::Command::new(work.join("runtime/python.exe"))
-                .args(["-I", "-B", "-X", "utf8"])
-                .arg(work.join("update.py"))
-                .args(["apply", &digest, &std::process::id().to_string()])
+            std::process::Command::new(work.join("node.exe"))
+                .env_remove("NODE_OPTIONS")
+                .env_remove("NODE_PATH")
+                .arg("update.mjs")
+                .args(["apply", &digest, &std::process::id().to_string(), &self.tag])
                 .current_dir(&work)
                 .creation_flags(0x08000000)
                 .spawn()
@@ -201,5 +232,29 @@ mod tests {
             false,
             Some(OsStr::new("/opt/KiZplayer.AppImage"))
         ));
+    }
+
+    #[test]
+    fn prepared_update_rejects_bad_metadata_and_incomplete_helpers() {
+        let install = tempfile::tempdir().unwrap();
+        let work = install.path().join(".kiz-update-ab1234");
+        let mut ready =
+            serde_json::json!({"work": work, "tag":"v1.7.3a", "digest": "a".repeat(64)});
+        assert_eq!(
+            prepared_update(&ready),
+            Some((work.clone(), "a".repeat(64)))
+        );
+        ready["digest"] = serde_json::json!("z".repeat(64));
+        assert!(prepared_update(&ready).is_none());
+        ready["digest"] = serde_json::json!("a".repeat(64));
+        ready["work"] = serde_json::json!(".kiz-update-ab1234");
+        assert!(prepared_update(&ready).is_none());
+        std::fs::create_dir(&work).unwrap();
+        for path in ["staging", "node.exe", "update.mjs", "release.zip"] {
+            assert!(!staged_helper(install.path(), &work));
+            std::fs::write(work.join(path), b"stub").unwrap();
+        }
+        assert!(staged_helper(install.path(), &work));
+        assert!(!staged_helper(&work, &work));
     }
 }

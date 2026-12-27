@@ -1,5 +1,5 @@
 key,ru,en
-ADAPTER_TIMEOUT,Адаптер музыки не ответил. Проверьте папку runtime.,Music adapter unavailable. Check the runtime folder.
+ADAPTER_TIMEOUT,Адаптер музыки не ответил. Проверьте папки native и tools.,Music adapter unavailable. Check the native and tools folders.
 AUDIUS_INVALID,Некорректный ответ Audius,Invalid Audius response
 AUDIUS_TIMEOUT,Audius не ответил,Audius did not respond
 BACK_FIVE,Назад на 5 секунд,Back 5 seconds
@@ -47,6 +47,5 @@ VOLUME_HINT,Громкость · нажмите для ввода или тян
 WRITE_ERROR,Ошибка записи,Write error
 YOUTUBE_LOGIN_REQUIRED,YouTube требует входа для этой записи.,YouTube requires sign-in for this track.
 YOUTUBE_NO_AUDIO,YouTube не отдал аудиодорожку.,YouTube did not return audio.
-YOUTUBE_PYTHON,Для YouTube нужен Python 3.12,YouTube requires Python 3.12
 YOUTUBE_SEARCH_ERROR,Ошибка поиска YouTube Music,YouTube Music search failed
 YOUTUBE_TIMEOUT,YouTube Music не ответил,YouTube Music did not respond

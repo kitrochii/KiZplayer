@@ -1,4 +1,4 @@
-use super::{music_command, root, Res, Track};
+use super::{media_command, Res, Track};
 use crate::lang::msg;
 use serde_json::Value;
 use std::{
@@ -9,11 +9,9 @@ use std::{
 const LAUNCH_ERROR: &str = msg::ADAPTER_START_ERROR;
 const NO_RESPONSE: &str = msg::ADAPTER_TIMEOUT;
 
-pub(super) fn command() -> Command {
-    let mut command = music_command();
-    command
-        .args(["-B", "-X", "utf8"])
-        .arg(root().join("native/youtube.py"));
+fn command() -> Command {
+    let mut command = media_command();
+    command.arg("native/media.mjs");
     command
 }
 
@@ -25,7 +23,7 @@ pub(super) fn request(args: &[&str]) -> Res<Value> {
     let out = command().args(args).output().map_err(|_| LAUNCH_ERROR)?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
-        if err.contains("ModuleNotFoundError") || err.contains("ImportError") {
+        if err.contains("MODULE_NOT_FOUND") {
             return Err(msg::SEARCH_COMPONENTS_MISSING.into());
         }
         return Err(NO_RESPONSE.into());

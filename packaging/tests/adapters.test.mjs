@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
-import { copyAdapters, installDependencies } from '../adapters.mjs';
+import { copyAdapters, installDependencies, trimDependencies } from '../adapters.mjs';
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'Тест KiZplayer '));
@@ -53,4 +53,15 @@ test('npm ci пропускает сценарии установки и не т
   copyAdapters(root, app);
   writeFileSync(join(app, 'native/.npmrc'), 'offline=true\n');
   installDependencies(app);
+});
+
+test('в зависимостях остаются рабочие модули и лицензии без установщиков браузера', t => {
+  const { root, put } = fixture(t);
+  const keep = ['playwright-core/LICENSE', 'playwright-core/lib/api.js', 'lib/native.node'];
+  const remove = ['playwright-core/bin/setup.ps1', 'playwright-core/bin/mac.sh', 'lib/a.py', 'lib/a.pyc'];
+  for (const name of [...keep, ...remove]) put('node_modules/' + name);
+  const modules = join(root, 'native/node_modules');
+  trimDependencies(modules);
+  for (const name of keep) assert.ok(existsSync(join(modules, name)), name);
+  for (const name of remove) assert.ok(!existsSync(join(modules, name)), name);
 });

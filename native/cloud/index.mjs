@@ -1,3 +1,4 @@
+import { isIPv6 } from 'node:net';
 import telegram from 'teleproto';
 import { sync } from './sync.mjs';
 import { createVault, credentials } from './vault.mjs';
@@ -11,6 +12,8 @@ export function createClient(saved, { apiId, apiHash }) {
   } catch {
     throw Error('relogin');
   }
+  const address = session.serverAddress;
+  if (address?.includes(':') && !isIPv6(address)) throw Error('relogin');
   return new TelegramClient(session, apiId, apiHash, {
     deviceModel: 'KiZplayer',
     appVersion: '1.7.3a',
@@ -86,7 +89,7 @@ export async function execute(action, data, prompt, { api, vault, makeClient = c
     if (error instanceof errors.PhoneCodeExpiredError || error instanceof errors.PasswordHashInvalidError) {
       throw Error('code');
     }
-    if (error instanceof errors.UnauthorizedError) {
+    if (error instanceof errors.UnauthorizedError || error instanceof errors.AuthKeyDuplicatedError) {
       if (action === 'unlink') {
         vault.clear();
         return true;

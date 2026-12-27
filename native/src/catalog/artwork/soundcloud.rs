@@ -1,157 +1,90 @@
-use super::{read_image, MAX_IMAGE_BYTES};
-use crate::catalog::{adapter, Track, DIRECT, PROXY};
-use std::{
-    sync::{atomic::Ordering, LazyLock},
-    time::Duration,
-};
+mod http;
+mod links;
 
-pub(super) fn download(t: &Track) -> Option<(Vec<u8>, String)> {
-    direct_artwork(t).or_else(|| recovered_artwork(t))
+use super::{artwork_link, cache_path, decode_cover};
+use crate::catalog::Track;
+use http::Resource;
+use std::{collections::HashSet, fs};
+
+struct Artwork {
+    bytes: Vec<u8>,
+    image: image::RgbaImage,
+    url: String,
 }
 
-pub(super) fn image_url(t: &Track) -> Option<String> {
-    if !(1..=20).contains(&t.id.len()) || !t.id.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    let (host, path) = t.image.strip_prefix("https://")?.split_once('/')?;
-    let sub = host.strip_suffix(".sndcdn.com")?.strip_prefix(['i', 'a'])?;
-    if sub.is_empty()
-        || !sub.bytes().all(|b| b.is_ascii_digit())
-        || path.contains("images/default_avatar")
-        || path.is_empty()
-        || !path
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_.%/".contains(&b))
-    {
-        return None;
-    }
-    let (stem, ext) = path.rsplit_once('.')?;
-    let stem = match stem.rsplit_once('-') {
-        Some((base, "large" | "small" | "badge" | "crop" | "t300x300")) => {
-            format!("{base}-t500x500")
+fn try_image(
+    source: &str,
+    seen: &mut HashSet<String>,
+    fetch: &mut impl FnMut(&str, Resource) -> Option<Vec<u8>>,
+) -> Option<Artwork> {
+    for url in links::variants(source) {
+        if !seen.insert(url.clone()) {
+            continue;
         }
-        _ => stem.to_owned(),
-    };
-    Some(format!("https://{host}/{stem}.{ext}"))
-}
-
-fn system_proxy() -> bool {
-    if std::env::vars_os().any(|(key, value)| {
-        !value.is_empty()
-            && ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"]
-                .iter()
-                .any(|name| key.eq_ignore_ascii_case(name))
-    }) {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        let Ok(settings) = windows_registry::CURRENT_USER
-            .open(r"Software\Microsoft\Windows\CurrentVersion\Internet Settings")
-        else {
-            return true;
+        let Some(bytes) = fetch(&url, Resource::Image) else {
+            continue;
         };
-        settings.get_u32("ProxyEnable").unwrap_or(0) != 0
-            || settings
-                .get_string("AutoConfigURL")
-                .is_ok_and(|v| !v.is_empty())
+        if let Some(image) = decode_cover(&bytes) {
+            return Some(Artwork { bytes, image, url });
+        }
     }
-    #[cfg(not(windows))]
-    false
+    None
 }
 
-fn direct_artwork(t: &Track) -> Option<(Vec<u8>, String)> {
-    static CLIENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
-        ureq::AgentBuilder::new()
-            .try_proxy_from_env(false)
-            .redirects(0)
-            .timeout_connect(Duration::from_secs(3))
-            .timeout(Duration::from_secs(6))
-            .build()
-    });
-    let url = image_url(t)?;
-    if !DIRECT.load(Ordering::Relaxed) && (PROXY.load(Ordering::Relaxed) != 0 || system_proxy()) {
+fn recover(t: &Track, mut fetch: impl FnMut(&str, Resource) -> Option<Vec<u8>>) -> Option<Artwork> {
+    if !links::valid_id(&t.id) {
         return None;
     }
-    let response = CLIENT.get(&url).call().ok()?;
-    if response.status() != 200 || !response.content_type().starts_with("image/") {
-        return None;
+    let mut seen = HashSet::new();
+    if let Some(art) = try_image(&t.image, &mut seen, &mut fetch) {
+        return Some(art);
     }
-    Some((read_image(response.into_reader())?, url))
+    let from_page = links::permalink(&t.url)
+        .and_then(|url| fetch(&url, Resource::Page))
+        .and_then(|bytes| links::page_artwork(&bytes, &t.id));
+    if let Some(url) = from_page {
+        if let Some(art) = try_image(&url, &mut seen, &mut fetch) {
+            return Some(art);
+        }
+    }
+    let endpoint = format!(
+        "https://soundcloud.com/oembed?format=json&url=https%3A%2F%2Fapi.soundcloud.com%2Ftracks%2F{}",
+        t.id
+    );
+    let info: serde_json::Value =
+        serde_json::from_slice(&fetch(&endpoint, Resource::Metadata)?).ok()?;
+    try_image(info["thumbnail_url"].as_str()?, &mut seen, &mut fetch)
 }
 
-fn recovered_artwork(t: &Track) -> Option<(Vec<u8>, String)> {
-    let out = adapter::command()
-        .args(["sc-cover", &t.id, &t.image, &t.url])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
+fn download(t: &Track) -> Option<Artwork> {
+    let art = recover(t, http::fetch)?;
+    let _ = crate::storage::bytes(&cache_path(t, "sc"), &art.bytes);
+    if let Some(url) = links::public(&art.url) {
+        let _ = crate::storage::bytes(&artwork_link(t), url);
     }
-    parse_recovery(out.stdout)
+    Some(art)
 }
 
-fn parse_recovery(mut packet: Vec<u8>) -> Option<(Vec<u8>, String)> {
-    #[derive(serde::Deserialize)]
-    struct Header {
-        url: String,
-        size: usize,
-    }
-    let split = packet.iter().position(|&b| b == b'\n')?;
-    let header: Header = serde_json::from_slice(&packet[..split]).ok()?;
-    if !header.url.starts_with("https://")
-        || header.size == 0
-        || header.size as u64 > MAX_IMAGE_BYTES
-        || packet.len() - split - 1 != header.size
-    {
+pub(super) fn cover(t: &Track) -> Option<image::RgbaImage> {
+    if !links::valid_id(&t.id) {
         return None;
     }
-    packet.drain(..=split);
-    Some((packet, header.url))
+    fs::read(cache_path(t, "sc"))
+        .ok()
+        .and_then(decode_cover)
+        .or_else(|| download(t).map(|art| art.image))
+}
+
+pub(super) fn public_url(t: &Track) -> Option<String> {
+    if !links::valid_id(&t.id) {
+        return None;
+    }
+    fs::read_to_string(artwork_link(t))
+        .ok()
+        .and_then(|url| links::public(&url))
+        .or_else(|| links::public(&t.image))
+        .or_else(|| links::public(&download(t)?.url))
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_known_soundcloud_cdn_hosts_get_the_fast_path() {
-        let mut t = Track {
-            id: "42".into(),
-            image: "https://i1.sndcdn.com/artworks-name-large.jpg".into(),
-            ..Default::default()
-        };
-        assert_eq!(
-            image_url(&t).as_deref(),
-            Some("https://i1.sndcdn.com/artworks-name-t500x500.jpg")
-        );
-        for url in [
-            "https://i1.sndcdn.com.bad/art.jpg",
-            "https://i1.sndcdn.com@other/art.jpg",
-            "https://a.sndcdn.com/art.jpg",
-            "https://i1.sndcdn.com/images/default_avatar.jpg",
-            "http://i1.sndcdn.com/art.jpg",
-            "https://i1.sndcdn.com/art.jpg?token=1",
-        ] {
-            t.image = url.into();
-            assert!(image_url(&t).is_none());
-        }
-        t.image = "https://a1.sndcdn.com/art.jpg".into();
-        assert_eq!(image_url(&t).as_ref(), Some(&t.image));
-        t.id = "42/".into();
-        assert!(image_url(&t).is_none());
-    }
-
-    #[test]
-    fn recovered_image_keeps_binary_newlines_and_checks_length() {
-        let header = br#"{"url":"https://i1.sndcdn.com/art.jpg","size":3}"#;
-        let mut packet = header.to_vec();
-        packet.extend_from_slice(b"\n\xff\n\0");
-        let (bytes, url) = parse_recovery(packet.clone()).unwrap();
-        assert_eq!(url, "https://i1.sndcdn.com/art.jpg");
-        assert_eq!(bytes, b"\xff\n\0");
-        packet.pop();
-        assert!(parse_recovery(packet).is_none());
-        assert!(parse_recovery(b"{}\n".to_vec()).is_none());
-    }
-}
+mod tests;
