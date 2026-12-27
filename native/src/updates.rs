@@ -1,145 +1,130 @@
-use crate::{
-    catalog::{node, root},
-    lang::{msg, tr},
-};
+#[cfg(windows)]
+mod archive;
+mod handshake;
+#[cfg(any(not(windows), test))]
+mod image;
+mod package;
+mod release;
+#[cfg(test)]
+mod tests;
+#[cfg(windows)]
+pub(crate) mod windows;
+mod work;
+
+pub(crate) use handshake::{relaunch, signal};
+
+use crate::lang::{msg, tr};
 use eframe::egui::{self, Ui};
-use serde_json::Value;
+use package::Package;
 use std::{
-    ffi::OsStr,
-    path::{Path, PathBuf},
     sync::mpsc::{self, Receiver},
     time::{Duration, Instant},
 };
 
+const PAYLOAD: &str = if cfg!(windows) {
+    "release.zip"
+} else {
+    "release.AppImage"
+};
 const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 3600);
 
-fn supports_updates(install: &Path, windows: bool, appimage: Option<&OsStr>) -> bool {
-    if windows {
-        install.join("portable.txt").is_file() && !install.join(".git").exists()
-    } else {
-        appimage.is_some_and(|path| !path.is_empty())
-    }
+enum Outcome {
+    Manual,
+    Current,
+    Ready(Package),
+    Restart,
 }
 
-fn prepared_update(value: &Value) -> Option<(PathBuf, String)> {
-    let work = PathBuf::from(value["work"].as_str()?);
-    let digest = value["digest"].as_str()?;
-    let name = work.file_name()?.to_str()?.strip_prefix(".kiz-update-")?;
-    if !work.is_absolute()
-        || !(6..=12).contains(&name.len())
-        || !name
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
-        || digest.len() != 64
-        || !digest
-            .bytes()
-            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
-        || value["tag"].as_str()?.is_empty()
-    {
-        return None;
-    }
-    Some((work, digest.into()))
-}
+type UpdateResult = Result<Outcome, &'static str>;
 
-#[cfg(any(windows, test))]
-fn staged_helper(install: &Path, work: &Path) -> bool {
-    let (Ok(root), Ok(resolved)) = (install.canonicalize(), work.canonicalize()) else {
-        return false;
-    };
-    resolved.parent() == Some(root.as_path())
-        && work.symlink_metadata().is_ok_and(|info| info.is_dir())
-        && ["staging", "node.exe", "update.mjs", "release.zip"]
-            .iter()
-            .all(|path| {
-                work.join(path)
-                    .symlink_metadata()
-                    .is_ok_and(|info| info.is_file())
-            })
+#[derive(Default)]
+enum State {
+    #[default]
+    Idle,
+    Checking(Receiver<UpdateResult>),
+    Installing(Receiver<UpdateResult>),
+    Done(Outcome),
+    Failed,
 }
 
 #[derive(Default)]
 pub struct Updates {
     next: Option<Instant>,
-    pending: Option<Receiver<Value>>,
-    status: &'static str,
-    tag: String,
-    ready: Option<(PathBuf, String)>,
-    pub restart: bool,
+    state: State,
+}
+
+fn run(
+    ctx: &egui::Context,
+    task: impl FnOnce() -> UpdateResult + Send + 'static,
+) -> Receiver<UpdateResult> {
+    let ctx = ctx.clone();
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(task());
+        ctx.request_repaint();
+    });
+    rx
 }
 
 impl Updates {
-    fn check(&mut self, ctx: &egui::Context) {
-        self.tag.clear();
-        if !supports_updates(
-            root(),
-            cfg!(windows),
-            std::env::var_os("APPIMAGE").as_deref(),
-        ) {
-            self.status = msg::UPDATE_REQUIREMENTS;
-            self.next = Some(Instant::now() + CHECK_INTERVAL);
-            return;
-        }
-        let ctx = ctx.clone();
-        let (tx, rx) = mpsc::channel();
-        self.pending = Some(rx);
-        self.status = msg::CHECKING_UPDATES;
-        std::thread::spawn(move || {
-            let result = node()
-                .arg("native/update.mjs")
-                .arg(env!("CARGO_PKG_VERSION").replace('+', ""))
-                .output()
-                .ok()
-                .filter(|o| o.status.success())
-                .and_then(|o| serde_json::from_slice::<Value>(&o.stdout).ok())
-                .unwrap_or_default();
-            let _ = tx.send(result);
-            ctx.request_repaint();
-        });
+    #[cfg(windows)]
+    pub(crate) fn rolled_back(&mut self) {
+        self.state = State::Failed;
+        self.next = Some(Instant::now() + CHECK_INTERVAL);
+    }
+
+    pub fn install(&mut self, ctx: &egui::Context) {
+        self.state = match std::mem::take(&mut self.state) {
+            State::Done(Outcome::Ready(package)) => {
+                ctx.request_repaint();
+                State::Installing(run(ctx, move || package.install()))
+            }
+            state => state,
+        };
     }
 
     pub fn poll(&mut self, ctx: &egui::Context, auto: bool) {
-        if self.ready.is_some() || self.restart {
-            return;
-        }
-        if let Some(rx) = &self.pending {
-            let v = match rx.try_recv() {
-                Ok(v) => v,
+        if let State::Checking(rx) | State::Installing(rx) = &self.state {
+            self.state = match rx.try_recv() {
+                Ok(Ok(outcome)) => State::Done(outcome),
                 Err(mpsc::TryRecvError::Empty) => return,
-                Err(_) => Value::Null,
+                _ => State::Failed,
             };
-            self.pending = None;
             self.next = Some(Instant::now() + CHECK_INTERVAL);
-            self.tag = v["tag"].as_str().unwrap_or_default().into();
-            self.status = match v["status"].as_str() {
-                Some("current") => msg::UP_TO_DATE,
-                Some("manual") => msg::UPDATE_REQUIREMENTS,
-                Some("ready") => {
-                    self.ready = prepared_update(&v);
-                    if self.ready() {
-                        msg::UPDATE_READY
-                    } else {
-                        msg::UPDATE_FAILED
-                    }
-                }
-                _ => msg::UPDATE_FAILED,
-            };
         }
-        if auto {
+        if auto && self.can_check() {
             let next = *self
                 .next
                 .get_or_insert_with(|| Instant::now() + Duration::from_secs(5));
-            if next <= Instant::now() {
-                self.check(ctx);
+            let delay = next.saturating_duration_since(Instant::now());
+            if delay.is_zero() {
+                self.state = State::Checking(run(ctx, package::check));
             } else {
-                ctx.request_repaint_after(next.saturating_duration_since(Instant::now()));
+                ctx.request_repaint_after(delay);
             }
         }
     }
 
-    pub fn ready(&self) -> bool {
-        self.ready.is_some()
+    fn can_check(&self) -> bool {
+        matches!(
+            self.state,
+            State::Idle | State::Failed | State::Done(Outcome::Manual | Outcome::Current)
+        )
     }
-    pub fn panel(&mut self, ui: &mut Ui, auto: &mut bool, accent: egui::Color32) -> bool {
+
+    pub fn ready(&self) -> bool {
+        matches!(self.state, State::Done(Outcome::Ready(_)))
+    }
+
+    pub fn installing(&self) -> bool {
+        matches!(self.state, State::Installing(_))
+    }
+
+    pub fn restarting(&self) -> bool {
+        matches!(self.state, State::Done(Outcome::Restart))
+    }
+
+    pub fn panel(&mut self, ui: &mut Ui, auto: &mut bool, accent: egui::Color32) -> (bool, bool) {
         ui.heading(concat!("KiZplayer ", env!("CARGO_PKG_VERSION")).replace('+', ""));
         let changed = ui.checkbox(auto, tr(msg::AUTO_UPDATE)).changed();
         let foreground = ui.visuals().panel_fill;
@@ -149,112 +134,24 @@ impl Updates {
                 .corner_radius(15)
         };
         if ui
-            .add_enabled(
-                self.pending.is_none() && !self.ready() && !self.restart,
-                button(msg::CHECK_UPDATES),
-            )
+            .add_enabled(self.can_check(), button(msg::CHECK_UPDATES))
             .clicked()
         {
-            self.check(ui.ctx());
+            self.state = State::Checking(run(ui.ctx(), package::check));
         }
-        if ui
+        let install = ui
             .add_enabled(self.ready(), button(msg::INSTALL_UPDATES))
-            .clicked()
-        {
-            self.restart = self.install();
-            if !self.restart {
-                self.status = msg::UPDATE_FAILED;
+            .clicked();
+        match &self.state {
+            State::Checking(_) => ui.label(tr(msg::CHECKING_UPDATES)),
+            State::Done(Outcome::Manual) => ui.label(tr(msg::UPDATE_REQUIREMENTS)),
+            State::Done(Outcome::Current) => ui.label(tr(msg::UP_TO_DATE)),
+            State::Done(Outcome::Ready(package)) => {
+                ui.label(format!("{} {}", tr(msg::UPDATE_READY), package.tag))
             }
-        }
-        if !self.status.is_empty() {
-            ui.label(format!("{} {}", tr(self.status), self.tag));
-        }
-        changed
-    }
-
-    fn install(&mut self) -> bool {
-        let Some((work, digest)) = self.ready.take() else {
-            return false;
+            State::Failed => ui.label(tr(msg::UPDATE_FAILED)),
+            _ => return (changed, install),
         };
-        #[cfg(not(windows))]
-        return node()
-            .arg("native/update.mjs")
-            .arg("image")
-            .arg(work)
-            .arg(digest)
-            .status()
-            .is_ok_and(|s| s.success());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            if !staged_helper(root(), &work) {
-                return false;
-            }
-            std::process::Command::new(work.join("node.exe"))
-                .env_remove("NODE_OPTIONS")
-                .env_remove("NODE_PATH")
-                .arg("update.mjs")
-                .args(["apply", &digest, &std::process::id().to_string(), &self.tag])
-                .current_dir(&work)
-                .creation_flags(0x08000000)
-                .spawn()
-                .is_ok()
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn windows_updates_require_a_portable_install_outside_a_checkout() {
-        let install = tempfile::tempdir().unwrap();
-        let dir = install.path();
-        assert!(!supports_updates(
-            dir,
-            true,
-            Some(OsStr::new("other.AppImage"))
-        ));
-        std::fs::write(dir.join("portable.txt"), "1.7.3a").unwrap();
-        assert!(supports_updates(dir, true, None));
-        std::fs::create_dir(dir.join(".git")).unwrap();
-        assert!(!supports_updates(dir, true, None));
-    }
-
-    #[test]
-    fn linux_updates_require_an_appimage() {
-        let dir = Path::new("/example");
-        assert!(!supports_updates(dir, false, None));
-        assert!(!supports_updates(dir, false, Some(OsStr::new(""))));
-        assert!(supports_updates(
-            dir,
-            false,
-            Some(OsStr::new("/opt/KiZplayer.AppImage"))
-        ));
-    }
-
-    #[test]
-    fn prepared_update_rejects_bad_metadata_and_incomplete_helpers() {
-        let install = tempfile::tempdir().unwrap();
-        let work = install.path().join(".kiz-update-ab1234");
-        let mut ready =
-            serde_json::json!({"work": work, "tag":"v1.7.3a", "digest": "a".repeat(64)});
-        assert_eq!(
-            prepared_update(&ready),
-            Some((work.clone(), "a".repeat(64)))
-        );
-        ready["digest"] = serde_json::json!("z".repeat(64));
-        assert!(prepared_update(&ready).is_none());
-        ready["digest"] = serde_json::json!("a".repeat(64));
-        ready["work"] = serde_json::json!(".kiz-update-ab1234");
-        assert!(prepared_update(&ready).is_none());
-        std::fs::create_dir(&work).unwrap();
-        for path in ["staging", "node.exe", "update.mjs", "release.zip"] {
-            assert!(!staged_helper(install.path(), &work));
-            std::fs::write(work.join(path), b"stub").unwrap();
-        }
-        assert!(staged_helper(install.path(), &work));
-        assert!(!staged_helper(&work, &work));
+        (changed, install)
     }
 }

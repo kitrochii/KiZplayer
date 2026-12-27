@@ -81,6 +81,21 @@ pub fn theme(ctx: &Context) {
 impl eframe::App for App {
     fn update(&mut self, ctx: &Context, frame: &mut eframe::Frame) {
         self.colors().apply(ctx);
+        self.updates.poll(ctx, self.library.auto_update);
+        if self.updates.installing() {
+            if ctx.input(|i| i.viewport().close_requested()) {
+                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            }
+            CentralPanel::default().show(ctx, |ui| {
+                ui.centered_and_justified(|ui| ui.heading(tr(msg::INSTALLING_UPDATE)));
+            });
+            return;
+        }
+        if self.updates.restarting() {
+            self.tray.quitting = true;
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+            return;
+        }
         App::update(self);
         let motion = if self.library.animations { 0.18 } else { 0. };
         if ctx.style().animation_time != motion {

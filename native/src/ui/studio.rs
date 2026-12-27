@@ -64,12 +64,16 @@ impl App {
 
     fn system_settings(&mut self, ui: &mut Ui) {
         let a = self.accent();
-        if self.updates.panel(ui, &mut self.library.auto_update, a) {
+        let (changed, install) = self.updates.panel(ui, &mut self.library.auto_update, a);
+        if changed {
             self.dirty();
         }
-        if self.updates.restart {
-            self.tray.quitting = true;
-            ui.ctx().send_viewport_cmd(ViewportCommand::Close);
+        if install {
+            if !self.save_session() {
+                self.notify(msg::LIBRARY_SAVE_ERROR);
+            } else if self.save_library() {
+                self.updates.install(ui.ctx());
+            }
         }
         ui.separator();
         ui.heading(tr(msg::INTERFACE));

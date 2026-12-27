@@ -52,7 +52,7 @@ impl App {
         }
     }
 
-    pub fn save_session(&self) {
+    pub fn save_session(&self) -> bool {
         let state = LocalSession {
             page: self.page,
             solo: self.solo,
@@ -66,7 +66,7 @@ impl App {
             current: Cow::Borrowed(&self.current),
             position: self.pos(),
         };
-        let _ = crate::storage::json(&data().join("session.json"), &state);
+        crate::storage::json(&data().join("session.json"), &state).is_ok()
     }
 }
 

@@ -19,7 +19,7 @@ jobs:
           cache-dependency-path: native/package-lock.json
       - run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg libasound2-dev libgl1-mesa-dev fonts-dejavu-core imagemagick libarchive-tools xvfb xauth xdotool libxkbcommon-x11-0 libgl1-mesa-dri dbus-x11 openbox
+          sudo apt-get install -y file ffmpeg libasound2-dev libgl1-mesa-dev fonts-dejavu-core imagemagick libarchive-tools xvfb xauth xdotool libxkbcommon-x11-0 libgl1-mesa-dri dbus-x11 openbox
           rustup update stable --no-self-update
       - run: npm ci --prefix native --omit=dev --ignore-scripts --no-audit --no-fund
       - run: npm test --prefix native
@@ -36,20 +36,14 @@ jobs:
       - name: Test the media adapter and FFmpeg offline
         run: >-
           cargo test --locked --release --manifest-path native/Cargo.toml --
-          --ignored oversized_media_request render_mp4 preview_wav_is_seekable_and_replaces_the_destination
+          --ignored oversized_media_request youtube_lyrics_channel render_mp4 preview_wav_is_seekable_and_replaces_the_destination
       - run: bash packaging/linux.sh
       - name: Verify AppImage replacement before launch
-        run: |
-          node --input-type=module <<'NODE'
-          import { rename, writeFile } from 'node:fs/promises';
-          import { installImage } from './native/update/image.mjs';
-
-          const target = 'dist/KiZplayer-x86_64.AppImage';
-          const staged = target + '.new';
-          await rename(target, staged);
-          await writeFile(target, 'old');
-          await installImage(target, staged);
-          NODE
+        env:
+          KIZ_TEST_APPIMAGE: ${{ github.workspace }}/dist/KiZplayer-x86_64.AppImage
+        run: >-
+          cargo test --locked --release --manifest-path native/Cargo.toml --
+          --ignored --exact updates::image::tests::replaces_built_appimage
       - uses: actions/cache/save@v4
         if: steps.cache.outputs.cache-hit != 'true'
         with:
@@ -62,13 +56,18 @@ jobs:
           dbus-run-session -- xvfb-run -a bash -ec '
             export LIBGL_ALWAYS_SOFTWARE=1 XDG_DATA_HOME="$RUNNER_TEMP/data"
             openbox &
-            ./dist/KiZplayer-x86_64.AppImage --appimage-extract-and-run &
+            ./dist/KiZplayer-x86_64.AppImage --appimage-extract-and-run --after-update > "$RUNNER_TEMP/ready" &
             app=$!
             if ! timeout 25 xdotool search --sync --onlyvisible --name "KiZplayer"; then
               xwininfo -root -tree
               cat "$XDG_DATA_HOME"/KiZplayer/*.log || true
               exit 1
             fi
+            for i in {1..100}; do
+              if grep -Fqx "KiZplayer.ready" "$RUNNER_TEMP/ready"; then break; fi
+              sleep 0.1
+            done
+            grep -Fqx "KiZplayer.ready" "$RUNNER_TEMP/ready"
             kill "$app"
           '
       - uses: actions/upload-artifact@v4

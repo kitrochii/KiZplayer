@@ -26,6 +26,10 @@ fn logo() -> image::RgbaImage {
 }
 fn main() {
     #[cfg(windows)]
+    if let Some(ok) = updates::windows::helper() {
+        std::process::exit(i32::from(!ok));
+    }
+    #[cfg(windows)]
     let dx12 = startup::init();
     #[cfg(not(windows))]
     std::panic::set_hook(Box::new(|info| {
@@ -57,6 +61,9 @@ fn main() {
             let app = app::App::new(cc.egui_ctx.clone());
             #[cfg(windows)]
             startup::ready();
+            if updates::relaunch() {
+                updates::signal()?;
+            }
             Ok(Box::new(app))
         }),
     ) {

@@ -70,6 +70,9 @@ pub fn failed(dx12: bool, reason: &str) {
         return;
     }
     log(reason);
+    if crate::updates::relaunch() && !READY.load(Ordering::Relaxed) {
+        return;
+    }
     // winit cannot safely recreate a failed event loop in the same process.
     if !dx12 && !READY.load(Ordering::Relaxed) {
         log("Retrying with DirectX 12");

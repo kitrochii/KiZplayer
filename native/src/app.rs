@@ -170,6 +170,11 @@ impl App {
             pending_save: None,
         };
         app.restore_session();
+        #[cfg(windows)]
+        if std::env::args_os().any(|arg| arg == "--update-failed") {
+            app.updates.rolled_back();
+            app.notify(msg::UPDATE_ROLLED_BACK);
+        }
         if app.library.recordings.is_empty() {
             let keys: Vec<_> = app
                 .library
@@ -202,7 +207,7 @@ impl App {
         }
     }
 
-    fn save_library(&mut self) -> bool {
+    pub(crate) fn save_library(&mut self) -> bool {
         self.pending_save = None;
         if self.library.save().is_err() {
             self.notify(msg::LIBRARY_SAVE_ERROR);
@@ -246,7 +251,6 @@ impl App {
         } else {
             self.deck.end_preview();
         }
-        self.updates.poll(&self.ctx, self.library.auto_update);
         self.poll_events();
         self.check_idle();
         self.prepare_next();
@@ -277,13 +281,9 @@ impl App {
 }
 impl Drop for App {
     fn drop(&mut self) {
-        self.save_session();
-        let _ = self.library.save();
-        #[cfg(not(windows))]
-        if self.updates.restart {
-            if let Some(image) = std::env::var_os("APPIMAGE") {
-                let _ = std::process::Command::new(image).spawn();
-            }
+        if !self.updates.restarting() {
+            self.save_session();
+            let _ = self.library.save();
         }
     }
 }
