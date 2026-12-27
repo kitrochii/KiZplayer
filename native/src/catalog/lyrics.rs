@@ -194,11 +194,28 @@ fn decode(v: &Value) -> Res<Lyrics> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn timed_lyrics_sort_repeat_and_apply_offset() {
+        let words = Lyrics::parse(
+            "\u{feff}[00:02.50][00:05.00]припев\n[00:00.02]старт\n[offset:100]",
+            "LRC",
+        );
+        assert!(words.timed);
+        assert_eq!(
+            words.lines,
+            vec![
+                (0., "старт".into()),
+                (2.4, "припев".into()),
+                (4.9, "припев".into())
+            ]
+        );
+    }
+
     #[test]
     fn offline_prefers_lrc_then_txt_and_never_needs_an_adapter() {
-        let dir = std::env::temp_dir().join(format!("kiz-sidecar-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("song.flac");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("song.flac");
         let track = Track::local(path.clone());
         assert!(lyrics(&track, LyricLookup::Offline).unwrap().missing());
         fs::write(path.with_extension("txt"), "Пример").unwrap();
@@ -209,14 +226,5 @@ mod tests {
         let synced = lyrics(&track, LyricLookup::Offline).unwrap();
         assert!(synced.timed);
         assert_eq!(synced.lines[0], (1.2, "Строка".into()));
-        for ext in ["lrc", "txt"] {
-            fs::remove_file(path.with_extension(ext)).unwrap();
-        }
-        fs::remove_dir(dir).unwrap();
-    }
-    #[test]
-    fn legacy_settings_keep_automatic_search() {
-        let library: super::super::Library = serde_json::from_str("{}").unwrap();
-        assert!(library.auto_lyrics);
     }
 }

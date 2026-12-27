@@ -1,0 +1,142 @@
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+pub const AUDIO_EXTENSIONS: &[&str] = &["mp3", "flac", "wav", "ogg", "m4a", "aac"];
+
+#[derive(Default, Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(default)]
+pub struct Track {
+    pub id: String,
+    pub title: String,
+    pub artist: String,
+    pub image: String,
+    pub source: String,
+    pub duration: u64,
+    pub url: String,
+}
+
+impl Track {
+    pub fn link(&self) -> Option<String> {
+        let id = self.safe_id();
+        Some(match self.source.as_str() {
+            "yt" => format!("https://music.youtube.com/watch?v={id}"),
+            "sp" if id.len() == 22 => format!("https://open.spotify.com/track/{id}"),
+            "bc" if bandcamp_track(&self.url) => self.url.clone(),
+            "it" => format!("https://music.apple.com/song/{id}"),
+            "dz" => format!("https://www.deezer.com/track/{id}"),
+            "sc" if self.url.starts_with("https://soundcloud.com/") => self.url.clone(),
+            "sc" => format!(
+                "https://w.soundcloud.com/player/?url=https%3A%2F%2Fapi.soundcloud.com%2Ftracks%2F{id}"
+            ),
+            "au" if self.url.starts_with("https://audius.co/") => self.url.clone(),
+            "au" => format!("https://audius.co/tracks/{id}"),
+            _ => return None,
+        })
+    }
+
+    pub fn key(&self) -> String {
+        format!("{}:{}", self.source, self.id)
+    }
+
+    pub fn same(&self, t: &Self) -> bool {
+        self.source == t.source && self.id == t.id
+    }
+
+    pub fn origin(&self) -> &str {
+        match self.source.as_str() {
+            "yt" => "YouTube Music",
+            "sp" => "Spotify",
+            "au" => "Audius",
+            "sc" => "SoundCloud",
+            "bc" => "Bandcamp",
+            "dz" => "Deezer · превью",
+            "it" => "iTunes · превью",
+            "demo" => "KiZplayer",
+            _ => "На устройстве",
+        }
+    }
+
+    pub fn demo() -> Self {
+        Self {
+            id: "first-light".into(),
+            title: "First Light".into(),
+            artist: "KiZplayer".into(),
+            source: "demo".into(),
+            duration: 24,
+            ..Default::default()
+        }
+    }
+
+    pub fn local(path: PathBuf) -> Self {
+        let name = path.file_stem().unwrap_or_default().to_string_lossy();
+        let (artist, title) = name.split_once(" - ").unwrap_or(("Локальный файл", &name));
+        let image = ["jpg", "png", "webp", "jpeg"]
+            .iter()
+            .map(|ext| path.with_extension(ext))
+            .find(|p| p.exists())
+            .unwrap_or_default();
+        Self {
+            id: path.to_string_lossy().into(),
+            title: title.into(),
+            artist: artist.into(),
+            source: "file".into(),
+            image: image.to_string_lossy().into(),
+            duration: 0,
+            url: String::new(),
+        }
+    }
+
+    pub fn safe_id(&self) -> String {
+        self.id
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+            .take(64)
+            .collect()
+    }
+}
+
+fn bandcamp_track(url: &str) -> bool {
+    let Some((host, path)) = url.strip_prefix("https://").and_then(|s| s.split_once('/')) else {
+        return false;
+    };
+    host.ends_with(".bandcamp.com")
+        && host
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-'))
+        && path.starts_with("track/")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn identity_ignores_metadata_but_equality_includes_it() {
+        let original = Track::demo();
+        let mut edited = original.clone();
+        edited.duration += 1;
+        assert!(original.same(&edited));
+        assert_ne!(original, edited);
+        edited.source = "file".into();
+        assert!(!original.same(&edited));
+    }
+
+    #[test]
+    fn bandcamp_links_only_open_artist_track_pages() {
+        let mut track = Track {
+            source: "bc".into(),
+            url: "https://my-band.bandcamp.com/track/live".into(),
+            ..Default::default()
+        };
+        assert_eq!(track.link().as_deref(), Some(track.url.as_str()));
+        for invalid in [
+            "https://my-band.bandcamp.com/album/live",
+            "https://my-band.bandcamp.com.example.org/track/live",
+            "https://user@my-band.bandcamp.com/track/live",
+            "http://my-band.bandcamp.com/track/live",
+        ] {
+            track.url = invalid.into();
+            assert!(track.link().is_none());
+        }
+    }
+}

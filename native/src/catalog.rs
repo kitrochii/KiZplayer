@@ -1,12 +1,15 @@
 mod artwork;
+mod library;
 mod lyrics;
 mod runtime;
+mod track;
 
 pub use artwork::{cover, public_artwork, warm_art};
+pub use library::{CustomTheme, Library, List, Repeat};
 pub use lyrics::{lyric_search, lyrics, LyricChoice, LyricLookup, Lyrics};
 pub use runtime::{data, encoder, music_command, python, root};
+pub use track::{Track, AUDIO_EXTENSIONS};
 
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     fs,
@@ -17,7 +20,6 @@ use std::{
 };
 
 pub type Res<T> = Result<T, String>;
-pub const AUDIO_EXTENSIONS: &[&str] = &["mp3", "flac", "wav", "ogg", "m4a", "aac"];
 pub const SOURCES: [&str; 7] = [
     "YouTube Music",
     "Audius",
@@ -36,87 +38,8 @@ pub fn network(port: u16, fallback: bool, direct: bool) {
     DIRECT.store(direct, Ordering::Relaxed);
     FALLBACK.store(fallback, Ordering::Relaxed);
 }
-#[derive(Default, Serialize, Deserialize, Debug, Clone)]
-#[serde(default)]
-pub struct Track {
-    pub id: String,
-    pub title: String,
-    pub artist: String,
-    pub image: String,
-    pub source: String,
-    pub duration: u64,
-    pub url: String,
-}
+
 impl Track {
-    pub fn link(&self) -> Option<String> {
-        let id = self.safe_id();
-        Some(match self.source.as_str(){
-            "yt"=>format!("https://music.youtube.com/watch?v={id}"),
-            "sp" if id.len()==22=>format!("https://open.spotify.com/track/{id}"),
-            "bc" if self.url.strip_prefix("https://").and_then(|v|v.split_once('/')).is_some_and(|(host,path)|host.ends_with(".bandcamp.com") && host.bytes().all(|c|c.is_ascii_alphanumeric()||matches!(c,b'.'|b'-')) && path.starts_with("track/"))=>self.url.clone(),
-            "it"=>format!("https://music.apple.com/song/{id}"),
-            "dz"=>format!("https://www.deezer.com/track/{id}"),
-            "sc" if self.url.starts_with("https://soundcloud.com/")=>self.url.clone(),
-            "sc"=>format!("https://w.soundcloud.com/player/?url=https%3A%2F%2Fapi.soundcloud.com%2Ftracks%2F{id}"),
-            "au" if self.url.starts_with("https://audius.co/")=>self.url.clone(),
-            "au"=>format!("https://audius.co/tracks/{id}"),
-            _=>return None
-        })
-    }
-    pub fn key(&self) -> String {
-        format!("{}:{}", self.source, self.id)
-    }
-    pub fn same(&self, t: &Self) -> bool {
-        self.source == t.source && self.id == t.id
-    }
-    pub fn origin(&self) -> &str {
-        match self.source.as_str() {
-            "yt" => "YouTube Music",
-            "sp" => "Spotify",
-            "au" => "Audius",
-            "sc" => "SoundCloud",
-            "bc" => "Bandcamp",
-            "dz" => "Deezer · превью",
-            "it" => "iTunes · превью",
-            "demo" => "KiZplayer",
-            _ => "На устройстве",
-        }
-    }
-    pub fn demo() -> Self {
-        Self {
-            id: "first-light".into(),
-            title: "First Light".into(),
-            artist: "KiZplayer".into(),
-            source: "demo".into(),
-            duration: 24,
-            ..Default::default()
-        }
-    }
-    pub fn local(path: PathBuf) -> Self {
-        let name = path.file_stem().unwrap_or_default().to_string_lossy();
-        let (artist, title) = name.split_once(" - ").unwrap_or(("Локальный файл", &name));
-        let image = ["jpg", "png", "webp", "jpeg"]
-            .iter()
-            .map(|ext| path.with_extension(ext))
-            .find(|p| p.exists())
-            .unwrap_or_default();
-        Self {
-            id: path.to_string_lossy().into(),
-            title: title.into(),
-            artist: artist.into(),
-            source: "file".into(),
-            image: image.to_string_lossy().into(),
-            duration: 0,
-            url: String::new(),
-        }
-    }
-    pub fn safe_id(&self) -> String {
-        self.id
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
-            .take(64)
-            .collect()
-    }
     pub fn preview_file(&self) -> Option<PathBuf> {
         self.cached().filter(|p| match self.source.as_str() {
             "it" | "dz" | "file" | "demo" => p.is_file(),
@@ -185,208 +108,6 @@ pub fn audio_origin(path: &Path) -> &'static str {
         "Bandcamp"
     } else {
         "YouTube Music"
-    }
-}
-#[derive(Clone, Serialize, Deserialize)]
-pub struct List {
-    pub name: String,
-    pub tracks: Vec<Track>,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Repeat {
-    Off,
-    All,
-    One,
-}
-impl Repeat {
-    pub fn next(self) -> Self {
-        match self {
-            Self::Off => Self::All,
-            Self::All => Self::One,
-            Self::One => Self::Off,
-        }
-    }
-    fn read<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        match Value::deserialize(d)? {
-            Value::Bool(true) => Ok(Self::One),
-            Value::Bool(false) => Ok(Self::Off),
-            v => serde_json::from_value(v).map_err(serde::de::Error::custom),
-        }
-    }
-}
-#[derive(Clone, Serialize, Deserialize)]
-pub struct CustomTheme {
-    pub name: String,
-    pub background: [u8; 3],
-    pub text: [u8; 3],
-    pub accent: [u8; 3],
-}
-#[derive(Serialize, Deserialize)]
-#[serde(default)]
-pub struct Library {
-    pub theme: usize,
-    pub themes: Vec<CustomTheme>,
-    pub auto_update: bool,
-    pub proxy_port: u16,
-    pub direct: bool,
-    pub fallback: bool,
-    pub browser_fallback: bool,
-    pub eq: [i8; 5],
-    pub eq_presets: std::collections::BTreeMap<String, [i8; 5]>,
-    pub active_preset: Option<String>,
-    pub adaptive_lyrics: bool,
-    pub quality: u8,
-    pub animations: bool,
-    pub english: bool,
-    pub zoom: f32,
-    #[serde(default)]
-    pub cover_share: f32,
-    pub captions: bool,
-    pub hide_lyrics: bool,
-    pub auto_lyrics: bool,
-    pub adaptive_export: bool,
-    pub discord: bool,
-    pub discord_id: String,
-    pub lists: Vec<List>,
-    pub liked: Vec<Track>,
-    pub replacements: std::collections::BTreeMap<String, Track>,
-    // Device-only overrides must never enter the cloud snapshot.
-    pub local_choices: std::collections::BTreeMap<String, Track>,
-    pub recordings: std::collections::BTreeMap<String, String>,
-    pub files: Vec<Track>,
-    pub recent: Vec<Track>,
-    pub last: Track,
-    pub volume: f32,
-    pub reveal: usize,
-    pub density: u32,
-    pub align: usize,
-    pub flip: bool,
-    pub art: usize,
-    pub source: usize,
-    pub shuffle: bool,
-    #[serde(deserialize_with = "Repeat::read")]
-    pub repeat: Repeat,
-    pub tint: usize,
-    pub scale: f32,
-    pub custom_text: std::collections::HashMap<String, PathBuf>,
-    pub custom_art: std::collections::HashMap<String, PathBuf>,
-}
-impl Default for Library {
-    fn default() -> Self {
-        Self {
-            english: false,
-            auto_update: true,
-            proxy_port: 0,
-            direct: false,
-            fallback: true,
-            browser_fallback: false,
-            eq: [0; 5],
-            eq_presets: Default::default(),
-            active_preset: None,
-            adaptive_lyrics: false,
-            quality: 0,
-            zoom: 1.,
-            cover_share: 0.,
-            captions: true,
-            hide_lyrics: false,
-            auto_lyrics: true,
-            adaptive_export: false,
-            animations: true,
-            discord: false,
-            discord_id: String::new(),
-            lists: vec![],
-            liked: vec![],
-            replacements: Default::default(),
-            local_choices: Default::default(),
-            recordings: Default::default(),
-            files: vec![],
-            recent: vec![],
-            last: Track::demo(),
-            volume: 0.6,
-            reveal: 0,
-            density: 54,
-            align: 1,
-            flip: false,
-            art: 0,
-            source: ALL,
-            shuffle: false,
-            repeat: Repeat::Off,
-            tint: 0,
-            theme: 0,
-            themes: vec![],
-            scale: 1.0,
-            custom_text: Default::default(),
-            custom_art: Default::default(),
-        }
-    }
-}
-impl Library {
-    pub fn recording(&self, t: &Track) -> String {
-        // A manual target must get the first attempt, even if an automatic
-        // match for that target already exists on this device.
-        if matches!(t.source.as_str(), "yt" | "sc" | "bc")
-            && self.replacements.values().any(|chosen| chosen.same(t))
-        {
-            return t.key();
-        }
-        self.recordings.get(&t.key()).cloned().unwrap_or_default()
-    }
-    pub fn remember_audio(&mut self, t: &Track, path: &Path) -> bool {
-        if !matches!(t.source.as_str(), "yt" | "sp" | "bc" | "sc")
-            || path.parent() != Some(data().join("Music").as_path())
-        {
-            return false;
-        }
-        let Some(target) = recording_id(path) else {
-            return false;
-        };
-        let key = t.key();
-        if key == target {
-            return self.recordings.remove(&key).is_some();
-        }
-        if self.recordings.get(&key) == Some(&target) {
-            return false;
-        }
-        self.recordings.insert(key, target);
-        true
-    }
-    pub fn selected<'a>(&'a self, original: &'a Track) -> &'a Track {
-        if !self.local_choices.is_empty() {
-            if let Some(local) = self.local_choices.get(&original.key()) {
-                return local;
-            }
-        }
-        if self.replacements.is_empty() {
-            return original;
-        }
-        self.replacements.get(&original.key()).unwrap_or(original)
-    }
-    pub fn remember(&mut self, original: &Track, chosen: Track) {
-        if chosen.source == "file" && !matches!(original.source.as_str(), "file" | "win" | "demo") {
-            self.local_choices.insert(original.key(), chosen);
-            return;
-        }
-        self.local_choices.remove(&original.key());
-        if original.same(&chosen) {
-            self.replacements.remove(&original.key());
-        } else if matches!(
-            original.source.as_str(),
-            "yt" | "sp" | "sc" | "bc" | "au" | "it" | "dz"
-        ) && matches!(
-            chosen.source.as_str(),
-            "yt" | "sp" | "sc" | "bc" | "au" | "it" | "dz"
-        ) {
-            self.replacements.insert(original.key(), chosen);
-        }
-    }
-    pub fn read() -> Self {
-        fs::read(data().join("native.json"))
-            .ok()
-            .and_then(|s| serde_json::from_slice(&s).ok())
-            .unwrap_or_default()
-    }
-    pub fn save(&self) -> std::io::Result<()> {
-        crate::storage::pretty_json(&data().join("native.json"), self)
     }
 }
 
@@ -886,23 +607,6 @@ fn download_once(t: &Track, quality: u8, recording: &str) -> Res<PathBuf> {
 mod tests {
     use super::*;
     use rodio::{Decoder, Source};
-
-    #[test]
-    fn timed_lyrics_sort_repeat_and_apply_offset() {
-        let words = Lyrics::parse(
-            "\u{feff}[00:02.50][00:05.00]припев\n[00:00.02]старт\n[offset:100]",
-            "LRC",
-        );
-        assert!(words.timed);
-        assert_eq!(
-            words.lines,
-            vec![
-                (0., "старт".into()),
-                (2.4, "припев".into()),
-                (4.9, "припев".into())
-            ]
-        );
-    }
 
     #[test]
     fn bundled_track_decodes_and_seeks() {
