@@ -12,6 +12,7 @@
 !/packaging/
 **/__pycache__/
 **/target/
+**/node_modules/
 *.pyc
 *.part
 google-desktop.json
