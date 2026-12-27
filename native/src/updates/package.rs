@@ -37,8 +37,7 @@ pub(super) fn check() -> UpdateResult {
     #[cfg(unix)]
     let original = image::identity(&target)?;
     work::clean(&folder);
-    let version = env!("CARGO_PKG_VERSION").replace('+', "");
-    let Some(asset) = release::latest(&version, cfg!(windows))? else {
+    let Some(asset) = release::latest(crate::VERSION, cfg!(windows))? else {
         return Ok(Outcome::Current);
     };
     let directory = work::create(&folder)?;

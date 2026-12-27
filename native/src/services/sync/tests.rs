@@ -1,5 +1,4 @@
 use super::*;
-use std::fs;
 
 fn track(source: &str, id: &str) -> Track {
     Track {
@@ -116,7 +115,7 @@ fn unchanged_reply_skips_library_write_and_advances_merge_base() {
     let result = sent.clone();
     assert!(!apply_if_changed(&mut library, &sent, &result, |_| panic!()).unwrap());
     crate::storage::json(&path, &result).unwrap();
-    let actual: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let actual: Value = crate::storage::read_json(&path).unwrap();
     assert_eq!(actual, sent);
     assert_eq!(library.liked.len(), 2);
 }
@@ -124,7 +123,11 @@ fn unchanged_reply_skips_library_write_and_advances_merge_base() {
 #[test]
 fn sync_rollback_restores_all_fields_and_preserves_private_recordings() {
     let mut library = Library {
-        liked: vec![track("file", "private"), track("yt", "a")],
+        liked: vec![
+            track("file", "private"),
+            track("yt", "a"),
+            track("win", "device"),
+        ],
         lists: vec![list("Mix", vec![track("file", "song")])],
         ..Default::default()
     };
@@ -133,6 +136,7 @@ fn sync_rollback_restores_all_fields_and_preserves_private_recordings() {
     library
         .recordings
         .insert("yt:unlisted".into(), "sc:2".into());
+    library.recordings.insert("sc:b".into(), "yt:local".into());
     let before = serde_json::to_value(&library).unwrap();
     let sent = snapshot(&library);
     let result = json!({"liked":[track("sc", "b")], "lists": [], "recordings":{"sc:b":"yt:c"}});
@@ -144,6 +148,7 @@ fn sync_rollback_restores_all_fields_and_preserves_private_recordings() {
     assert!(apply_if_changed(&mut library, &sent, &result, |_| Ok(())).unwrap());
     assert_eq!(library.liked[0].id, "private");
     assert_eq!(library.liked[1].id, "b");
+    assert_eq!(library.liked[2].id, "device");
     assert_eq!(library.lists[0].tracks[0].id, "song");
     assert!(library.replacements.is_empty());
     assert!(!library.recordings.contains_key("yt:a"));

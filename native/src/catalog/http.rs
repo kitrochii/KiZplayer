@@ -13,6 +13,18 @@ pub(super) fn get(url: &str) -> ureq::Request {
         .set("User-Agent", "KiZplayer/1.0")
 }
 
+pub(super) fn json(
+    request: ureq::Request,
+    unavailable: &'static str,
+    invalid: &'static str,
+) -> Result<serde_json::Value, &'static str> {
+    request
+        .call()
+        .map_err(|_| unavailable)?
+        .into_json()
+        .map_err(|_| invalid)
+}
+
 fn builder() -> ureq::AgentBuilder {
     ureq::AgentBuilder::new()
         .try_proxy_from_env(false)
@@ -70,16 +82,12 @@ pub(crate) fn response_bytes(
     response: ureq::Response,
     limit: u64,
 ) -> Result<Vec<u8>, &'static str> {
-    read_limited(response_reader(response, limit)?, limit)
-}
-
-pub(super) fn read_limited(reader: impl Read, limit: u64) -> Result<Vec<u8>, &'static str> {
-    let mut bytes = Vec::new();
-    reader
-        .take(limit + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| "http")?;
-    (bytes.len() as u64 <= limit).then_some(bytes).ok_or("size")
+    crate::storage::read_limited(response_reader(response, limit)?, limit).map_err(|e| {
+        match e.kind() {
+            std::io::ErrorKind::FileTooLarge => "size",
+            _ => "http",
+        }
+    })
 }
 
 #[cfg(test)]
@@ -97,11 +105,5 @@ mod tests {
         ] {
             assert!(https_get(url).is_err());
         }
-    }
-
-    #[test]
-    fn response_limit_is_inclusive_and_also_covers_chunked_reads() {
-        assert_eq!(read_limited(&b"abc"[..], 3).unwrap(), b"abc");
-        assert!(read_limited(&b"abcd"[..], 3).is_err());
     }
 }

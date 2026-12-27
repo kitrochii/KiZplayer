@@ -1,4 +1,4 @@
-use super::{adapter, get, val, Res, Track};
+use super::{adapter, get, http, previews, val, Res, Track};
 use crate::lang::msg;
 use serde_json::{json, Value};
 
@@ -15,15 +15,23 @@ pub const ALL: usize = 6;
 
 const INVALID_CATALOG: &str = msg::CATALOG_ERROR;
 
+fn catalog_action(source: usize) -> Option<(&'static str, &'static str)> {
+    Some(match source {
+        0 => ("search", msg::YOUTUBE_SEARCH_ERROR),
+        2 => ("sc-search", msg::SOUNDCLOUD_SEARCH_ERROR),
+        5 => ("bandcamp", INVALID_CATALOG),
+        ALL => ("combined", INVALID_CATALOG),
+        _ => return None,
+    })
+}
+
 fn streaming_action(query: &str, source: usize, fallback: bool) -> Option<&'static str> {
     if query.contains("://") || query.starts_with("spotify:") {
         return None;
     }
     match source {
         ALL => Some("combined-live"),
-        0 if fallback => Some("search"),
-        2 if fallback => Some("sc-search"),
-        5 if fallback => Some("bandcamp"),
+        _ if fallback => catalog_action(source).map(|(action, _)| action),
         _ => None,
     }
 }
@@ -48,79 +56,21 @@ pub fn search(q: &str, source: usize) -> Res<Vec<Track>> {
         || q.starts_with("https://open.spotify.com/") && q.contains("/track/")
     {
         ("spotify-track", INVALID_CATALOG)
+    } else if let Some(action) = catalog_action(source) {
+        action
+    } else if matches!(source, 3 | 4) {
+        return previews::search(q, source == 4);
     } else {
-        match source {
-            0 => ("search", msg::YOUTUBE_SEARCH_ERROR),
-            2 => ("sc-search", msg::SOUNDCLOUD_SEARCH_ERROR),
-            3 | 4 => return search_previews(q, source == 4),
-            5 => ("bandcamp", INVALID_CATALOG),
-            ALL => ("combined", INVALID_CATALOG),
-            _ => return search_audius(q),
-        }
+        return search_audius(q);
     };
     serde_json::from_value(adapter::request(action, json!({"query": q}))?).map_err(|_| error.into())
 }
 
-fn search_previews(q: &str, apple: bool) -> Res<Vec<Track>> {
-    let request = if apple {
-        get("https://itunes.apple.com/search")
-            .query("entity", "song")
-            .query("term", q)
-    } else {
-        get("https://api.deezer.com/search").query("q", q)
-    };
-    let data: Value = request
-        .query("limit", "100")
-        .call()
-        .map_err(|_| msg::CATALOG_UNAVAILABLE)?
-        .into_json()
-        .map_err(|_| INVALID_CATALOG)?;
-    let rows = data[if apple { "results" } else { "data" }]
-        .as_array()
-        .ok_or(msg::CATALOG_UNAVAILABLE)?;
-    Ok(rows
-        .iter()
-        .filter_map(|row| preview_track(row, apple))
-        .collect())
-}
-
-fn preview_track(row: &Value, apple: bool) -> Option<Track> {
-    let preview = row[if apple { "previewUrl" } else { "preview" }].as_str()?;
-    if !preview.starts_with("https://") {
-        return None;
-    }
-    let track = if apple {
-        Track {
-            id: row["trackId"].as_u64()?.to_string(),
-            artist: val(&row["artistName"]),
-            title: val(&row["trackName"]),
-            image: val(&row["artworkUrl100"]).replace("100x100bb", "500x500bb"),
-            source: "it".into(),
-            duration: 30,
-            ..Default::default()
-        }
-    } else {
-        Track {
-            id: row["id"].as_u64()?.to_string(),
-            artist: val(&row["artist"]["name"]),
-            title: val(&row["title"]),
-            image: val(&row["album"]["cover_big"]),
-            source: "dz".into(),
-            duration: 30,
-            ..Default::default()
-        }
-    };
-    Some(track)
-}
-
 fn search_audius(q: &str) -> Res<Vec<Track>> {
-    let data: Value = get("https://api.audius.co/v1/tracks/search")
+    let request = get("https://api.audius.co/v1/tracks/search")
         .query("query", q)
-        .query("limit", "32")
-        .call()
-        .map_err(|_| msg::AUDIUS_TIMEOUT)?
-        .into_json()
-        .map_err(|_| msg::AUDIUS_INVALID)?;
+        .query("limit", "32");
+    let data = http::json(request, msg::AUDIUS_TIMEOUT, msg::AUDIUS_INVALID)?;
     let rows = data["data"].as_array().ok_or(msg::NO_MATCHES)?;
     Ok(rows.iter().filter_map(audius_track).collect())
 }
@@ -202,33 +152,6 @@ mod tests {
         for source in [1, 3, 4] {
             assert_eq!(streaming_action("test", source, true), None);
         }
-    }
-
-    #[test]
-    fn previews_require_https_and_keep_provider_metadata() {
-        let apple = json!({
-            "trackId": 15, "artistName": "Группа", "trackName": "Песня",
-            "artworkUrl100": "https://example.org/100x100bb.jpg",
-            "previewUrl": "https://example.org/file",
-        });
-        let track = preview_track(&apple, true).unwrap();
-        assert_eq!(track.key(), "it:15");
-        assert_eq!(track.image, "https://example.org/500x500bb.jpg");
-        assert_eq!(track.duration, 30);
-        assert!(track.url.is_empty());
-
-        let mut deezer = json!({
-            "id": 26, "artist": {"name": "Артист"}, "title": "Песня",
-            "album": {"cover_big": "https://example.org/cover.jpg"},
-            "preview": "https://example.org/file",
-        });
-        let track = preview_track(&deezer, false).unwrap();
-        assert_eq!(track.key(), "dz:26");
-        assert_eq!(track.artist, "Артист");
-        assert_eq!(track.image, "https://example.org/cover.jpg");
-        deezer["preview"] = json!("http://example.org/file");
-        assert!(preview_track(&deezer, false).is_none());
-        assert!(preview_track(&apple, false).is_none());
     }
 
     #[test]

@@ -147,7 +147,7 @@ pub(super) fn select(
     rows: &[Row],
     previous: &str,
 ) -> Option<Value> {
-    if artist.is_empty() && rows.len() >= 20 {
+    if rows.is_empty() || (artist.is_empty() && rows.len() >= 20) {
         return None;
     }
     let matcher = Matcher::new(title, artist);

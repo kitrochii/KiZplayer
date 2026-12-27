@@ -1,18 +1,13 @@
 mod bridge;
 
-use crate::catalog::Track;
+use crate::catalog::{valid_slug, Track};
 use bridge::{Bridge, Command, Playback, State};
 use eframe::egui::{Context, OpenUrl};
 use std::{sync::mpsc, thread};
 
 pub fn target(t: &Track) -> Option<String> {
-    let slug = |s: &str| {
-        !s.is_empty()
-            && s.bytes()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
-    };
     match t.source.as_str() {
-        "yt" if t.id.len() == 11 && slug(&t.id) => {
+        "yt" if t.id.len() == 11 && valid_slug(&t.id) => {
             Some(format!("https://www.youtube.com/watch?v={}", t.id))
         }
         "sc" => {
@@ -21,7 +16,8 @@ pub fn target(t: &Track) -> Option<String> {
                 .strip_prefix("https://soundcloud.com/")?
                 .trim_end_matches('/');
             let (artist, song) = path.split_once('/')?;
-            (slug(artist) && slug(song)).then(|| format!("https://soundcloud.com/{path}"))
+            (valid_slug(artist) && valid_slug(song))
+                .then(|| format!("https://soundcloud.com/{path}"))
         }
         _ => None,
     }

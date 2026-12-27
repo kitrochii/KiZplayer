@@ -1,10 +1,10 @@
 use super::{
     adapter,
     audio_cache::{recording_id, uses_resolver},
-    data, encoder, get, val, Res, Track, DIRECT, FALLBACK, PROXY,
+    encoder, get, music_dir, previews, Res, Track, DIRECT, FALLBACK, PROXY,
 };
 use crate::lang::msg;
-use serde_json::{json, Value};
+use serde_json::json;
 use std::{
     collections::HashMap,
     fs,
@@ -71,7 +71,7 @@ fn resolve(t: &Track, quality: u8, recording: &str) -> Res<PathBuf> {
     if !file.is_file() {
         return Err(msg::CACHE_ERROR.into());
     }
-    t.save_alias(&data().join("Music"), &file);
+    t.save_alias(music_dir(), &file);
     Ok(file)
 }
 
@@ -90,53 +90,25 @@ fn direct(t: &Track) -> Res<PathBuf> {
     if t.source == "demo" {
         return crate::demo::audio();
     }
-    let dir = data().join("Music");
-    fs::create_dir_all(&dir).map_err(|_| msg::CACHE_ACCESS_ERROR)?;
+    let dir = music_dir();
+    fs::create_dir_all(dir).map_err(|_| msg::CACHE_ACCESS_ERROR)?;
     let id = t.safe_id();
-    let preview = matches!(t.source.as_str(), "it" | "dz");
-    let (url, path) = if preview {
-        (
-            preview_url(&id, t.source == "it")?,
-            dir.join(format!("{}-{id}.preview.wav", t.source)),
-        )
+    let path = t.download_path(dir, &id);
+    let url = if t.is_preview() {
+        previews::url(&id, t.source == "it")?
     } else {
-        (
-            format!("https://api.audius.co/v1/tracks/{id}/stream"),
-            dir.join(format!("au-{id}.mp3")),
-        )
+        format!("https://api.audius.co/v1/tracks/{id}/stream")
     };
     let stream = get(&url)
         .call()
         .map_err(|_| msg::TRACK_UNAVAILABLE)?
         .into_reader();
-    let mut file = save_stream(stream, &dir)?;
-    if preview {
-        file = decode_preview(&file, &dir)?;
+    let mut file = save_stream(stream, dir)?;
+    if t.is_preview() {
+        file = decode_preview(&file, dir)?;
     }
     file.persist(&path).map_err(|_| msg::CACHE_ERROR)?;
     Ok(path)
-}
-
-fn preview_url(id: &str, apple: bool) -> Res<String> {
-    let url = if apple {
-        format!("https://itunes.apple.com/lookup?id={id}")
-    } else {
-        format!("https://api.deezer.com/track/{id}")
-    };
-    let info: Value = get(&url)
-        .call()
-        .map_err(|_| msg::PREVIEW_UNAVAILABLE)?
-        .into_json()
-        .map_err(|_| msg::PREVIEW_UNAVAILABLE)?;
-    let url = if apple {
-        val(&info["results"][0]["previewUrl"])
-    } else {
-        val(&info["preview"])
-    };
-    if !url.starts_with("https://") {
-        return Err(msg::PREVIEW_REGION_ERROR.into());
-    }
-    Ok(url)
 }
 
 fn save_stream(reader: impl Read, dir: &Path) -> Res<TempPath> {

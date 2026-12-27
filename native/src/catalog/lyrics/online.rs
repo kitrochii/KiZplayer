@@ -89,11 +89,7 @@ fn candidate(
         }
         let name = row["title"].as_str().unwrap_or_default();
         let author = row["artist"].as_str().unwrap_or_default();
-        let rank = matchers
-            .iter()
-            .map(|m| m.rank(name, author, duration > 0))
-            .max()
-            .unwrap_or_default();
+        let rank = Matcher::best_exact(&matchers, name, author, duration > 0);
         if rank >= 3 && best.is_none_or(|(r, d, _)| rank > r || rank == r && distance < d) {
             best = Some((rank, distance, id));
         }
@@ -112,12 +108,7 @@ pub(super) fn lookup(
     let allow_video = previous != "youtube";
     let mut plain = None;
     let mut failure = None;
-    if allow_video
-        && video.len() == 11
-        && video
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-    {
+    if allow_video && video.len() == 11 && crate::catalog::valid_slug(video) {
         match youtube(json!({"video":video})) {
             Ok(words) => {
                 if let Some(words) = consider(Some(words), &mut plain) {

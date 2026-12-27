@@ -3,6 +3,8 @@ mod locales;
 
 fn main() {
     locales::generate();
+    let version = env!("CARGO_PKG_VERSION").replace('+', "");
+    println!("cargo:rustc-env=KIZPLAYER_VERSION={version}");
     println!("cargo:rerun-if-changed=../player.ico");
     #[cfg(windows)]
     winresource::WindowsResource::new()

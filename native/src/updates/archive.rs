@@ -14,15 +14,17 @@ use zip::{HasZipMetadata, ZipArchive};
 
 const MAX_BYTES: u64 = 1200 * 1024 * 1024;
 const MAX_ENTRIES: u64 = 100_000;
-const ROOT_FILES: &[&str] = &[
-    "KiZplayer.exe",
+pub(super) const EXE: &str = "KiZplayer.exe";
+pub(super) const ROOT_DIRS: &[&str] = &["native", "tools"];
+pub(super) const ROOT_FILES: &[&str] = &[
     "KiZplayer-DX12.cmd",
-    "portable.txt",
     "NOTICE.txt",
     "RELEASE.md",
+    "portable.txt",
+    EXE,
 ];
-const REQUIRED: &[&str] = &[
-    "KiZplayer.exe",
+pub(super) const REQUIRED: &[&str] = &[
+    EXE,
     "portable.txt",
     "native/package.json",
     "native/media.mjs",
@@ -69,16 +71,17 @@ fn destination<'a>(name: &'a str, seen: &mut HashSet<String>) -> Result<&'a str,
         ))
         .unwrap()
     });
-    let path = name.strip_suffix('/').unwrap_or(name);
     let relative = if name == "KiZplayer/" {
         ""
     } else {
-        let relative = path.strip_prefix("KiZplayer/").ok_or("archive root")?;
-        let allowed = matches!(relative.split('/').next(), Some("native" | "tools"))
-            && (relative.contains('/') || name.ends_with('/'));
-        if !allowed && (name.ends_with('/') || !ROOT_FILES.contains(&relative)) {
+        let path = name.strip_prefix("KiZplayer/").ok_or("archive root")?;
+        let allowed = path
+            .split_once('/')
+            .is_some_and(|(dir, _)| ROOT_DIRS.contains(&dir));
+        if !allowed && !ROOT_FILES.contains(&path) {
             return Err("archive root");
         }
+        let relative = path.strip_suffix('/').unwrap_or(path);
         if relative
             .split('/')
             .any(|part| part.is_empty() || INVALID.is_match(part))

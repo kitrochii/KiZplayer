@@ -1,5 +1,5 @@
 use super::*;
-use std::io::Read;
+use std::{fs, io::Read};
 use tempfile::TempDir;
 
 const LEGACY: &[&str] = &[
@@ -12,6 +12,18 @@ const LEGACY: &[&str] = &[
 ];
 const CONFIG: &str = "native/telegram-api.json";
 const MUSIC: &str = "музыка/song.wav";
+
+#[test]
+fn portable_version_is_bounded_utf8() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("portable.txt");
+    fs::write(&path, format!("{:64}", "1.7.3a")).unwrap();
+    assert_eq!(version(dir.path()).unwrap(), "1.7.3a");
+    fs::write(&path, [b' '; 65]).unwrap();
+    assert!(version(dir.path()).is_err());
+    fs::write(path, [0xff]).unwrap();
+    assert!(version(dir.path()).is_err());
+}
 
 fn fixture(version: &str) -> (TempDir, TempDir, String) {
     let dir = tempfile::tempdir().unwrap();

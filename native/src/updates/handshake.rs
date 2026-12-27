@@ -46,8 +46,7 @@ pub(super) fn start(command: &mut Command, timeout: Duration) -> io::Result<()> 
         _ => Err(io::ErrorKind::BrokenPipe.into()),
     });
     if outcome.is_err() {
-        let _ = child.kill();
-        let _ = child.wait();
+        crate::child::terminate(&mut child);
     }
     outcome
 }

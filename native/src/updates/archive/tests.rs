@@ -179,6 +179,6 @@ fn windows_portable_archive() {
         fs::read_to_string(root.join("portable.txt"))
             .unwrap()
             .trim(),
-        env!("CARGO_PKG_VERSION").replace('+', "")
+        crate::VERSION
     );
 }

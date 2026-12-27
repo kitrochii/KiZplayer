@@ -64,28 +64,26 @@ pub fn data() -> &'static Path {
     &DATA
 }
 
-fn tool_command(relative: &str, fallback: &str) -> Command {
-    let exe = root().join(relative);
-    let mut cmd = Command::new(if exe.is_file() { exe } else { fallback.into() });
+pub(crate) fn music_dir() -> &'static Path {
+    static MUSIC: LazyLock<PathBuf> = LazyLock::new(|| data().join("Music"));
+    &MUSIC
+}
+
+fn tool_command(name: &str) -> Command {
+    let name = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+    let exe = root().join("tools").join(&name);
+    let mut cmd = Command::new(if exe.is_file() { exe } else { name.into() });
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x08000000);
     cmd.env("KIZ_DATA", data());
     cmd
 }
 pub fn encoder() -> Command {
-    if cfg!(windows) {
-        tool_command("tools/ffmpeg.exe", "ffmpeg.exe")
-    } else {
-        tool_command("tools/ffmpeg", "ffmpeg")
-    }
+    tool_command("ffmpeg")
 }
 
 pub fn node() -> Command {
-    let mut cmd = if cfg!(windows) {
-        tool_command("tools/node.exe", "node.exe")
-    } else {
-        tool_command("tools/node", "node")
-    };
+    let mut cmd = tool_command("node");
     cmd.current_dir(root())
         .env_remove("NODE_OPTIONS")
         .env_remove("NODE_PATH")

@@ -1,4 +1,4 @@
-use super::{data, Track, FALLBACK};
+use super::{music_dir, track::id_byte, Track, FALLBACK};
 use std::{
     collections::HashSet,
     fs,
@@ -22,17 +22,14 @@ impl Track {
         if self.source == "file" {
             return Some(PathBuf::from(&self.id));
         }
-        self.cached_in(&data().join("Music"), FALLBACK.load(Ordering::Relaxed))
+        self.cached_in(music_dir(), FALLBACK.load(Ordering::Relaxed))
     }
 
     fn cached_in(&self, music: &Path, fallback: bool) -> Option<PathBuf> {
         if !uses_resolver(&self.source) {
             let path = match self.source.as_str() {
                 "demo" => music.join("first-light.wav"),
-                "it" | "dz" => {
-                    music.join(format!("{}-{}.preview.wav", self.source, self.safe_id()))
-                }
-                "au" => music.join(format!("au-{}.mp3", self.safe_id())),
+                "it" | "dz" | "au" => self.download_path(music, &self.safe_id()),
                 _ => music.join(format!("{}.m4a", self.safe_id())),
             };
             return path.is_file().then_some(path);
@@ -48,7 +45,15 @@ impl Track {
         read_alias(music, &self.alias_name()).filter(|path| nonempty(path))
     }
 
-    fn cache_stem(&self) -> String {
+    pub(super) fn download_path(&self, music: &Path, id: &str) -> PathBuf {
+        if self.is_preview() {
+            music.join(format!("{}-{id}.preview.wav", self.source))
+        } else {
+            music.join(format!("au-{id}.mp3"))
+        }
+    }
+
+    pub(super) fn cache_stem(&self) -> String {
         if self.source == "yt" {
             self.safe_id()
         } else {
@@ -75,9 +80,7 @@ fn nonempty(path: &Path) -> bool {
 
 fn read_alias(music: &Path, alias: &str) -> Option<PathBuf> {
     let name = fs::read_to_string(music.join(alias)).ok()?;
-    if !name
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+    if !name.bytes().all(|b| b == b'.' || id_byte(b))
         || !(name.ends_with(".mp3") || name.ends_with(".m4a"))
     {
         return None;
@@ -103,11 +106,7 @@ pub fn audio_origin(path: &Path) -> &'static str {
 
 pub(super) fn recording_id(path: &Path) -> Option<String> {
     let stem = path.file_stem()?.to_str()?;
-    if !matches!(path.extension()?.to_str()?, "mp3" | "m4a")
-        || !stem
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-    {
+    if !matches!(path.extension()?.to_str()?, "mp3" | "m4a") || !stem.bytes().all(id_byte) {
         return None;
     }
     match stem.split_once('-') {
@@ -120,7 +119,7 @@ pub(super) fn recording_id(path: &Path) -> Option<String> {
 }
 
 pub fn saved_recordings(keys: Vec<String>) -> Vec<(String, String)> {
-    read_recordings(&data().join("Music"), keys)
+    read_recordings(music_dir(), keys)
 }
 
 fn read_recordings(music: &Path, keys: Vec<String>) -> Vec<(String, String)> {
@@ -140,11 +139,7 @@ fn read_recordings(music: &Path, keys: Vec<String>) -> Vec<(String, String)> {
     keys.into_iter()
         .filter_map(|key| {
             let (source, id) = key.split_once(':')?;
-            if !uses_resolver(source)
-                || !id
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-            {
+            if !uses_resolver(source) || !id.bytes().all(id_byte) {
                 return None;
             }
             let alias = format!("{source}-{id}.alt");

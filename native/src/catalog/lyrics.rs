@@ -86,17 +86,16 @@ pub enum LyricLookup {
 }
 
 pub fn lyrics(t: &Track, mode: LyricLookup) -> Res<Lyrics> {
-    let refresh = mode == LyricLookup::Refresh;
     if t.source == "demo" {
         return Ok(crate::demo::words());
     }
-    if matches!(t.source.as_str(), "it" | "dz") {
+    if t.is_preview() {
         return Ok(Lyrics {
             source: msg::PREVIEW_NO_SYNC.into(),
             ..Default::default()
         });
     }
-    if !refresh && t.source == "file" {
+    if mode != LyricLookup::Refresh && t.source == "file" {
         for ext in ["lrc", "txt"] {
             let path = Path::new(&t.id).with_extension(ext);
             if path
@@ -110,13 +109,9 @@ pub fn lyrics(t: &Track, mode: LyricLookup) -> Res<Lyrics> {
             }
         }
     }
-    let cache = match t.source.as_str() {
-        "yt" => Some(data().join(format!("lyrics-{}.json", t.safe_id()))),
-        "sc" | "bc" | "au" | "sp" => {
-            Some(data().join(format!("lyrics-{}-{}.json", t.source, t.safe_id())))
-        }
-        _ => None,
-    };
+    let cache = t
+        .is_online()
+        .then(|| data().join(format!("lyrics-{}.json", t.cache_stem())));
     resolve(t, mode, cache.as_deref(), |previous| {
         online::lookup(t, previous, lrclib::search, youtube::requests())
     })
@@ -129,9 +124,7 @@ fn resolve(
     fetch: impl FnOnce(&str) -> Res<Value>,
 ) -> Res<Lyrics> {
     let refresh = mode == LyricLookup::Refresh;
-    let cached = cache
-        .and_then(|path| fs::read(path).ok())
-        .and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+    let cached: Option<Value> = cache.and_then(crate::storage::read_json);
     if let Some(v) = cached.as_ref().filter(|v| {
         !refresh
             && v["match_version"] == 3
@@ -145,39 +138,29 @@ fn resolve(
     if mode == LyricLookup::Offline {
         return Ok(Lyrics::default());
     }
-    let v = {
-        let previous = if refresh {
-            cached
-                .as_ref()
-                .map(|v| {
-                    if v["lines"].is_array() {
-                        "youtube"
-                    } else {
-                        v["fingerprint"].as_str().unwrap_or("")
-                    }
-                })
-                .unwrap_or("")
-        } else {
-            ""
-        };
-        match fetch(previous) {
-            Ok(mut v)
-                if v.get("source").is_some()
-                    && (previous.is_empty() || v["lrc"].is_string() || v["lines"].is_array()) =>
-            {
-                v["match_version"] = Value::from(3);
-                v["duration"] = Value::from(t.duration);
-                if let Some(path) = cache.filter(|_| t.duration > 0 || t.source == "yt") {
-                    let _ = crate::storage::json(path, &v);
-                }
-                v
-            }
-            _ if cached.is_some() && !refresh => cached.unwrap(),
-            Ok(_) if refresh => return Err(msg::NO_OTHER_LYRICS.into()),
-            other => other?,
-        }
+    let previous = match cached.as_ref().filter(|_| refresh) {
+        Some(v) if v["lines"].is_array() => "youtube",
+        Some(v) => v["fingerprint"].as_str().unwrap_or_default(),
+        None => "",
     };
-    decode(&v)
+    match fetch(previous) {
+        Ok(mut v)
+            if v.get("source").is_some()
+                && (previous.is_empty() || v["lrc"].is_string() || v["lines"].is_array()) =>
+        {
+            v["match_version"] = Value::from(3);
+            v["duration"] = Value::from(t.duration);
+            if let Some(path) = cache.filter(|_| t.duration > 0 || t.source == "yt") {
+                let _ = crate::storage::json(path, &v);
+            }
+            decode(&v)
+        }
+        Ok(_) if refresh => Err(msg::NO_OTHER_LYRICS.into()),
+        other => match cached.as_ref().filter(|_| !refresh) {
+            Some(v) => decode(v),
+            None => decode(&other?),
+        },
+    }
 }
 
 fn decode(v: &Value) -> Res<Lyrics> {

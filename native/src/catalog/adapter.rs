@@ -1,29 +1,26 @@
 use super::{media_command, Res, Track};
-use crate::lang::msg;
+use crate::{child, lang::msg};
 use serde_json::Value;
 use std::{
     io::{BufRead, BufReader, Write},
     process::{Child, Stdio},
 };
 
-const LAUNCH_ERROR: &str = msg::ADAPTER_START_ERROR;
-const NO_RESPONSE: &str = msg::ADAPTER_TIMEOUT;
+pub(super) const NO_RESPONSE: &str = msg::ADAPTER_TIMEOUT;
+
+pub(super) fn spawn(action: &str, stderr: Stdio) -> Res<Child> {
+    child::spawn_piped(media_command().args(["native/media.mjs", action]), stderr)
+        .map_err(|_| msg::ADAPTER_START_ERROR.into())
+}
 
 fn start(action: &str, data: Value, stderr: Stdio) -> Res<Child> {
-    let mut child = media_command()
-        .args(["native/media.mjs", action])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(stderr)
-        .spawn()
-        .map_err(|_| LAUNCH_ERROR)?;
+    let mut child = spawn(action, stderr)?;
     let sent = child
         .stdin
         .take()
         .is_some_and(|mut stdin| stdin.write_all(data.to_string().as_bytes()).is_ok());
     if !sent {
-        let _ = child.kill();
-        let _ = child.wait();
+        child::terminate(&mut child);
         return Err(NO_RESPONSE.into());
     }
     Ok(child)
@@ -48,11 +45,17 @@ pub(super) fn parse_output(action: &str, output: &[u8]) -> Res<Value> {
         .rsplit(|b| *b == b'\n')
         .find(|row| !row.iter().all(u8::is_ascii_whitespace))
         .ok_or(NO_RESPONSE)?;
-    let value: Value = serde_json::from_slice(last).map_err(|_| NO_RESPONSE)?;
-    let Some(code) = value["error"].as_str() else {
-        return Ok(value);
+    parse_line(action, last)?.ok_or_else(|| NO_RESPONSE.into())
+}
+
+fn parse_line(action: &str, line: &[u8]) -> Res<Option<Value>> {
+    let Ok(value) = serde_json::from_slice::<Value>(line) else {
+        return Ok(None);
     };
-    Err(service_error(action, code).into())
+    if let Some(code) = value["error"].as_str() {
+        return Err(service_error(action, code).into());
+    }
+    Ok(Some(value))
 }
 
 fn service_error(action: &str, code: &str) -> &'static str {
@@ -89,12 +92,9 @@ fn read_stream(
         {
             return Err(NO_RESPONSE.into());
         }
-        let Ok(mut value) = serde_json::from_slice::<Value>(&line) else {
+        let Some(mut value) = parse_line(action, &line)? else {
             continue;
         };
-        if let Some(code) = value["error"].as_str() {
-            return Err(service_error(action, code).into());
-        }
         if let Some(rows) = value.get_mut("partial") {
             if let Ok(rows) = serde_json::from_value(rows.take()) {
                 partial(rows);
@@ -215,5 +215,9 @@ mod tests {
             msg::YOUTUBE_TIMEOUT
         );
         assert_eq!(parse_output("search", b"").unwrap_err(), NO_RESPONSE);
+        assert_eq!(
+            parse_output("search", b"[]\ninvalid").unwrap_err(),
+            NO_RESPONSE
+        );
     }
 }

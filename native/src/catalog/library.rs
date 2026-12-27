@@ -1,12 +1,11 @@
 use super::{
     audio_cache::{recording_id, uses_resolver},
-    data, Track, ALL,
+    data, music_dir, Track, ALL,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashMap},
-    fs,
     path::{Path, PathBuf},
 };
 
@@ -150,6 +149,12 @@ impl Default for Library {
 }
 
 impl Library {
+    pub(crate) fn tracks(&self) -> impl Iterator<Item = &Track> {
+        self.liked
+            .iter()
+            .chain(self.lists.iter().flat_map(|list| &list.tracks))
+    }
+
     pub fn recording(&self, t: &Track) -> String {
         if matches!(t.source.as_str(), "yt" | "sc" | "bc")
             && self.replacements.values().any(|chosen| chosen.same(t))
@@ -160,7 +165,7 @@ impl Library {
     }
 
     pub fn remember_audio(&mut self, t: &Track, path: &Path) -> bool {
-        if !uses_resolver(&t.source) || path.parent() != Some(data().join("Music").as_path()) {
+        if !uses_resolver(&t.source) || path.parent() != Some(music_dir()) {
             return false;
         }
         let Some(target) = recording_id(path) else {
@@ -190,25 +195,20 @@ impl Library {
 
     pub fn remember(&mut self, original: &Track, chosen: Track) {
         let key = original.key();
-        if chosen.source == "file" && !matches!(original.source.as_str(), "file" | "win" | "demo") {
+        if chosen.source == "file" && !original.is_local() {
             self.local_choices.insert(key, chosen);
             return;
         }
         self.local_choices.remove(&key);
-        let online =
-            |source: &str| matches!(source, "yt" | "sp" | "sc" | "bc" | "au" | "it" | "dz");
         if original.same(&chosen) {
             self.replacements.remove(&key);
-        } else if online(&original.source) && online(&chosen.source) {
+        } else if original.is_online() && chosen.is_online() {
             self.replacements.insert(key, chosen);
         }
     }
 
     pub fn read() -> Self {
-        fs::read(data().join("native.json"))
-            .ok()
-            .and_then(|s| serde_json::from_slice(&s).ok())
-            .unwrap_or_default()
+        crate::storage::read_json(data().join("native.json")).unwrap_or_default()
     }
 
     pub fn save(&self) -> std::io::Result<()> {

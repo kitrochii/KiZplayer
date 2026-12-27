@@ -5,6 +5,7 @@ mod download;
 pub(crate) mod http;
 mod library;
 mod lyrics;
+mod previews;
 mod proxy;
 mod runtime;
 mod search;
@@ -23,10 +24,12 @@ pub use download::download;
 use http::get;
 pub use library::{CustomTheme, Library, List, Repeat};
 pub use lyrics::{lyric_search, lyrics, LyricChoice, LyricLookup, Lyrics};
+pub(crate) use runtime::music_dir;
 pub use runtime::{data, encoder, media_command, node, root};
 #[cfg(test)]
 pub use search::search;
 pub use search::{interactive_search, suggestions, ALL, SOURCES};
+pub(crate) use track::{is_audio_extension, valid_slug, valid_spotify_id};
 pub use track::{Track, AUDIO_EXTENSIONS};
 
 use serde_json::Value;

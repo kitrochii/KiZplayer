@@ -2,7 +2,7 @@ use super::{Action, Services, Task, LINK_ERROR};
 use crate::lang::msg;
 use crate::{
     app::{App, Page},
-    catalog::{data, Library, List, Res, Track},
+    catalog::{data, uses_resolver, Library, List, Res, Track},
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -20,18 +20,12 @@ pub(super) fn linked() -> bool {
 }
 
 fn catalog_tracks(l: &Library) -> impl Iterator<Item = &Track> {
-    l.liked
-        .iter()
-        .chain(l.lists.iter().flat_map(|list| &list.tracks))
-        .chain(l.replacements.values())
+    l.tracks().chain(l.replacements.values())
 }
 
 pub(super) fn snapshot(l: &Library) -> Value {
     fn online(tracks: &[Track]) -> Vec<&Track> {
-        tracks
-            .iter()
-            .filter(|t| !matches!(t.source.as_str(), "file" | "win"))
-            .collect()
+        tracks.iter().filter(|t| !t.is_device_only()).collect()
     }
     let mut doc = json!({"liked": online(&l.liked)});
     doc["lists"] = Value::Array(
@@ -45,12 +39,15 @@ pub(super) fn snapshot(l: &Library) -> Value {
     }
     if !l.recordings.is_empty() {
         let mut recordings = serde_json::Map::new();
-        for t in
-            catalog_tracks(l).filter(|t| matches!(t.source.as_str(), "yt" | "sc" | "bc" | "sp"))
-        {
+        for t in catalog_tracks(l).filter(|t| uses_resolver(&t.source)) {
             let key = t.key();
             if let Some(id) = l.recordings.get(&key) {
-                recordings.insert(key, Value::String(id.clone()));
+                recordings
+                    .entry(key)
+                    .or_insert_with(|| Value::String(id.clone()));
+                if recordings.len() == l.recordings.len() {
+                    break;
+                }
             }
         }
         if !recordings.is_empty() {
@@ -61,14 +58,14 @@ pub(super) fn snapshot(l: &Library) -> Value {
 }
 
 fn restore_files(from: &[Track], to: &mut Vec<Track>) {
-    let count = from.iter().filter(|t| t.source == "file").count();
+    let count = from.iter().filter(|t| t.is_device_only()).count();
     if count == 0 {
         return;
     }
     let mut online = std::mem::take(to).into_iter();
     to.reserve(online.len() + count);
     for track in from {
-        if track.source == "file" {
+        if track.is_device_only() {
             to.push(track.clone());
         } else if let Some(next) = online.next() {
             to.push(next);
@@ -128,13 +125,14 @@ fn apply_if_changed(
     let mut incoming = Incoming::deserialize(result).map_err(|_| msg::SYNC_ERROR)?;
     restore_files(&l.liked, &mut incoming.liked);
     restore_lists(&l.lists, &mut incoming.lists);
-    if !l.recordings.is_empty() {
-        let mut recordings = l.recordings.clone();
-        for t in catalog_tracks(l) {
-            recordings.remove(&t.key());
+    let sent_recordings = &sent["recordings"];
+    for (key, id) in &l.recordings {
+        if sent_recordings.get(key).is_none() {
+            incoming
+                .recordings
+                .entry(key.clone())
+                .or_insert_with(|| id.clone());
         }
-        recordings.append(&mut incoming.recordings);
-        incoming.recordings = recordings;
     }
     let mut swap = |l: &mut Library| {
         std::mem::swap(&mut l.recordings, &mut incoming.recordings);

@@ -1,4 +1,7 @@
-use super::{work, EXE, PAYLOAD};
+use super::{
+    archive::{REQUIRED, ROOT_DIRS, ROOT_FILES},
+    work, EXE, PAYLOAD,
+};
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -7,15 +10,6 @@ use std::{
 };
 
 const CONFIG: &str = "native/telegram-api.json";
-const FILES: &[&str] = &[
-    "native",
-    "tools",
-    "KiZplayer-DX12.cmd",
-    "NOTICE.txt",
-    "RELEASE.md",
-    "portable.txt",
-    EXE,
-];
 
 fn rename(from: &Path, to: &Path) -> io::Result<()> {
     let mut retries = 9;
@@ -76,11 +70,9 @@ impl Moves {
                 self.move_to(path, previous.join(name))?;
             }
         }
-        for &name in FILES {
+        for &name in ROOT_DIRS.iter().chain(ROOT_FILES) {
             let incoming = staged.join(name);
-            if !matches!(name, "native" | "tools" | "portable.txt" | EXE)
-                && work::missing(&incoming)
-            {
+            if !ROOT_DIRS.contains(&name) && !REQUIRED.contains(&name) && work::missing(&incoming) {
                 continue;
             }
             let target = root.join(name);

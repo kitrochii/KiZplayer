@@ -4,6 +4,24 @@ use std::path::{Path, PathBuf};
 
 pub const AUDIO_EXTENSIONS: &[&str] = &["mp3", "flac", "wav", "ogg", "m4a", "aac"];
 
+pub(crate) fn is_audio_extension(extension: &str) -> bool {
+    AUDIO_EXTENSIONS
+        .iter()
+        .any(|e| extension.eq_ignore_ascii_case(e))
+}
+
+pub(super) fn id_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')
+}
+
+pub(crate) fn valid_slug(id: &str) -> bool {
+    !id.is_empty() && id.bytes().all(id_byte)
+}
+
+pub(crate) fn valid_spotify_id(id: &str) -> bool {
+    id.len() == 22 && id.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
 #[derive(Default, Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 #[serde(default)]
 pub struct Track {
@@ -17,6 +35,22 @@ pub struct Track {
 }
 
 impl Track {
+    pub(crate) fn is_device_only(&self) -> bool {
+        matches!(self.source.as_str(), "file" | "win")
+    }
+
+    pub(crate) fn is_local(&self) -> bool {
+        self.is_device_only() || self.source == "demo"
+    }
+
+    pub(crate) fn is_preview(&self) -> bool {
+        matches!(self.source.as_str(), "it" | "dz")
+    }
+
+    pub(crate) fn is_online(&self) -> bool {
+        super::uses_resolver(&self.source) || self.source == "au" || self.is_preview()
+    }
+
     pub fn link(&self) -> Option<String> {
         let id = self.safe_id();
         Some(match self.source.as_str() {
@@ -36,7 +70,7 @@ impl Track {
     }
 
     pub fn key(&self) -> String {
-        format!("{}:{}", self.source, self.id)
+        [self.source.as_str(), ":", self.id.as_str()].concat()
     }
 
     pub fn same(&self, t: &Self) -> bool {
@@ -111,9 +145,10 @@ impl Track {
 
     pub fn safe_id(&self) -> String {
         self.id
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+            .bytes()
+            .filter(|&b| id_byte(b))
             .take(64)
+            .map(char::from)
             .collect()
     }
 }

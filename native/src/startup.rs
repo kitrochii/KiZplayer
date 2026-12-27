@@ -36,8 +36,8 @@ pub fn init() -> bool {
         let _ = fs::write(catalog::data().join("startup.log"), "");
     }
     log(&format!(
-        "KiZplayer {} / Windows x64 / {}",
-        env!("CARGO_PKG_VERSION").replace('+', ""),
+        "{} / Windows x64 / {}",
+        crate::APP_TITLE,
         if dx12 { "DirectX 12" } else { "OpenGL" }
     ));
     dx12

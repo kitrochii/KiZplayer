@@ -11,8 +11,6 @@ const TAG: &str = concat!(
 );
 
 pub(super) fn clean_title(title: &str) -> String {
-    static EXTENSION: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?i)\.(?:mp3|wav|flac|m4a|ogg|aac)$").unwrap());
     static WRAPPED: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(&format!(r"(?i)[\[(]\s*(?:{TAG})\s*[\])]")).unwrap());
     static SUFFIX: LazyLock<Regex> = LazyLock::new(|| {
@@ -21,8 +19,12 @@ pub(super) fn clean_title(title: &str) -> String {
         ))
         .unwrap()
     });
-    let name = EXTENSION.replace(title.trim(), "");
-    let name = WRAPPED.replace_all(&name, " ");
+    let title = title.trim();
+    let name = title
+        .rsplit_once('.')
+        .filter(|(_, ext)| crate::catalog::is_audio_extension(ext))
+        .map_or(title, |(name, _)| name);
+    let name = WRAPPED.replace_all(name, " ");
     let name = SUFFIX.replace(name.trim(), "");
     name.trim_matches(|c: char| c.is_whitespace() || matches!(c, '«' | '»' | '"' | '“' | '”'))
         .split_whitespace()
@@ -171,6 +173,20 @@ impl Matcher {
             }
             return 0;
         }
+        self.artist_rank(artist, aligned)
+    }
+
+    pub fn best_exact(matchers: &[Self], title: &str, artist: &str, aligned: bool) -> u8 {
+        let name = key(&clean_title(title));
+        matchers
+            .iter()
+            .filter(|m| !m.title.is_empty() && m.title == name)
+            .map(|m| m.artist_rank(artist, aligned))
+            .max()
+            .unwrap_or_default()
+    }
+
+    fn artist_rank(&self, artist: &str, aligned: bool) -> u8 {
         let Some(owner) = &self.artist else {
             return 1;
         };

@@ -95,10 +95,12 @@ fn catalog_fallback_ranks_candidates_and_never_retries_the_original_video() {
                 2 => json!([
                     item("abcdefghijk", "Номер", "Группа", 180),
                     item("live", "Номер (Live)", "Группа", 180),
+                    item("partial", "Номер — Группа", "Группа", 180),
                     item("other", "Номер", "Гость", 180),
                     item("long", "Номер", "Группа", 190),
                     item("short", "Номер", "Группа", 178),
-                    item("correct", "Номер", "Группа", 180)
+                    item("correct", "Номер", "Группа", 180),
+                    item("tie", "Номер", "Группа", 180)
                 ]),
                 3 => json!({"source":"YouTube Music","lines":[[2,"match"]]}),
                 _ => panic!(),

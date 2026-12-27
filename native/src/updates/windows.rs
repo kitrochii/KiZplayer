@@ -4,11 +4,12 @@ mod replace;
 mod tests;
 
 use super::{archive, handshake, release, work, PAYLOAD};
+use archive::EXE;
 use player::Player;
 use std::{
     env,
     ffi::OsString,
-    fs::{self, File},
+    fs::File,
     io::{self, Write},
     os::windows::{fs::OpenOptionsExt, process::CommandExt},
     path::{Path, PathBuf},
@@ -22,7 +23,6 @@ use windows_sys::Win32::{
 
 const APPLY: &str = "--apply-update";
 const HELPER: &str = "KiZplayer-update.exe";
-const EXE: &str = "KiZplayer.exe";
 
 fn graphics(command: &mut Command) {
     if env::args_os().any(|arg| arg == "--dx12") {
@@ -71,11 +71,9 @@ pub(super) fn launch(
 }
 
 fn version(dir: &Path) -> Result<String, &'static str> {
-    let path = dir.join("portable.txt");
-    if path.metadata().map_err(|_| "version")?.len() > 64 {
-        return Err("version");
-    }
-    fs::read_to_string(path)
+    let file = File::open(dir.join("portable.txt")).map_err(|_| "version")?;
+    let bytes = crate::storage::read_limited(file, 64).map_err(|_| "version")?;
+    std::str::from_utf8(&bytes)
         .map(|s| s.trim().to_owned())
         .map_err(|_| "version")
 }

@@ -1,5 +1,8 @@
 use crate::{
-    catalog::{adapter::parse_output, media_command, Res},
+    catalog::{
+        adapter::{self, NO_RESPONSE},
+        Res,
+    },
     lang::msg,
 };
 use serde_json::Value;
@@ -11,7 +14,6 @@ use std::{
 };
 
 const ACTION: &str = "youtube-lyrics";
-const NO_RESPONSE: &str = msg::ADAPTER_TIMEOUT;
 const MAX_REPLY: u64 = 8 * 1024 * 1024;
 
 struct Session {
@@ -30,18 +32,12 @@ fn exchange(input: &mut impl Write, output: &mut impl BufRead, value: &Value) ->
     if !line.ends_with(b"\n") {
         return Err(NO_RESPONSE.into());
     }
-    parse_output(ACTION, &line)
+    adapter::parse_output(ACTION, &line)
 }
 
 impl Session {
     fn start() -> Res<Self> {
-        let mut child = media_command()
-            .args(["native/media.mjs", ACTION])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|_| msg::ADAPTER_START_ERROR)?;
+        let mut child = adapter::spawn(ACTION, Stdio::null())?;
         let mut stdin = child.stdin.take().ok_or(NO_RESPONSE)?;
         let mut stdout = BufReader::new(child.stdout.take().ok_or(NO_RESPONSE)?);
         let (input, requests) = mpsc::channel();
@@ -75,11 +71,7 @@ impl Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
-        if self.child.kill().is_ok() {
-            let _ = self.child.wait();
-        } else {
-            let _ = self.child.try_wait();
-        }
+        crate::child::terminate(&mut self.child);
     }
 }
 

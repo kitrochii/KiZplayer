@@ -1,7 +1,9 @@
 #![windows_subsystem = "windows"]
 mod app;
+mod background;
 mod browser;
 mod catalog;
+mod child;
 mod demo;
 mod equalizer;
 mod lang;
@@ -16,6 +18,9 @@ mod tray;
 mod ui;
 mod updates;
 use eframe::egui;
+
+const VERSION: &str = env!("KIZPLAYER_VERSION");
+const APP_TITLE: &str = concat!("KiZplayer ", env!("KIZPLAYER_VERSION"));
 
 fn logo() -> image::RgbaImage {
     let ico = include_bytes!("../../player.ico");

@@ -1,10 +1,15 @@
-use super::{artwork_bytes, artwork_link};
-use crate::catalog::{data, get, val, Track};
+use super::{artwork_bytes, artwork_link, cache_path};
+use crate::catalog::{get, previews, val, valid_spotify_id, Track};
 use serde_json::Value;
-use std::{fs, path::PathBuf, time::Duration};
+use std::{fs, time::Duration};
 
-fn cache_path(t: &Track) -> PathBuf {
-    data().join(format!("cover-sp-hd-{}", t.safe_id()))
+fn metadata(request: ureq::Request) -> Option<Value> {
+    request
+        .timeout(Duration::from_secs(6))
+        .call()
+        .ok()?
+        .into_json()
+        .ok()
 }
 
 pub(super) fn public_url(t: &Track) -> Option<String> {
@@ -53,15 +58,9 @@ fn album_art(t: &Track) -> Option<String> {
     if a.is_empty() || b.is_empty() {
         return None;
     }
-    let data: Value = get("https://itunes.apple.com/search")
-        .query("term", &format!("{artist} {title}"))
-        .query("entity", "song")
-        .query("limit", "12")
-        .timeout(Duration::from_secs(6))
-        .call()
-        .ok()?
-        .into_json()
-        .ok()?;
+    let data = metadata(previews::apple_songs(&format!("{artist} {title}")).query("limit", "12"))?;
+    let featured = format!("{b}feat");
+    let full_artist = (a.chars().count() >= 3).then(|| norm(&t.artist));
     data["results"]
         .as_array()?
         .iter()
@@ -69,21 +68,19 @@ fn album_art(t: &Track) -> Option<String> {
             let name = norm(s["trackName"].as_str()?);
             let who = norm(s["artistName"].as_str()?);
             let delta = (s["trackTimeMillis"].as_u64()? / 1000).abs_diff(t.duration);
-            if !(name == b || name.starts_with(&format!("{b}feat")))
+            if !(name == b || name.starts_with(&featured))
                 || !(who == a
-                    || (a.chars().count() >= 3
-                        && who.starts_with(&a)
-                        && norm(&t.artist).contains(&who)))
+                    || (who.starts_with(&a)
+                        && full_artist.as_ref().is_some_and(|s| s.contains(&who))))
                 || (t.duration > 0 && delta > 12)
             {
                 return None;
             }
             let url = s["artworkUrl100"].as_str()?;
-            url.starts_with("https://")
-                .then(|| (delta, url.replace("100x100bb", "600x600bb")))
+            url.starts_with("https://").then_some((delta, url))
         })
         .min_by_key(|v| v.0)
-        .map(|v| v.1)
+        .map(|(_, url)| url.replace("100x100bb", "600x600bb"))
 }
 
 pub fn warm_art(tracks: &[Track]) {
@@ -93,7 +90,7 @@ pub fn warm_art(tracks: &[Track]) {
         let (tx, rx) = mpsc::channel::<Track>();
         std::thread::spawn(move || {
             for t in rx {
-                if cache_path(&t).is_file() {
+                if cache_path(&t, "sp-hd").is_file() {
                     continue;
                 }
                 let _ = cover(&t);
@@ -111,23 +108,19 @@ pub fn warm_art(tracks: &[Track]) {
 }
 
 fn spotify_url(t: &Track) -> String {
-    let mut url = t.image.clone();
-    if url.is_empty() && t.id.len() == 22 && t.id.bytes().all(|v| v.is_ascii_alphanumeric()) {
-        if let Ok(response) = get("https://open.spotify.com/oembed")
-            .query("url", &format!("https://open.spotify.com/track/{}", t.id))
-            .timeout(Duration::from_secs(6))
-            .call()
-        {
-            if let Ok(info) = response.into_json::<Value>() {
-                url = val(&info["thumbnail_url"]);
-            }
-        }
+    if !t.image.is_empty() || !valid_spotify_id(&t.id) {
+        return t.image.clone();
     }
-    url
+    metadata(
+        get("https://open.spotify.com/oembed")
+            .query("url", &format!("https://open.spotify.com/track/{}", t.id)),
+    )
+    .map(|info| val(&info["thumbnail_url"]))
+    .unwrap_or_default()
 }
 
 pub(super) fn cover(t: &Track) -> Option<Vec<u8>> {
-    let path = cache_path(t);
+    let path = cache_path(t, "sp-hd");
     if let Some(bytes) = fs::read(&path)
         .ok()
         .filter(|b| image::guess_format(b).is_ok())
@@ -148,15 +141,13 @@ pub(super) fn cover(t: &Track) -> Option<Vec<u8>> {
         let _ = crate::storage::bytes(&path, &bytes);
         return Some(bytes);
     }
-    fs::read(data().join(format!("cover-sp-{}", t.safe_id())))
-        .ok()
-        .or_else(|| {
-            if url.starts_with("https://") {
-                artwork_bytes(&url)
-            } else {
-                None
-            }
-        })
+    fs::read(cache_path(t, "sp")).ok().or_else(|| {
+        if url.starts_with("https://") {
+            artwork_bytes(&url)
+        } else {
+            None
+        }
+    })
 }
 
 #[test]
