@@ -113,7 +113,7 @@ impl Track {
             "bc" => "Bandcamp",
             "dz" => msg::DEEZER_PREVIEW,
             "it" => msg::ITUNES_PREVIEW,
-            "demo" => "KiZplayer",
+            "demo" => crate::APP_NAME,
             _ => msg::ON_DEVICE,
         }
     }
@@ -122,7 +122,7 @@ impl Track {
         Self {
             id: "first-light".into(),
             title: "First Light".into(),
-            artist: "KiZplayer".into(),
+            artist: crate::APP_NAME.into(),
             source: "demo".into(),
             duration: 24,
             ..Default::default()

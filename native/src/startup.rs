@@ -101,7 +101,7 @@ pub fn failed(dx12: bool, reason: &str) {
         MessageBoxW(
             std::ptr::null_mut(),
             wide.as_ptr(),
-            windows_sys::w!("KiZplayer"),
+            windows_sys::w!("KiZPlayer NEO"),
             MB_ICONERROR | MB_OK,
         );
     }

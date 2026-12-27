@@ -1,6 +1,6 @@
 key,ru,en
 BROWSER_AUDIO,Звук в браузере,Browser audio
-BROWSER_EXTENSION_HINT,"Если вкладка не переключилась, включите расширение KiZplayer и повторите запуск из плеера.","If this tab stays open, enable the KiZplayer extension and retry from the player."
+BROWSER_EXTENSION_HINT,"Если вкладка не переключилась, включите расширение KiZPlayer NEO и повторите запуск из плеера.","If this tab stays open, enable the KiZPlayer NEO extension and retry from the player."
 BROWSER_LOGIN,Вход через браузер,Browser sign-in
 CHOOSE_TAB_TRACK,Выберите трек YouTube Music или SoundCloud со ссылкой на сайт.,Select a YouTube Music or SoundCloud track with a website link.
 CHROME_INSTRUCTIONS,"Chrome, Edge, Brave: включите режим разработчика в расширениях → «Загрузить распакованное» → вставьте путь к папке (Ctrl+V).","Chrome, Edge, Brave: enable Developer mode in Extensions → Load unpacked → paste the folder path (Ctrl+V)."
@@ -15,7 +15,7 @@ STOP_TAB,Остановить вкладку,Stop tab playback
 TAB_CONTROLS,Управление вкладкой · бета,Tab playback · beta
 TAB_DESCRIPTION,"Звук играет на сайте. Расширение передаёт команды и позицию, без паролей и cookies. Кэш, эквалайзер и MP4 для вкладки недоступны.","Audio plays on the site. The extension sends controls and position, not passwords or cookies. Cache, EQ and MP4 are unavailable for tabs."
 TAB_LOST,Связь с вкладкой прервана,Tab disconnected
-TAB_NO_EXTENSION,Нет связи с расширением KiZplayer,KiZplayer extension did not connect
+TAB_NO_EXTENSION,Нет связи с расширением KiZPlayer NEO,KiZPlayer NEO extension did not connect
 TAB_ON_ERROR,Открывать вкладку при ошибке загрузки,Open a tab if the download fails
 TAB_PLAY_ERROR,Сайт не начал воспроизведение. Проверьте вход и нажмите ▶ во вкладке.,Playback did not start. Check sign-in and press ▶ in the tab.
 TAB_PLAY_HINT,"Если звук не начался, нажмите ▶ во вкладке сайта","If playback does not start, press ▶ in the website tab"

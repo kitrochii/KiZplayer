@@ -7,9 +7,16 @@ impl App {
             ui.painter()
                 .text(p, Align2::LEFT_CENTER, text, face(size, true), color)
         };
-        let mark = word(p, "KiZ", 23., self.accent());
-        word(mark.right_center(), "player", 22., fg(ui));
-        if hit(ui, rect(p.x, p.y - 17., 98., 34.))
+        let size = if narrow { 18. } else { 22. };
+        let mark = word(p, "KiZ", size + 1., self.accent());
+        let player = word(mark.right_center(), "Player", size, fg(ui));
+        let neo = word(
+            player.right_center() + vec2(6., 0.),
+            "NEO",
+            size - 4.,
+            self.accent(),
+        );
+        if hit(ui, rect(p.x, p.y - 17., neo.right() - p.x, 34.))
             .on_hover_text(crate::APP_TITLE)
             .clicked()
         {
@@ -77,7 +84,7 @@ impl App {
         let project = ui.painter().text(
             pos2(x, y + 36.),
             Align2::CENTER_CENTER,
-            "KiZplayer · GitHub",
+            concat!(env!("KIZPLAYER_NAME"), " · GitHub"),
             face(11.5, false),
             a,
         );

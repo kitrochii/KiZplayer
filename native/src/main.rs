@@ -20,7 +20,8 @@ mod updates;
 use eframe::egui;
 
 const VERSION: &str = env!("KIZPLAYER_VERSION");
-const APP_TITLE: &str = concat!("KiZplayer ", env!("KIZPLAYER_VERSION"));
+const APP_NAME: &str = env!("KIZPLAYER_NAME");
+const APP_TITLE: &str = concat!(env!("KIZPLAYER_NAME"), " ", env!("KIZPLAYER_VERSION"));
 
 fn logo() -> image::RgbaImage {
     let ico = include_bytes!("../../player.ico");
@@ -45,7 +46,7 @@ fn main() {
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Glow,
         viewport: egui::ViewportBuilder::default()
-            .with_title("KiZplayer")
+            .with_title(APP_TITLE)
             .with_inner_size([1110., 815.])
             .with_min_inner_size([500., 540.])
             .with_icon(egui::IconData {
@@ -59,7 +60,7 @@ fn main() {
     #[cfg(windows)]
     let options = startup::renderer(options, dx12);
     if let Err(err) = eframe::run_native(
-        "KiZplayer",
+        APP_NAME,
         options,
         Box::new(|cc| {
             ui::theme(&cc.egui_ctx);

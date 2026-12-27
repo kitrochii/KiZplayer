@@ -178,7 +178,7 @@ mod tests {
         assert_eq!(local_paused["state"], "Paused 00:00 / 00:00 · Local file");
         assert_eq!(local.display_artist(), msg::LOCAL_FILE);
         assert_eq!(english["buttons"][0]["label"], "Open track");
-        assert_eq!(english["buttons"][1]["label"], "KiZplayer on GitHub");
+        assert_eq!(english["buttons"][1]["label"], "KiZPlayer NEO on GitHub");
         assert!(english["state"].as_str().unwrap().starts_with("Paused "));
         assert_eq!(
             activity(&t, None, true, 53., 107., 100000)["buttons"][1]["label"],

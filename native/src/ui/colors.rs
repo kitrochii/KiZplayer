@@ -285,7 +285,7 @@ impl App {
                                 c.accent,
                             );
                         }
-                        ui.colored_label(c.accent, RichText::new("KiZplayer").monospace());
+                        ui.colored_label(c.accent, RichText::new(crate::APP_NAME).monospace());
                     });
                     ui.colored_label(c.text, self.current.display_title());
                 });

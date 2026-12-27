@@ -3,9 +3,9 @@ use serde_json::json;
 
 fn fixture(windows: bool) -> Value {
     let name = if windows {
-        "KiZplayer-1.5.10-windows-x64.zip"
+        "KiZPlayer-NEO-1.5.10-windows-x64.zip"
     } else {
-        "KiZplayer-x86_64.AppImage"
+        "KiZPlayer-NEO-1.5.10-linux-x86_64.AppImage"
     };
     json!({
         "tag_name":"v1.5.10", "draft":false, "prerelease":false,

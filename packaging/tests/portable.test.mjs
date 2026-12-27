@@ -21,13 +21,13 @@ function fixture(t) {
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const dist = join(root, 'dist');
   const work = join(dist, 'stage');
-  const app = join(work, 'KiZplayer');
-  const old = join(dist, 'KiZplayer');
+  const app = join(work, 'KiZPlayer-NEO');
+  const old = join(dist, 'KiZPlayer-NEO');
   put(root, 'native/Cargo.toml', '[package]\nversion = "1.7.3+a"\n');
   put(root, 'packaging/NOTICE.txt');
-  put(root, 'packaging/KiZplayer-DX12.cmd', 'one\ntwo\r\n');
+  put(root, 'packaging/KiZPlayer-NEO-DX12.cmd', 'one\ntwo\r\n');
   put(root, 'RELEASE.md');
-  const exe = put(root, 'KiZplayer.exe', 'MZ test');
+  const exe = put(root, 'KiZPlayer-NEO.exe', 'MZ test');
   for (const name of [
     'tools/node.exe', 'tools/ffmpeg.exe', 'native/update.mjs', 'native/import/spotify/archive.mjs',
     'native/media.mjs', 'native/services.mjs',
@@ -49,15 +49,15 @@ test('ZIP распаковывается, повторная сборка уда
   put(old, config, 'existing');
   put(old, 'file.txt', 'user');
   const zip = await createWindowsZip(root, work, exe, true);
-  assert.equal(zip, join(dist, 'KiZplayer-1.7.3a-windows-x64.zip'));
+  assert.equal(zip, join(dist, 'KiZPlayer-NEO-1.7.3a-windows-x64.zip'));
   const hash = await sha256(zip);
   assert.equal(readFileSync(join(dist, 'SHA256SUMS.txt'), 'ascii'),
-    hash + '  KiZplayer-1.7.3a-windows-x64.zip\n');
+    hash + '  KiZPlayer-NEO-1.7.3a-windows-x64.zip\n');
   const unpack = join(root, 'unpack');
   mkdirSync(unpack);
-  const staged = await extract(zip, unpack, 'KiZplayer');
+  const staged = await extract(zip, unpack, 'KiZPlayer-NEO');
   assert.equal(readFileSync(join(staged, 'portable.txt'), 'ascii'), '1.7.3a');
-  assert.equal(readFileSync(join(staged, 'KiZplayer-DX12.cmd'), 'ascii'), 'one\r\ntwo\r\n');
+  assert.equal(readFileSync(join(staged, 'KiZPlayer-NEO-DX12.cmd'), 'ascii'), 'one\r\ntwo\r\n');
   assert.equal(readFileSync(join(old, config), 'utf8'), 'existing');
   assert.equal(readFileSync(join(old, 'file.txt'), 'utf8'), 'user');
   assert.ok(!existsSync(join(staged, config)));
@@ -76,19 +76,19 @@ test('конфигурация сборки имеет приоритет и в�
   const zip = await createWindowsZip(root, work, exe, true);
   const unpack = join(root, 'unpack');
   mkdirSync(unpack);
-  const staged = await extract(zip, unpack, 'KiZplayer');
+  const staged = await extract(zip, unpack, 'KiZPlayer-NEO');
   assert.equal(readFileSync(join(staged, config), 'utf8'), 'supplied');
   assert.equal(readFileSync(join(old, config), 'utf8'), 'supplied');
 });
 
 test('неполный пакет или динамический MSVC не затрагивают предыдущую сборку', async t => {
   const { root, work, old, app, exe } = fixture(t);
-  put(old, 'KiZplayer.exe', 'previous');
+  put(old, 'KiZPlayer-NEO.exe', 'previous');
   writeFileSync(exe, 'MZ VCRUNTIME140_1.dll\0');
   await assert.rejects(createWindowsZip(root, work, exe, true), /MSVC/);
   writeFileSync(exe, 'MZ test');
   writeFileSync(join(app, 'native/update.mjs'), '');
   await assert.rejects(createWindowsZip(root, work, exe, true), /update\.mjs/);
-  assert.deepEqual(readdirSync(old), ['KiZplayer.exe']);
-  assert.equal(readFileSync(join(old, 'KiZplayer.exe'), 'utf8'), 'previous');
+  assert.deepEqual(readdirSync(old), ['KiZPlayer-NEO.exe']);
+  assert.equal(readFileSync(join(old, 'KiZPlayer-NEO.exe'), 'utf8'), 'previous');
 });

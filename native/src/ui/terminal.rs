@@ -221,7 +221,7 @@ impl App {
         ui.painter().text(
             info.center_bottom() - vec2(0., ts * 0.8),
             Align2::CENTER_CENTER,
-            "KiZplayer",
+            crate::APP_NAME,
             mono(ts, true),
             a,
         );

@@ -37,10 +37,12 @@ jobs:
         run: >-
           cargo test --locked --release --manifest-path native/Cargo.toml --
           --ignored oversized_media_request youtube_lyrics_channel render_mp4 preview_wav_is_seekable_and_replaces_the_destination
-      - run: bash packaging/linux.sh
+      - run: |
+          bash packaging/linux.sh
+          image=(dist/KiZPlayer-NEO-*-linux-x86_64.AppImage)
+          test "${#image[@]}" = 1 && test -f "${image[0]}"
+          echo "KIZ_TEST_APPIMAGE=$GITHUB_WORKSPACE/${image[0]}" >> "$GITHUB_ENV"
       - name: Verify AppImage replacement before launch
-        env:
-          KIZ_TEST_APPIMAGE: ${{ github.workspace }}/dist/KiZplayer-x86_64.AppImage
         run: >-
           cargo test --locked --release --manifest-path native/Cargo.toml --
           --ignored --exact updates::image::tests::replaces_built_appimage
@@ -56,9 +58,9 @@ jobs:
           dbus-run-session -- xvfb-run -a bash -ec '
             export LIBGL_ALWAYS_SOFTWARE=1 XDG_DATA_HOME="$RUNNER_TEMP/data"
             openbox &
-            ./dist/KiZplayer-x86_64.AppImage --appimage-extract-and-run --after-update > "$RUNNER_TEMP/ready" &
+            "$KIZ_TEST_APPIMAGE" --appimage-extract-and-run --after-update > "$RUNNER_TEMP/ready" &
             app=$!
-            if ! timeout 25 xdotool search --sync --onlyvisible --name "KiZplayer"; then
+            if ! timeout 25 xdotool search --sync --onlyvisible --name "KiZPlayer NEO"; then
               xwininfo -root -tree
               cat "$XDG_DATA_HOME"/KiZplayer/*.log || true
               exit 1
@@ -72,6 +74,7 @@ jobs:
           '
       - uses: actions/upload-artifact@v4
         with:
-          name: KiZplayer-linux
-          path: dist/KiZplayer-x86_64.AppImage
+          name: KiZPlayer-NEO-linux
+          path: dist/KiZPlayer-NEO-*-linux-x86_64.AppImage
+          if-no-files-found: error
           compression-level: 0

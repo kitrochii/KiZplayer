@@ -20,7 +20,7 @@ try {
     & cargo.exe @CargoArgs
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
     if ($CargoArgs[0] -eq 'build' -and $CargoArgs -contains '--release') {
-        Copy-Item -LiteralPath "$env:CARGO_TARGET_DIR\release\kizplayer.exe" -Destination '..\KiZplayer.exe' -Force
+        Copy-Item -LiteralPath "$env:CARGO_TARGET_DIR\release\kizplayer.exe" -Destination '..\KiZPlayer-NEO.exe' -Force
     }
 } finally {
     Pop-Location

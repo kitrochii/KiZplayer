@@ -55,12 +55,13 @@ fn asset(release: &Value, current: &str, windows: bool) -> Result<Option<Asset>,
     if !newer(tag, current)? {
         return Ok(None);
     }
-    let name = if windows {
-        let version = tag.strip_prefix('v').unwrap_or(tag);
-        format!("KiZplayer-{version}-windows-x64.zip")
+    let version = tag.strip_prefix('v').unwrap_or(tag);
+    let suffix = if windows {
+        "windows-x64.zip"
     } else {
-        "KiZplayer-x86_64.AppImage".to_string()
+        "linux-x86_64.AppImage"
     };
+    let name = format!("KiZPlayer-NEO-{version}-{suffix}");
     let file = release["assets"]
         .as_array()
         .and_then(|files| files.iter().find(|file| file["name"] == name))

@@ -97,7 +97,7 @@ impl<'a> Renderer<'a> {
         text(
             &mut canvas,
             &font,
-            "KiZplayer",
+            crate::APP_NAME,
             CENTER,
             (info + ih) as f32 - sz * 0.8,
             sz * 0.87,

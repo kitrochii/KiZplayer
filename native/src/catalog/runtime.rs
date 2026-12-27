@@ -85,6 +85,8 @@ pub fn encoder() -> Command {
 pub fn node() -> Command {
     let mut cmd = tool_command("node");
     cmd.current_dir(root())
+        .env("KIZPLAYER_NAME", crate::APP_NAME)
+        .env("KIZPLAYER_VERSION", crate::VERSION)
         .env_remove("NODE_OPTIONS")
         .env_remove("NODE_PATH")
         .arg("--use-system-ca");

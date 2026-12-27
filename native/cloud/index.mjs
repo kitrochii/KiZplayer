@@ -15,8 +15,8 @@ export function createClient(saved, { apiId, apiHash }) {
   const address = session.serverAddress;
   if (address?.includes(':') && !isIPv6(address)) throw Error('relogin');
   return new TelegramClient(session, apiId, apiHash, {
-    deviceModel: 'KiZplayer',
-    appVersion: '1.7.3a',
+    deviceModel: process.env.KIZPLAYER_NAME ?? 'KiZPlayer NEO',
+    appVersion: process.env.KIZPLAYER_VERSION,
     baseLogger: new Logger('none'),
     catchUp: false,
     connectionRetries: 2,

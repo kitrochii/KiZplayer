@@ -152,7 +152,7 @@ fn create(sender: Sender) -> Option<Icon> {
     let img = symbol(false);
     let (w, h) = img.dimensions();
     let icon = TrayIconBuilder::new()
-        .with_tooltip("KiZplayer")
+        .with_tooltip(crate::APP_NAME)
         .with_icon(tray_icon::Icon::from_rgba(img.into_raw(), w, h).ok()?)
         .with_menu(Box::new(menu))
         .with_menu_on_left_click(false)
@@ -192,7 +192,7 @@ impl ksni::Tray for Sender {
         "KiZplayer".into()
     }
     fn title(&self) -> String {
-        self.id()
+        crate::APP_NAME.into()
     }
     fn activate(&mut self, _: i32, _: i32) {
         self.send(Action::Toggle)

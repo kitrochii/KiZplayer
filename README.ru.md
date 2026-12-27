@@ -1,17 +1,17 @@
-# KiZplayer
+# KiZPlayer NEO
 
 [English](README.md) · **Русский**
 
 **Музыкальный плеер для Windows и Linux с пиксельной обложкой и текстом в стиле терминала.** Строки печатаются в такт песне, а под ними — 48 полос спектра, рассчитанных по аудиосигналу.
 
-[**Windows x64 · ZIP**](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-1.0.0-windows-x64.zip) · [**Linux x86_64 · AppImage**](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-x86_64.AppImage) · [Релизы](https://github.com/kitrochii/KiZplayer/releases)
+[**Windows x64 · ZIP**](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZPlayer-NEO-1.0.0-windows-x64.zip) · [**Linux x86_64 · AppImage**](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZPlayer-NEO-1.0.0-linux-x86_64.AppImage) · [Релизы](https://github.com/kitrochii/KiZplayer/releases)
 
-![KiZplayer — greyrock, фобии](docs/player.ru.png)
+![KiZPlayer NEO — greyrock, фобии](docs/player.ru.png)
 
 <details>
 <summary>8 секунд в режиме фокуса · Crush 40 — Open Your Heart</summary>
 
-![KiZplayer с синхронным текстом и спектром в режиме фокуса](docs/demo.gif)
+![KiZPlayer NEO с синхронным текстом и спектром в режиме фокуса](docs/demo.gif)
 
 </details>
 
@@ -19,26 +19,26 @@
 
 ## Запуск
 
-**Windows 10/11 x64.** Распакуйте ZIP целиком в новую папку и откройте `KiZplayer.exe`. Отдельно устанавливать Visual C++ Redistributable не нужно. Обе переносимые сборки уже включают Node.js и FFmpeg.
+**Windows 10/11 x64.** Распакуйте ZIP целиком в новую папку и откройте `KiZPlayer-NEO.exe`. Отдельно устанавливать Visual C++ Redistributable не нужно. Обе переносимые сборки уже включают Node.js и FFmpeg.
 
-Если окно не появилось, запустите `KiZplayer-DX12.cmd` из той же папки. Этот режим использует DirectX 12 вместо OpenGL. При сбое сохраните код выхода из консоли и содержимое `%LOCALAPPDATA%\KiZplayer\startup.log`, если он создан. Если Windows не смогла загрузить сам EXE, журнала может не быть.
+Если окно не появилось, запустите `KiZPlayer-NEO-DX12.cmd` из той же папки. Этот режим использует DirectX 12 вместо OpenGL. При сбое сохраните код выхода из консоли и содержимое `%LOCALAPPDATA%\KiZplayer\startup.log`, если он создан. Если Windows не смогла загрузить сам EXE, журнала может не быть.
 
 **Linux x86_64:** скачайте AppImage, откройте терминал в папке загрузки и выполните:
 
 ```sh
-chmod +x KiZplayer-x86_64.AppImage
-./KiZplayer-x86_64.AppImage
+chmod +x KiZPlayer-NEO-1.0.0-linux-x86_64.AppImage
+./KiZPlayer-NEO-1.0.0-linux-x86_64.AppImage
 ```
 
-Сборка рассчитана на системы с glibc 2.35 или новее, X11 или XWayland, OpenGL и ALSA. Если нет FUSE, запустите `./KiZplayer-x86_64.AppImage --appimage-extract-and-run`.
+Сборка рассчитана на системы с glibc 2.35 или новее, X11 или XWayland, OpenGL и ALSA. Если нет FUSE, запустите `./KiZPlayer-NEO-1.0.0-linux-x86_64.AppImage --appimage-extract-and-run`.
 
-**Крестик** прячет окно в системный трей. Воспроизведение и экспорт продолжаются. Левый щелчок по значку ▶ / ■ запускает трек или ставит на паузу. Чтобы вернуть окно, нажмите правой кнопкой → **Открыть KiZplayer**. В Linux нужен StatusNotifierItem (в GNOME — расширение AppIndicator). Если трей недоступен, крестик завершает работу.
+**Крестик** прячет окно в системный трей. Воспроизведение и экспорт продолжаются. Левый щелчок по значку ▶ / ■ запускает трек или ставит на паузу. Чтобы вернуть окно, нажмите правой кнопкой → **Открыть KiZPlayer NEO**. В Linux нужен StatusNotifierItem (в GNOME — расширение AppIndicator). Если трей недоступен, крестик завершает работу.
 
 Первую запись **First Light** плеер синтезирует локально. Для прослушивания собственных файлов перетащите их в окно или нажмите `Ctrl+O`.
 
 ### Обновления
 
-**Переход со старого ZIP для Windows.** Если в папке плеера есть каталог `runtime`, прежний обновлятор не примет новый архив. Один раз закройте плеер через меню в трее и распакуйте новый ZIP в пустую папку. Если у вас есть свой `native\telegram-api.json`, скопируйте его по тому же пути в новую папку. Оставьте `%LOCALAPPDATA%\KiZplayer` на месте. Запустите новый `KiZplayer.exe`. Следующие обновления можно установить из Студии.
+**Переход с `KiZplayer.exe` на `KiZPlayer-NEO.exe`**, включая первую сборку NEO 1.0.0. Закройте плеер через меню в трее и распакуйте новый ZIP в пустую папку. Если у вас есть свой `native\telegram-api.json`, скопируйте его по тому же пути в новую папку. Оставьте `%LOCALAPPDATA%\KiZplayer` на месте. Запустите `KiZPlayer-NEO.exe`. Следующие обновления можно установить из Студии.
 
 Windows ZIP и Linux AppImage проверяют GitHub при запуске и затем раз в 6 часов. После загрузки и проверки SHA-256 внизу появляется уведомление. В **Студии** нажмите **Установить обновления** для перезапуска или **Проверить обновления** для ручной проверки. Нужна запись в папку приложения. Сборка из исходников не перезаписывает рабочую папку.
 
@@ -87,7 +87,7 @@ Windows ZIP и Linux AppImage проверяют GitHub при запуске и
 
 Если включена настройка **Студия → Сервисы → Сеть и диагностика → Искать замену автоматически**, для недоступной записи плеер проверит другие источники, включая Audius. Он сверяет исполнителя, название, версию и длительность. Подходящая замена есть не всегда. Плеер начинает воспроизведение с первого подходящего готового файла и заранее готовит следующую песню.
 
-**Студия → Сервисы → Вход через браузер** — дополнительный режим для прослушивания на сайте. Для обычного воспроизведения расширение и вход не нужны. KiZplayer не создаёт профили и не читает cookies. Старые профили `KiZplayer/accounts` больше не используются.
+**Студия → Сервисы → Вход через браузер** — дополнительный режим для прослушивания на сайте. Для обычного воспроизведения расширение и вход не нужны. KiZPlayer NEO не создаёт профили и не читает cookies. Старые профили `KiZplayer/accounts` больше не используются.
 
 **Управление вкладкой (бета):**
 
@@ -151,7 +151,7 @@ cargo test --locked --release --manifest-path native/Cargo.toml
 bash packaging/linux.sh
 ```
 
-Результат — `dist/KiZplayer-x86_64.AppImage`. В образ входят и шрифты DejaVu. [GitHub Actions](https://github.com/kitrochii/KiZplayer/actions/workflows/linux.yml) собирает AppImage, проверяет замену образа при обновлении и запуск окна в Xvfb.
+Результат — `dist/KiZPlayer-NEO-1.0.0-linux-x86_64.AppImage`. В образ входят и шрифты DejaVu. [GitHub Actions](https://github.com/kitrochii/KiZplayer/actions/workflows/linux.yml) собирает AppImage, проверяет замену образа при обновлении и запуск окна в Xvfb.
 
 ### Windows
 
@@ -166,7 +166,7 @@ node --test packaging/tests/*.test.mjs
 node .\packaging\portable.mjs
 ```
 
-Плеер появится в `dist\KiZplayer\KiZplayer.exe`, архив с номером версии и `SHA256SUMS.txt` — в `dist\`. Для первой сборки нужен интернет. Скрипт проверяет SHA-256 для Node.js и FFmpeg и сохраняет загрузки в `dist/downloads/`. После изменения исходников повторите сборку и запустите `node .\packaging\portable.mjs --reuse`.
+Плеер появится в `dist\KiZPlayer-NEO\KiZPlayer-NEO.exe`, архив с номером версии и `SHA256SUMS.txt` — в `dist\`. Для первой сборки нужен интернет. Скрипт проверяет SHA-256 для Node.js и FFmpeg и сохраняет загрузки в `dist/downloads/`. После изменения исходников повторите сборку и запустите `node .\packaging\portable.mjs --reuse`.
 
 ### Структура проекта
 

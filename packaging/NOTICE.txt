@@ -1,4 +1,4 @@
-KiZplayer for Windows x64 and Linux x86_64
+KiZPlayer NEO for Windows x64 and Linux x86_64
 https://github.com/kitrochii/KiZplayer
 
 Inspired by ZergonPlayer by NaixZergon: https://player.zergon.win/

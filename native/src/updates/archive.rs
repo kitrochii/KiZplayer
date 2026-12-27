@@ -14,10 +14,10 @@ use zip::{HasZipMetadata, ZipArchive};
 
 const MAX_BYTES: u64 = 1200 * 1024 * 1024;
 const MAX_ENTRIES: u64 = 100_000;
-pub(super) const EXE: &str = "KiZplayer.exe";
+pub(super) const EXE: &str = "KiZPlayer-NEO.exe";
 pub(super) const ROOT_DIRS: &[&str] = &["native", "tools"];
 pub(super) const ROOT_FILES: &[&str] = &[
-    "KiZplayer-DX12.cmd",
+    "KiZPlayer-NEO-DX12.cmd",
     "NOTICE.txt",
     "RELEASE.md",
     "portable.txt",
@@ -71,10 +71,10 @@ fn destination<'a>(name: &'a str, seen: &mut HashSet<String>) -> Result<&'a str,
         ))
         .unwrap()
     });
-    let relative = if name == "KiZplayer/" {
+    let relative = if name == "KiZPlayer-NEO/" {
         ""
     } else {
-        let path = name.strip_prefix("KiZplayer/").ok_or("archive root")?;
+        let path = name.strip_prefix("KiZPlayer-NEO/").ok_or("archive root")?;
         let allowed = path
             .split_once('/')
             .is_some_and(|(dir, _)| ROOT_DIRS.contains(&dir));
@@ -155,7 +155,7 @@ fn unpack(file: File, staged: &Path) -> Result<(), &'static str> {
 }
 
 pub(super) fn extract(file: &Path, work: &Path) -> Result<PathBuf, &'static str> {
-    let target = work.join("KiZplayer");
+    let target = work.join("KiZPlayer-NEO");
     if !super::work::missing(&target) || !file.symlink_metadata().is_ok_and(|m| m.is_file()) {
         return Err("archive path");
     }

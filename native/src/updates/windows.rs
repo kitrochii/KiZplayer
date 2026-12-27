@@ -22,7 +22,7 @@ use windows_sys::Win32::{
 };
 
 const APPLY: &str = "--apply-update";
-const HELPER: &str = "KiZplayer-update.exe";
+const HELPER: &str = "KiZPlayer-NEO-update.exe";
 
 fn graphics(command: &mut Command) {
     if env::args_os().any(|arg| arg == "--dx12") {

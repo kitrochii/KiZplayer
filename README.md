@@ -1,35 +1,35 @@
-# KiZplayer
+# KiZPlayer NEO
 
 **English** · [Русский README](README.ru.md) · [Releases](https://github.com/kitrochii/KiZplayer/releases) · [Discussions](https://github.com/kitrochii/KiZplayer/discussions)
 
 A native music player for **Windows and Linux**. Drop in a song and watch its cover turn into pixel art, the lyrics type themselves in time, and 48 spectrum bars move with the audio. Export the same view as an MP4.
 
-**[Download for Windows x64](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-1.0.0-windows-x64.zip)** · **[Download for Linux x86_64](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZplayer-x86_64.AppImage)** · [SHA-256 checksums](https://github.com/kitrochii/KiZplayer/releases/latest/download/SHA256SUMS.txt)
+**[Download for Windows x64](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZPlayer-NEO-1.0.0-windows-x64.zip)** · **[Download for Linux x86_64](https://github.com/kitrochii/KiZplayer/releases/latest/download/KiZPlayer-NEO-1.0.0-linux-x86_64.AppImage)** · [SHA-256 checksums](https://github.com/kitrochii/KiZplayer/releases/latest/download/SHA256SUMS.txt)
 
-![KiZplayer playing greyrock — фобии at 00:56, with a pixel cover, synchronized lyrics, spectrum and library](docs/player.png)
+![KiZPlayer NEO playing greyrock — фобии at 00:56, with a pixel cover, synchronized lyrics, spectrum and library](docs/player.png)
 
 <details>
 <summary>Watch an 8-second demo · Crush 40 — Open Your Heart</summary>
 
-![KiZplayer focus mode with synchronized lyrics and a live spectrum](docs/demo.gif)
+![KiZPlayer NEO focus mode with synchronized lyrics and a live spectrum](docs/demo.gif)
 
 </details>
 
 ## Try it in a minute
 
-1. **Windows 10/11:** extract the entire ZIP into a new folder and run `KiZplayer.exe`. **Linux:** make the AppImage executable and run it using the commands below.
+1. **Windows 10/11:** extract the entire ZIP into a new folder and run `KiZPlayer-NEO.exe`. **Linux:** make the AppImage executable and run it using the commands below.
 2. Press play on **First Light**, a demo synthesized locally, or drag an audio file into the window. No account or browser extension is needed. Use **EN / RU** at the bottom right to switch languages.
 3. Click the artwork to cycle through seven styles. Click **LYRICS** to load an LRC file or find synced lyrics. Click a timed line to jump to it.
 4. Drag the divider to give the artwork more space. Double-click to reset. Click the active **Player** or **Studio** tab again for focus mode.
 
 ```sh
-chmod +x KiZplayer-x86_64.AppImage
-./KiZplayer-x86_64.AppImage
+chmod +x KiZPlayer-NEO-1.0.0-linux-x86_64.AppImage
+./KiZPlayer-NEO-1.0.0-linux-x86_64.AppImage
 ```
 
-Linux needs glibc 2.35+, X11 or XWayland, OpenGL and ALSA. Without FUSE, add `--appimage-extract-and-run`. On Windows, if the window fails to open, try `KiZplayer-DX12.cmd` in the same folder and check `%LOCALAPPDATA%\KiZplayer\startup.log`. Both portable builds include Node.js and FFmpeg.
+Linux needs glibc 2.35+, X11 or XWayland, OpenGL and ALSA. Without FUSE, add `--appimage-extract-and-run`. On Windows, if the window fails to open, try `KiZPlayer-NEO-DX12.cmd` in the same folder and check `%LOCALAPPDATA%\KiZplayer\startup.log`. Both portable builds include Node.js and FFmpeg.
 
-**Upgrading an older Windows ZIP with a `runtime` folder?** Its updater expects the old layout and rejects the new archive. Quit KiZplayer from the tray and extract the new ZIP into an empty folder once. If you have your own `native\telegram-api.json`, copy it to the same location in the new folder. Leave `%LOCALAPPDATA%\KiZplayer` in place. Start the new `KiZplayer.exe`. Future updates work from Studio.
+**Moving from `KiZplayer.exe` to `KiZPlayer-NEO.exe`?** This includes the first NEO 1.0.0 build. Quit the old player from the tray and extract the new ZIP into an empty folder once. If you have your own `native\telegram-api.json`, copy it to the same location in the new folder. Leave `%LOCALAPPDATA%\KiZplayer` in place. Start `KiZPlayer-NEO.exe`. Future updates work from Studio.
 
 **Tray:** closing the window keeps playback and exports running if a tray is available. Left-click the icon to play or pause; right-click to reopen or quit. Linux needs StatusNotifierItem support, such as AppIndicator on GNOME.
 
@@ -45,9 +45,9 @@ Choose **Multi-search**, enter an artist and song, and press `Enter`. Exact matc
 | Spotify | Import track and playlist metadata; audio comes from other catalogs |
 | Deezer, iTunes | Browse the catalog and listen to previews |
 
-The player can use only audio streams the service makes publicly available. A search result may have no playable stream in your region. With **Automatically find another source** enabled under **Studio → Services → Network and diagnostics**, KiZplayer looks for a recording with a matching artist, title, version and duration. Some tracks have no suitable alternative.
+The player can use only audio streams the service makes publicly available. A search result may have no playable stream in your region. With **Automatically find another source** enabled under **Studio → Services → Network and diagnostics**, KiZPlayer NEO looks for a recording with a matching artist, title, version and duration. Some tracks have no suitable alternative.
 
-- **Replace a track:** click the spectrum or right-click a row in a playlist, favorites or the queue. KiZplayer saves the choice immediately for that original online ID everywhere. Picking another version updates the same choice. Right-click a replaced row and choose **Restore original** to undo it.
+- **Replace a track:** click the spectrum or right-click a row in a playlist, favorites or the queue. KiZPlayer NEO saves the choice immediately for that original online ID everywhere. Picking another version updates the same choice. Right-click a replaced row and choose **Restore original** to undo it.
 - **Search:** keyword searches request up to 200 SoundCloud tracks and 100 YouTube Music songs. Combined search keeps the first strong hit in place while other catalogs load. The result count appears under the search bar.
 - In **Playlists**, click the magnifying glass or press `Ctrl+Shift+F` to filter a playlist, favorites, files or the queue. Enter title and artist words in any order. The filter works offline and matches both original and replacement tracks. Playing a match queues the full list. Press `Esc` or click × to close the filter.
 - **Build a library:** click a heart to add a favorite, or right-click for playlist and queue actions. **Playlists → Import** supports public Spotify, SoundCloud, YouTube Music, Yandex Music and VK Music playlists. Drop a Spotify CSV or JSON export or a local M3U or M3U8 playlist into the window to preview it offline. [Import guide](docs/services.md#importing-playlists)
@@ -85,7 +85,7 @@ The player can use only audio streams the service makes publicly available. A se
 
 ## Network, sync and storage
 
-Search and playback run on your computer. KiZplayer requests lyrics from LRCLIB directly in Rust. It starts Node.js adapters on demand for YouTube Music and other online catalogs. **Network and diagnostics → Apply and test** checks whether each catalog responds, whether it provides a public audio stream URL and whether FFmpeg starts. This check does not download tracks.
+Search and playback run on your computer. KiZPlayer NEO requests lyrics from LRCLIB directly in Rust. It starts Node.js adapters on demand for YouTube Music and other online catalogs. **Network and diagnostics → Apply and test** checks whether each catalog responds, whether it provides a public audio stream URL and whether FFmpeg starts. This check does not download tracks.
 
 A TUN VPN normally needs no port. If an unwanted system proxy is detected, try direct mode. For an explicit local HTTP/Mixed proxy, enter its port.
 
@@ -116,7 +116,7 @@ cargo test --locked --release --manifest-path native/Cargo.toml
 bash packaging/linux.sh
 ```
 
-[CI](https://github.com/kitrochii/KiZplayer/actions/workflows/linux.yml) builds `dist/KiZplayer-x86_64.AppImage`, checks that the updater can replace it and tests startup under Xvfb.
+[CI](https://github.com/kitrochii/KiZplayer/actions/workflows/linux.yml) builds `dist/KiZPlayer-NEO-1.0.0-linux-x86_64.AppImage`, checks that the updater can replace it and tests startup under Xvfb.
 
 ### Windows
 
@@ -131,7 +131,7 @@ node --test packaging/tests/*.test.mjs
 node .\packaging\portable.mjs
 ```
 
-The executable is `dist\KiZplayer\KiZplayer.exe`. The versioned ZIP and `SHA256SUMS.txt` are in `dist\`. The first build needs internet access. Packaging checks SHA-256 for Node.js and FFmpeg and caches the downloads in `dist/downloads/`. After changing the source, rebuild and run `node .\packaging\portable.mjs --reuse`.
+The executable is `dist\KiZPlayer-NEO\KiZPlayer-NEO.exe`. The versioned ZIP and `SHA256SUMS.txt` are in `dist\`. The first build needs internet access. Packaging checks SHA-256 for Node.js and FFmpeg and caches the downloads in `dist/downloads/`. After changing the source, rebuild and run `node .\packaging\portable.mjs --reuse`.
 
 ### Source layout
 
@@ -149,4 +149,4 @@ The portable packages use `tools/node` and `tools/ffmpeg` (both with `.exe` on W
 
 ## Credits
 
-Visual inspiration: [ZergonPlayer](https://player.zergon.win/) by [@NaixZergon](https://t.me/NaixZergon). The screenshot shows **greyrock — фобии** playing in KiZplayer. The recording is not bundled.
+Visual inspiration: [ZergonPlayer](https://player.zergon.win/) by [@NaixZergon](https://t.me/NaixZergon). The screenshot shows **greyrock — фобии** playing in KiZPlayer NEO. The recording is not bundled.

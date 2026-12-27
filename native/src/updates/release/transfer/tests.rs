@@ -5,7 +5,7 @@ use std::fs;
 fn archive(bytes: &[u8]) -> Asset {
     Asset {
         tag: "v1.5.10".into(),
-        url: "https://github.com/kitrochii/KiZplayer/releases/download/v1.5.10/KiZplayer-x86_64.AppImage".into(),
+        url: "https://github.com/kitrochii/KiZplayer/releases/download/v1.5.10/KiZPlayer-NEO-1.5.10-linux-x86_64.AppImage".into(),
         digest: hex::encode(ring::digest::digest(&SHA256, bytes).as_ref()),
         size: bytes.len() as u64,
     }

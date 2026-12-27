@@ -16,8 +16,8 @@ mod tests;
 static PAGE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     let hint = msg::BROWSER_EXTENSION_HINT;
     format!(
-        r#"<!doctype html><meta charset=utf-8><title>KiZplayer</title>
-<meta name=kizplayer content=playback-v1><h2>KiZplayer</h2>
+        r#"<!doctype html><meta charset=utf-8><title>KiZPlayer NEO</title>
+<meta name=kizplayer content=playback-v1><h2>KiZPlayer NEO</h2>
 <p lang=ru>{hint}</p>
 <p lang=en>{}</p>"#,
         english(hint)
