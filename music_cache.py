@@ -1,4 +1,4 @@
-"""Shared on-demand audio for both local players."""
+"""Audio download and local cache for KiZplayer."""
 import os
 import re
 import shutil
@@ -15,7 +15,7 @@ DATA = Path(os.environ.get("KIZ_DATA", BASE/"KiZplayer"))
 CACHE = DATA / "Music"
 ENCODER = ROOT / "tools" / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg")
 NODE = ROOT / "tools" / ("node.exe" if os.name == "nt" else "node")
-TYPES = {"webm": "audio/webm", "m4a": "audio/mp4"}
+AUDIO_EXTENSIONS = ("webm", "m4a")
 LOCKS = [threading.Lock() for _ in range(32)]
 SLOTS = threading.BoundedSemaphore(2)
 
@@ -96,7 +96,7 @@ def download(video, quality=None, expected=0):
         return demo
     CACHE.mkdir(parents=True, exist_ok=True)
     with LOCKS[hash(video) % len(LOCKS)]:
-        for ext in TYPES:
+        for ext in AUDIO_EXTENSIONS:
             path = CACHE / f"{video}.{ext}"
             if path.is_file() and path.stat().st_size:
                 if quality and ext=="webm":
@@ -135,7 +135,7 @@ def download(video, quality=None, expected=0):
                 if any(key in result.stderr.lower() for key in (b"sign in",b"login_required",b"login required",b"requires authentication")):
                     raise Unavailable("YouTube требует входа для этой записи.")
                 raise Unavailable("YouTube не отдал аудиодорожку.")
-            for ext in TYPES:
+            for ext in AUDIO_EXTENSIONS:
                 audio = Path(tmp) / f"track.{ext}"
                 if audio.is_file() and audio.stat().st_size:
                     if quality:
@@ -144,26 +144,3 @@ def download(video, quality=None, expected=0):
                     audio.replace(dest)
                     return dest
             raise Unavailable("Нет подходящего аудио до 100 МБ.")
-
-
-def serve(handler, video):
-    if not re.fullmatch(r"[a-zA-Z0-9_-]{11}", video):
-        return handler.send_error(400)
-    try:
-        file = download(video)
-    except (Unavailable, subprocess.TimeoutExpired, OSError) as exc:
-        error = str(exc) if isinstance(exc, Unavailable) else "Не удалось загрузить трек."
-        data = error.encode()
-        handler.send_response(502)
-        handler.send_header("Content-Type", "text/plain; charset=utf-8")
-        handler.send_header("Content-Length", str(len(data)))
-        handler.end_headers()
-        handler.wfile.write(data)
-        return
-    with file.open("rb") as stream:
-        handler.send_response(200)
-        handler.send_header("Content-Type", TYPES[file.suffix[1:]])
-        handler.send_header("Content-Length", str(file.stat().st_size))
-        handler.send_header("Cache-Control", "private, no-store")
-        handler.end_headers()
-        shutil.copyfileobj(stream, handler.wfile, 256 * 1024)

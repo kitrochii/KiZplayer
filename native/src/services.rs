@@ -1,7 +1,7 @@
 use crate::{app::App, catalog::*, lang::tr};
 use eframe::egui::*;
 use serde_json::{json, Value};
-mod spotify_json;
+mod playlist_file;
 use std::{
     fs,
     io::{BufRead, BufReader, Write},
@@ -26,8 +26,8 @@ impl Drop for Task {
 pub struct Services {
     task: Option<Task>,
     link: String,
-    choices: Vec<spotify_json::Preview>,
-    reading: Option<mpsc::Receiver<Result<Vec<spotify_json::Preview>, &'static str>>>,
+    choices: Vec<playlist_file::Preview>,
+    reading: Option<mpsc::Receiver<Result<Vec<playlist_file::Preview>, &'static str>>>,
     import_status: String,
     cloud_status: String,
     preview: Option<List>,
@@ -153,32 +153,22 @@ impl Services {
         self.choices.clear();
         self.preview = Some(selected.list);
         self.missing = selected.missing;
-        self.import_status.clear();
+        self.import_status = if selected.skipped > 0 {
+            format!("{}: {}", tr("Пропущено"), selected.skipped)
+        } else {
+            String::new()
+        };
     }
 
     fn open_export(&mut self, path: std::path::PathBuf) {
         self.import_status.clear();
         self.link.clear();
-        if path
-            .extension()
-            .is_some_and(|s| s.eq_ignore_ascii_case("json"))
-        {
-            let (tx, rx) = mpsc::channel();
-            self.reading = Some(rx);
-            self.import_status = "Загрузка…".into();
-            std::thread::spawn(move || {
-                let _ = tx.send(spotify_json::read(&path));
-            });
-        } else if let Some(text) = path
-            .metadata()
-            .ok()
-            .filter(|m| m.len() <= 32 * 1024 * 1024)
-            .and_then(|_| fs::read_to_string(path).ok())
-        {
-            self.start("import", json!({"text":text}));
-        } else {
-            self.import_status = "Не удалось прочитать CSV / JSON Spotify".into();
-        }
+        let (tx, rx) = mpsc::channel();
+        self.reading = Some(rx);
+        self.import_status = "Загрузка…".into();
+        std::thread::spawn(move || {
+            let _ = tx.send(playlist_file::read(&path));
+        });
     }
     fn skip_missing(&mut self, index: usize) {
         self.missing.remove(index);
@@ -378,7 +368,6 @@ impl App {
                     Some("launch"|"adapter")=>"Модуль импорта Spotify не запустился. Распакуйте сборку целиком.",
                     Some("incomplete"|"changed")=>"Spotify не отдал весь список. Повторите импорт или откройте CSV / JSON.",
                     Some("spotify")=>"Не удалось открыть список Spotify. Для закрытого плейлиста используйте CSV / JSON.",
-                    Some("file")=>"Не удалось прочитать CSV / JSON Spotify",
                     Some("empty")=>"Список пуст",
                     _=>"Не удалось прочитать плейлист. Проверьте ссылку и открытый доступ.",
                 }.into()
@@ -550,9 +539,12 @@ impl App {
                     {
                         s.start("import", json!(s.link))
                     }
-                    if ui.button("Spotify · CSV / JSON").clicked() {
+                    if ui.button("CSV / JSON / M3U / M3U8").clicked() {
                         if let Some(file) = rfd::FileDialog::new()
-                            .add_filter("Spotify", &["csv", "json"])
+                            .add_filter(
+                                "Spotify · CSV / JSON · M3U / M3U8",
+                                &["csv", "json", "m3u", "m3u8"],
+                            )
                             .pick_file()
                         {
                             s.open_export(file);

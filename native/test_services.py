@@ -4,12 +4,18 @@ import unittest
 from unittest.mock import AsyncMock, Mock, patch
 from pathlib import Path
 
+import zipfile
+
+_test_data = tempfile.TemporaryDirectory()
+unittest.addModuleCleanup(_test_data.cleanup)
+_env = patch.dict(os.environ, KIZ_DATA=_test_data.name)
+_env.start()
+unittest.addModuleCleanup(_env.stop)
+(Path(_test_data.name) / "Music").mkdir()
+
 import playlists
 import live
 import update
-import zipfile
-
-os.environ.setdefault("KIZ_DATA", tempfile.gettempdir())
 import cloud
 
 
@@ -344,13 +350,6 @@ class ServiceTests(unittest.TestCase):
             client.assert_not_called()
         self.assertEqual(result["missing"],[[500,"—",0]])
         self.assertEqual([t["title"] for t in result["tracks"]],[str(i%77) for i in range(1001) if i!=500])
-
-    def test_spotify_files(self):
-        csv = '\ufeffTrack Name,Artist Name(s),Duration (ms)\n"One, Two",Artist,123400\n'
-        self.assertEqual(playlists.run(dict(text=csv),print)["tracks"][0]["duration"],123)
-        text = '{"playlists":[{"name":"A","items":[]},{"name":"Б","items":[{"track":{"artistName":"В","trackName":"Г"}}]}]}'
-        self.assertEqual(playlists.run(dict(text=text),print)["choices"],[["A",0],["Б",1]])
-        self.assertEqual(playlists.run(dict(text=text,index=1),print)["tracks"][0]["title"],"Г")
 
     def test_spotify_audio_fallback(self):
         import sources

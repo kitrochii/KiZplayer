@@ -308,6 +308,8 @@ pub fn tr(text: &str) -> &str {
         "Spotify не отдал весь список. Повторите импорт или откройте CSV / JSON."=>"Spotify returned an incomplete list. Try again or open a CSV / JSON file.",
         "Не удалось открыть список Spotify. Для закрытого плейлиста используйте CSV / JSON."=>"Cannot open Spotify playlist. For private playlists use CSV / JSON.",
         "Не удалось прочитать CSV / JSON Spotify"=>"Could not read Spotify CSV / JSON",
+        "Сохраните плейлист в UTF-8" => "Save the playlist as UTF-8",
+        "В плейлисте нет доступных локальных аудиофайлов" => "No local audio files are available in this playlist",
         "Не удалось открыть файл"=>"Could not open file",
         "В JSON не найдены песни с названием и исполнителем"=>"No tracks with title and artist found in JSON",
         "Некорректный JSON. Проверьте файл и его кодировку."=>"Invalid JSON. Check the file and its encoding.",

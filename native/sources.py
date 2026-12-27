@@ -131,7 +131,7 @@ def lookup(source, query, *, interactive=False):
         return audius_matches(query)
     if source=="yt":
         try:
-            rows=yt_search("yt",query,100 if interactive else 20)
+            rows=yt_search(query, 100 if interactive else 20)
             if rows or query.startswith(("https://","http://")):
                 return rows
         except Exception as exc:

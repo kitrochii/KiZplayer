@@ -10,6 +10,7 @@ use std::{
 };
 
 pub type Res<T> = Result<T, String>;
+pub const AUDIO_EXTENSIONS: &[&str] = &["mp3", "flac", "wav", "ogg", "m4a", "aac"];
 pub const SOURCES: [&str; 7] = [
     "YouTube Music",
     "Audius",

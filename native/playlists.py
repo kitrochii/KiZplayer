@@ -1,8 +1,6 @@
 """Read public playlist metadata; never download audio during matching."""
 import html
-import csv
 import hashlib
-import io
 import json
 import os
 from pathlib import Path
@@ -155,31 +153,6 @@ def browser_playlist(key, progress, shell):
             else:
                 raise ValueError(data.get("error","spotify"))
     raise ValueError("launch")
-
-
-def spotify_file(text):
-    text = text.lstrip("\ufeff \r\n")
-    if text.startswith("{"):
-        lists = json.loads(text).get("playlists") or []
-        if not lists:
-            raise ValueError("file")
-        # Spotify's account export can contain several named playlists.
-        return [(p.get("name") or "Spotify", [spotify_row(dict(
-            id=t.get("trackUri"),title=t.get("trackName"),artist=t.get("artistName")))
-            if (t:=item.get("track")) else song("","") for item in p["items"]]) for p in lists]
-    delimiter = max(",;\t",key=text.splitlines()[0].count)
-    reader = csv.DictReader(io.StringIO(text),delimiter=delimiter)
-    rows = []
-    for row in reader:
-        fields = {k.strip().lower():v for k,v in row.items() if k and v}
-        title = fields.get("track name") or fields.get("title") or fields.get("track")
-        artist = fields.get("artist name(s)") or fields.get("artist") or fields.get("artists") or fields.get("artist name")
-        ms = fields.get("duration (ms)") or fields.get("duration_ms") or "0"
-        rows.append(spotify_row(dict(id=fields.get("track uri") or fields.get("spotify uri"),
-                                     title=title,artist=artist,duration=int(ms)/1000 if ms.isdigit() else 0)))
-    if not any(r[3] for r in rows):
-        raise ValueError("file")
-    return [("Spotify",rows)]
 
 
 def vk(page):
@@ -407,14 +380,5 @@ def preview(name,rows,progress):
 
 
 def run(link, progress):
-    if isinstance(link,dict):
-        try:
-            lists = spotify_file(link["text"])
-            if "index" not in link and len(lists)>1:
-                return dict(choices=[[name,len(rows)] for name,rows in lists])
-            name,rows = lists[link.get("index",0)]
-        except (ValueError,IndexError,TypeError,KeyError,csv.Error,AttributeError):
-            raise ValueError("file")
-    else:
-        name,rows = read_playlist(link,None,progress)
-    return preview(name,rows,progress)
+    name, rows = read_playlist(link, None, progress)
+    return preview(name, rows, progress)

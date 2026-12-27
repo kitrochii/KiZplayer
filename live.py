@@ -1,22 +1,11 @@
-import json
 import hashlib
 import re
 import sys
-import webbrowser
 import unicodedata
-import music_cache
 from functools import lru_cache
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-ROOT = Path(__file__).resolve().parent
-sys.path.insert(0, str(ROOT / "lib"))
 import requests
-
-ADDRESS = ("127.0.0.1", 18761)
-HOST = "%s:%d" % ADDRESS
-URL = "http://" + HOST
 
 
 class Session(requests.Session):
@@ -37,8 +26,7 @@ def track(t):
                 image=re.sub(r"=w\d+-h\d+", "=w480-h480", pic))
 
 
-@lru_cache(60)
-def search(source, query, limit=20):
+def search(query, limit=20):
     url = urlsplit(query)
     if url.hostname in ("youtu.be", "youtube.com", "www.youtube.com", "music.youtube.com", "m.youtube.com"):
         params = parse_qs(url.query)
@@ -52,14 +40,8 @@ def search(source, query, limit=20):
             return [track(t) for t in youtube().get_playlist(playlist, limit=100)["tracks"][:100]
                     if t.get("videoId") and t.get("artists")]
         return []
-    if source == "yt":
-        return [track(t) for t in youtube().search(query, filter="songs", limit=limit)
-                 if t and t.get("videoId") and t.get("title") and t.get("artists") and t.get("isAvailable", True)]
-    response = requests.get("https://api.audius.co/v1/tracks/search", params={"query":query, "limit":25}, timeout=12)
-    response.raise_for_status()
-    return [dict(id=t["id"], source="au", title=t["title"], artist=t["user"]["name"],
-                 duration=t["duration"], image=(t.get("artwork") or {}).get("480x480", ""))
-            for t in response.json()["data"] if t.get("is_streamable") and not t.get("is_stream_gated")]
+    return [track(t) for t in youtube().search(query, filter="songs", limit=limit)
+             if t and t.get("videoId") and t.get("title") and t.get("artists") and t.get("isAvailable", True)]
 
 
 def norm(s):
@@ -284,59 +266,3 @@ def lyrics(video, title, artist, duration, extended=False, previous=None):
     if error and not plain:
         raise error
     return plain or {}
-
-
-class Handler(BaseHTTPRequestHandler):
-    def log_message(self, *args):
-        pass
-
-    def send(self, body, mime="application/json", status=200):
-        self.send_response(status)
-        self.send_header("Content-Type", mime+"; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-cache")
-        self.end_headers()
-        self.wfile.write(body)
-
-    def do_GET(self):
-        if self.headers.get("Host") != HOST or self.headers.get("Sec-Fetch-Site") == "cross-site":
-            return self.send_error(403)
-        u = urlsplit(self.path)
-        q = {k:v[0][:500] for k,v in parse_qs(u.query).items()}
-        files = {"/":("index.html","text/html"), "/style.css":("style.css","text/css"),
-                 "/app.js":("app.js","text/javascript")}
-        try:
-            if u.path in files:
-                file, mime = files[u.path]
-                return self.send((ROOT/file).read_bytes(), mime)
-            if u.path == "/yt-audio":
-                return music_cache.serve(self, q.get("id", ""))
-            if u.path == "/search":
-                value = search(q["source"], q["q"])
-            elif u.path == "/lyrics":
-                args = (q.get("id",""), q["title"], q.get("artist",""), int(q["duration"]))
-                value = lyrics.__wrapped__(*args) if q.get("refresh") else lyrics(*args)
-            elif u.path == "/health":
-                value = "KiZplayer Live"
-            else:
-                return self.send_error(404)
-            self.send(json.dumps(value).encode())
-        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
-            pass
-        except Exception as exc:
-            print(type(exc).__name__, str(exc)[:200])
-            self.send(b"{}",status=502)
-
-
-if __name__ == "__main__":
-    try:
-        server = ThreadingHTTPServer(ADDRESS,Handler)
-    except OSError:
-        if requests.get(URL+"/health", timeout=2).json() != "KiZplayer Live":
-            raise
-        webbrowser.open(URL)
-    else:
-        print("KiZplayer •", URL, "\nЧтобы остановить сервер, закройте это окно.")
-        if "--no-browser" not in sys.argv:
-            webbrowser.open(URL)
-        server.serve_forever()
