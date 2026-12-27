@@ -89,7 +89,7 @@ def package():
     (base/"KiZplayer-DX12.cmd").write_text(
         (root/"packaging/KiZplayer-DX12.cmd").read_text("ascii"), encoding="ascii", newline="\r\n")
     shutil.rmtree(base / "media_lib/bin", ignore_errors=True)
-    for old in ("drive.py","google-desktop.json","browsers.py"):
+    for old in ("drive.py","google-desktop.json","browsers.py","bridge.py"):
         (base/"native"/old).unlink(missing_ok=True)
     desktop = root / "native/telegram-api.json"
     target = base / "native/telegram-api.json"
@@ -98,7 +98,7 @@ def package():
     else:
         target.unlink(missing_ok=True)
     (base/"portable.txt").write_text("1.7.3a",encoding="ascii")
-    for filename in ["KiZplayer.exe","native/spotify.cjs","native/youtube.py","native/sources.py","native/services.py","native/playlists.py","native/bridge.py","native/cloud.py","native/update.py","live.py","music_cache.py","RELEASE.md","packaging/NOTICE.txt"]:
+    for filename in ["KiZplayer.exe","native/spotify.cjs","native/youtube.py","native/sources.py","native/services.py","native/playlists.py","native/cloud.py","native/update.py","live.py","music_cache.py","RELEASE.md","packaging/NOTICE.txt"]:
         dest = base / ("NOTICE.txt" if filename.startswith("packaging/") else filename)
         shutil.copyfile(binary if filename=="KiZplayer.exe" else root / filename,dest)
     with zipfile.ZipFile(archive,"w",compression=zipfile.ZIP_DEFLATED,compresslevel=6) as z:

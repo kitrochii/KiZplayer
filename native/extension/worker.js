@@ -37,7 +37,7 @@ async function message(state, sender) {
     return;
   }
   if (state.status === 'attached') return {target:session.target};
-  const command = await post(session.endpoint, state);
+  const command = state.status === 'disconnect' ? {stop:true} : await post(session.endpoint, state);
   if (command.stop) {
     await sessions.remove(key);
     // Close only our playback tab, never a tab the user has navigated away from.

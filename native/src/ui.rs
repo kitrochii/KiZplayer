@@ -3,6 +3,7 @@ use crate::{app::*, catalog::*};
 use eframe::egui::{self, Color32 as C, *};
 mod accounts;
 pub(crate) mod export;
+pub(crate) mod library;
 pub(crate) mod replace;
 mod symbols;
 mod terminal;
@@ -517,6 +518,13 @@ impl eframe::App for App {
         if !files.is_empty() {
             self.files(files)
         }
+        if self.dialog.is_none()
+            && !self.solo
+            && !self.studio
+            && !(layout(size).narrow && self.narrow_cover)
+        {
+            self.library_shortcuts(ctx);
+        }
         if self.dialog.is_none() && !ctx.wants_keyboard_input() {
             if ctx.input(|i| i.key_pressed(Key::Space)) {
                 self.toggle()
@@ -710,7 +718,7 @@ impl eframe::App for App {
     }
 }
 impl App {
-    fn heart(&mut self, ui: &mut Ui, p: Pos2, t: &Track) {
+    fn heart(&self, ui: &mut Ui, p: Pos2, t: &Track) -> bool {
         let liked = self.liked(t);
         let b = hit(ui, at(p, 29., 31.)).on_hover_text(tr(if liked {
             "Убрать из избранного"
@@ -728,16 +736,17 @@ impl App {
         } else {
             0.48
         };
-        let outline = (0..=32)
-            .map(|i| {
+        static HEART: std::sync::LazyLock<[Vec2; 33]> = std::sync::LazyLock::new(|| {
+            std::array::from_fn(|i| {
                 let a = i as f32 * std::f32::consts::TAU / 32.;
-                p + vec2(
+                vec2(
                     16. * a.sin().powi(3),
                     -13. * a.cos() + 5. * (2. * a).cos() + 2. * (3. * a).cos() + (4. * a).cos()
                         - 2.,
-                ) * scale
+                )
             })
-            .collect::<Vec<_>>();
+        });
+        let outline = HEART.iter().map(|&v| p + v * scale).collect::<Vec<_>>();
         if liked {
             let mut mesh = Mesh::default();
             mesh.colored_vertex(p, c);
@@ -751,9 +760,7 @@ impl App {
         }
         ui.painter()
             .add(Shape::line(outline, Stroke::new(1.5_f32, c)));
-        if b.clicked() {
-            self.like(t.clone())
-        }
+        b.clicked()
     }
     fn accent(&self) -> C {
         self.colors().accent
@@ -761,13 +768,17 @@ impl App {
     fn tint(&self) -> C {
         self.colors().selection()
     }
-    fn thumb(&mut self, ui: &Ui, t: &Track, r: Rect) {
-        if let Some(tex) = self.covers.get(&t.key()) {
-            Image::from_texture(tex).corner_radius(7).paint_at(ui, r)
+    fn thumb(&self, ui: &Ui, t: &Track, r: Rect) -> bool {
+        let key = t.key();
+        if let Some(cover) = self.artwork_cache.get(&key) {
+            Image::from_texture(&cover.thumbnail)
+                .corner_radius(7)
+                .paint_at(ui, r);
+            false
         } else {
-            self.request_cover(t);
             fill(ui, r, 7, soft(ui));
-            icon(ui, r.center(), MUSIC, r.width() * 0.39, self.accent())
+            icon(ui, r.center(), MUSIC, r.width() * 0.39, self.accent());
+            self.needs_cover(t, &key)
         }
     }
     fn header(&mut self, ui: &mut Ui, r: Rect, narrow: bool) {
@@ -840,434 +851,15 @@ impl App {
             self.dirty()
         }
     }
-    fn browser(&mut self, ui: &mut Ui, r: Rect) {
-        let x = r.left();
-        let w = r.width();
-        let a = self.accent();
-        let tab = match self.page {
-            Page::Home | Page::Search => 0,
-            _ => 1,
-        };
-        if let Some(i) = tabs(
-            ui,
-            rect(x, r.top(), w, 36.),
-            &["Поиск", "Плейлисты"],
-            tab,
-            self.tint(),
-        ) {
-            self.go(match i {
-                0 => {
-                    if self.query.is_empty() {
-                        Page::Home
-                    } else {
-                        Page::Search
-                    }
-                }
-                _ => Page::Liked,
-            })
-        }
-        let y = r.top() + 65.;
-        if tab == 0 {
-            let source = self.library.source.min(SOURCES.len() - 1);
-            let mut picker = child(ui, rect(x, y - 17., 116., 36.), "sources");
-            picker.style_mut().visuals.widgets.inactive.corner_radius = 16.into();
-            picker.style_mut().spacing.interact_size.y = 34.;
-            picker.style_mut().spacing.button_padding.x = 8.;
-            ComboBox::from_id_salt("provider")
-                .width(114.)
-                .selected_text(RichText::new(tr(SOURCES[source])).size(12.))
-                .show_ui(&mut picker, |ui| {
-                    for i in [ALL, 0, 2, 5, 1, 3, 4] {
-                        ui.selectable_value(&mut self.library.source, i, tr(SOURCES[i]));
-                    }
-                });
-            if self.library.source != source {
-                self.dirty();
-                if !self.query.is_empty() {
-                    self.search()
-                } else {
-                    self.page = Page::Home
-                }
-            }
-            let query = rect(x + 119., y - 17., w - 161., 34.);
-            fill(ui, query, 17, soft(ui));
-            let input = ui.put(
-                query.shrink2(vec2(11., 5.)),
-                TextEdit::singleline(&mut self.query)
-                    .font(face(14., true))
-                    .text_color(fg(ui))
-                    .hint_text(
-                        RichText::new(tr("Трек или ссылка…"))
-                            .color(muted(ui))
-                            .size(13.),
-                    )
-                    .margin(vec2(0., 3.))
-                    .frame(false),
-            );
-            if self.focus_search {
-                input.request_focus();
-                self.focus_search = false
-            }
-            let p = pos2(r.right() - 17., y);
-            let b = hit(ui, at(p, 34., 34.));
-            ui.painter()
-                .circle_filled(p, 17., if b.hovered() { fg(ui) } else { a });
-            icon(ui, p, SEARCH, 15., bg(ui));
-            if b.clicked() || input.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-                self.search();
-                if self.query.trim().is_empty() {
-                    self.go(Page::Home)
-                }
-            }
-            let count;
-            label(
-                ui,
-                pos2(x + 3., y + 36.),
-                w - 40.,
-                if self.searching {
-                    tr("Ищем музыку…")
-                } else if self.page == Page::Search && !self.results.is_empty() {
-                    count = format!("{}: {}", tr("Найдено"), self.results.len());
-                    &count
-                } else {
-                    tr("Лайк → Плейлисты → Избранное")
-                },
-                11.7,
-                false,
-                muted(ui),
-            );
-            if tool(
-                ui,
-                pos2(r.right() - 16., y + 36.),
-                "\u{e838}",
-                "Открыть аудиофайлы · Ctrl+O",
-                muted(ui),
-            ) {
-                self.file_dialog()
-            }
-        } else {
-            let picker_w = w
-                - 76.
-                - if matches!(self.page, Page::List(_)) {
-                    108.
-                } else {
-                    74.
-                };
-            let mut area = child(ui, rect(x + 76., y - 17., picker_w, 35.), "choose_list");
-            area.spacing_mut().interact_size.y = 34.;
-            area.spacing_mut().item_spacing.y = 4.;
-            area.visuals_mut().selection.bg_fill = self.tint();
-            let current = match self.page {
-                Page::List(i) => self.library.lists[i].name.clone(),
-                Page::Queue => tr("Очередь").into(),
-                Page::Files => tr("Мои файлы").into(),
-                _ => format!("♥  {}  ·  {}", tr("Избранное"), self.library.liked.len()),
-            };
-            ComboBox::from_id_salt("library")
-                .width(picker_w)
-                .truncate()
-                .height(258.)
-                .selected_text(current)
-                .show_ui(&mut area, |ui| {
-                    ui.set_width(picker_w - 16.);
-                    ui.style_mut().wrap_mode = Some(TextWrapMode::Truncate);
-                    for (page, name) in [
-                        (Page::Liked, "Избранное"),
-                        (Page::Queue, "Очередь"),
-                        (Page::Files, "Мои файлы"),
-                    ] {
-                        ui.selectable_value(
-                            &mut self.page,
-                            page,
-                            format!(
-                                "{}  ·  {}",
-                                tr(name),
-                                match page {
-                                    Page::Liked => self.library.liked.len(),
-                                    Page::Queue => self.queue.len(),
-                                    _ => self.library.files.len(),
-                                }
-                            ),
-                        );
-                    }
-                    if !self.library.lists.is_empty() {
-                        ui.separator();
-                    }
-                    for (i, l) in self.library.lists.iter().enumerate() {
-                        ui.selectable_value(
-                            &mut self.page,
-                            Page::List(i),
-                            format!("{}  ·  {}", l.name, l.tracks.len()),
-                        );
-                    }
-                });
-            if let Page::List(i) = self.page {
-                if tool(
-                    ui,
-                    pos2(r.right() - 84., y),
-                    "\u{e70f}",
-                    "Переименовать",
-                    muted(ui),
-                ) {
-                    self.name = self.library.lists[i].name.clone();
-                    self.dialog = Some(Dialog::Rename(i))
-                }
-                if tool(
-                    ui,
-                    pos2(r.right() - 50., y),
-                    "\u{e74d}",
-                    "Удалить плейлист",
-                    muted(ui),
-                ) {
-                    self.dialog = Some(Dialog::Delete(i))
-                }
-            } else if tool(
-                ui,
-                pos2(r.right() - 50., y),
-                "\u{e8b7}",
-                "Открыть файлы",
-                muted(ui),
-            ) {
-                self.file_dialog()
-            }
-            if tool(ui, pos2(r.right() - 16., y), PLUS, "Новый плейлист", a) {
-                self.name.clear();
-                self.dialog = Some(Dialog::Create(None))
-            }
-            let button = rect(x, y - 17., 68., 34.);
-            let play = hit(ui, button).on_hover_text(tr("Слушать вперемешку"));
-            fill(ui, button, 17, if play.hovered() { fg(ui) } else { a });
-            let p = button.center() - vec2(13., 0.);
-            ui.painter().add(Shape::convex_polygon(
-                vec![p + vec2(-4., -7.), p + vec2(7., 0.), p + vec2(-4., 7.)],
-                bg(ui),
-                Stroke::NONE,
-            ));
-            // Draw the crossed arrows explicitly: the Linux icon fallback is ⇆.
-            let c = button.center() + vec2(11., 0.);
-            let stroke = Stroke::new(1.9_f32, bg(ui));
-            for sign in [-1_f32, 1.] {
-                let point = |dx, dy: f32| c + vec2(dx, sign * dy);
-                ui.painter().add(Shape::line(
-                    vec![
-                        point(-10., -6.),
-                        point(-6., -6.),
-                        point(4., 6.),
-                        point(10., 6.),
-                    ],
-                    stroke,
-                ));
-                ui.painter().add(Shape::line(
-                    vec![point(7., 3.), point(10., 6.), point(7., 9.)],
-                    stroke,
-                ));
-            }
-            if play.clicked() {
-                self.shuffle_play()
-            }
-            let half = (w - 8.) / 2.;
-            if pill(ui, rect(x, y + 25., half, 32.), tr("Импорт по ссылке"), a) {
-                self.dialog = Some(Dialog::Import)
-            }
-            let cache_rect = rect(x + half + 8., y + 25., half, 32.);
-            if let Some(job) = &mut self.cache {
-                let finished = job.finished;
-                let text = if finished {
-                    tr("Ошибки загрузки").to_owned()
-                } else if job.cancel {
-                    tr("Остановка…").to_owned()
-                } else {
-                    format!("{} / {}  ×", job.total - job.pending.len(), job.total)
-                };
-                if pill(ui, cache_rect, &text, a) {
-                    if finished {
-                        self.dialog = Some(Dialog::CacheReport)
-                    } else {
-                        job.cancel = true
-                    }
-                }
-            } else if pill(ui, cache_rect, tr("Кэшировать всё"), a) {
-                self.cache_tracks(self.tracks());
-            }
-        }
-        // Avoid cloning hundreds of strings on every spectrum frame.
-        let search_page = self.page == Page::Search;
-        let tracks = if search_page {
-            std::mem::take(&mut self.results)
-        } else {
-            self.tracks()
-        };
-        let top = y + if tab == 1 { 65. } else { 53. };
-        let mut list = child(ui, rect(x, top, w, r.bottom() - top), "results");
-        list.spacing_mut().item_spacing.y = 0.;
-        if tracks.is_empty() {
-            let msg = if tab == 1 {
-                "Список пуст"
-            } else if self.searching {
-                "Поиск…"
-            } else {
-                "Ничего не найдено"
-            };
-            center(&list, list.max_rect().center(), msg, 14., muted(ui));
-            return;
-        }
-        let mut remove = None;
-        ScrollArea::vertical()
-            .id_salt(("results", tab, self.search_id))
-            .show_rows(&mut list, 51., tracks.len(), |ui, range| {
-                for i in range {
-                    let selected = self.library.selected(&tracks[i]).clone();
-                    let t = &selected;
-                    let on = self.current.same(t);
-                    let (row, _) = ui.allocate_exact_size(vec2(w - 5., 51.), Sense::hover());
-                    let cy = row.center().y;
-                    let edge = row.right();
-                    let removable = tab == 1 && self.page != Page::Liked;
-                    let main = rect(
-                        row.left(),
-                        cy - 23.,
-                        row.width() - if removable { 65. } else { 34. },
-                        46.,
-                    );
-                    let button = ui
-                        .interact(main, ui.id().with(("play", i)), Sense::click())
-                        .on_hover_cursor(CursorIcon::PointingHand);
-                    if on || button.hovered() {
-                        fill(ui, main, 10, if on { self.tint() } else { soft(ui) })
-                    }
-                    self.thumb(ui, t, rect(x + 6., cy - 17., 34., 34.));
-                    label(
-                        ui,
-                        pos2(x + 50., cy - 9.),
-                        main.width() - 105.,
-                        &t.title,
-                        13.4,
-                        true,
-                        fg(ui),
-                    );
-                    label(
-                        ui,
-                        pos2(x + 50., cy + 9.),
-                        main.width() - 104.,
-                        &format!("{} · {}", t.artist, tr(t.origin())),
-                        11.7,
-                        false,
-                        muted(ui),
-                    );
-                    if t.duration > 0 {
-                        center(
-                            ui,
-                            pos2(main.right() - 26., cy),
-                            &clock(t.duration as f64),
-                            11.4,
-                            muted(ui),
-                        )
-                    }
-                    if button.clicked() {
-                        self.select_queue(tracks.clone(), i);
-                        if on && self.deck.active() {
-                            self.toggle()
-                        } else {
-                            self.start_exact(t.clone())
-                        }
-                    }
-                    button.context_menu(|ui| {
-                        if !t.same(&tracks[i]) && ui.button(tr("Вернуть оригинал")).clicked()
-                        {
-                            let active = self.original().same(&tracks[i]);
-                            self.library.replacements.remove(&tracks[i].key());
-                            self.library.local_choices.remove(&tracks[i].key());
-                            if active {
-                                self.start_exact(tracks[i].clone());
-                            }
-                            self.save_choice();
-                            ui.close_menu();
-                        }
-                        if matches!(self.page, Page::List(_) | Page::Queue | Page::Liked)
-                            && ui.button(tr("Заменить трек…")).clicked()
-                        {
-                            let original = if on && self.original().same(&tracks[i]) {
-                                self.replacement_query()
-                            } else {
-                                &tracks[i]
-                            };
-                            self.dialog =
-                                Some(replace::Picker::track(self.page, i, original, &self.ctx));
-                            ui.close_menu()
-                        }
-                        if ui.button(tr("В плейлист…")).clicked() {
-                            self.dialog = Some(Dialog::Add(tracks[i].clone()));
-                            ui.close_menu()
-                        }
-                        if ui.button(tr("В очередь")).clicked() {
-                            self.queue.push(tracks[i].clone());
-                            ui.close_menu()
-                        }
-                        if ui
-                            .button(tr(if self.liked(&tracks[i]) {
-                                "Убрать из избранного"
-                            } else {
-                                "В избранное"
-                            }))
-                            .clicked()
-                        {
-                            self.like(tracks[i].clone());
-                            ui.close_menu()
-                        }
-                    });
-                    let p = pos2(edge - 14., cy);
-                    self.heart(
-                        ui,
-                        if removable { p - vec2(31., 0.) } else { p },
-                        &tracks[i],
-                    );
-                    if removable && tool(ui, p, CLOSE, "Убрать из списка", muted(ui))
-                    {
-                        remove = Some(i)
-                    }
-                }
-            });
-        if search_page {
-            self.results = tracks;
-        }
-        if let Some(i) = remove {
-            match self.page {
-                Page::List(n) => {
-                    self.library.lists[n].tracks.remove(i);
-                }
-                Page::Queue => {
-                    self.queue.remove(i);
-                    self.reset_shuffle();
-                    self.cursor = self.cursor.and_then(|j| {
-                        if j == i {
-                            None
-                        } else if j > i {
-                            Some(j - 1)
-                        } else {
-                            Some(j)
-                        }
-                    });
-                }
-                Page::Files => {
-                    self.library.files.remove(i);
-                }
-                Page::Liked => {
-                    self.library.liked.remove(i);
-                }
-                _ => {}
-            }
-            self.dirty()
-        }
-    }
     fn transport(&mut self, ui: &mut Ui, r: Rect, narrow: bool) {
         fill(ui, r, 16, panel_color(ui));
         let a = self.accent();
-        let t = self.current.clone();
+        let t = &self.current;
         let y = r.top() + 36.;
         let cx = r.center().x;
         let x = r.left() + 18.;
         let end = r.right() - 18.;
-        self.thumb(ui, &t, rect(x, y - 23., 46., 46.));
+        let request_cover = self.thumb(ui, t, rect(x, y - 23., 46., 46.));
         if let Some(link) = t.link() {
             if hit(ui, rect(x, y - 23., 46., 46.))
                 .on_hover_text(tr("Открыть трек"))
@@ -1301,7 +893,7 @@ impl App {
                 (cx - x - 270.).max(1.)
             });
         let heart_x = x + 59. + text_width.ceil() + 24.;
-        self.heart(ui, pos2(heart_x, y), &self.original().clone());
+        let toggle_like = self.heart(ui, pos2(heart_x, y), self.original());
         label(
             ui,
             pos2(x + 59., y - 10.),
@@ -1320,6 +912,12 @@ impl App {
             false,
             muted(ui),
         );
+        if request_cover {
+            self.request_cover(&self.current.clone());
+        }
+        if toggle_like {
+            self.like(self.original().clone());
+        }
         if tool(
             ui,
             pos2(heart_x + 32., y),

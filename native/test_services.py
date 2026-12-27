@@ -279,35 +279,6 @@ class ServiceTests(unittest.TestCase):
                 music_cache.store_audio(audio,"sc-123","best",185)
             self.assertFalse((Path(d)/"sc-123.mp3").exists())
 
-    def test_playback_bridge(self):
-        import json, http.client
-        from bridge import Bridge
-        with Bridge("https://www.youtube.com/watch?v=abcdefghijk") as server:
-            def post(state, path=None, headers=None):
-                conn = http.client.HTTPConnection(server.host, timeout=3)
-                conn.request("POST",path or server.path,json.dumps(state),
-                             headers if headers is not None else {"X-KiZplayer":"1"})
-                server.handle_request()
-                response = conn.getresponse()
-                body = response.read()
-                conn.close()
-                return response.status,body
-            ready = {"status":"ready"}
-            self.assertEqual(post(ready,headers={})[0],403)
-            self.assertEqual(post(ready,path="/kizplayer/wrong")[0],403)
-            self.assertEqual(post(ready,headers={"X-KiZplayer":"1","Host":"invalid.test"})[0],403)
-            self.assertEqual(json.loads(post(ready)[1]),{"target":server.target})
-            self.assertEqual(post({"status":"playing","pos":float("inf")})[0],400)
-            server.commands.update(seek=14,volume=.42)
-            with patch("builtins.print") as output:
-                status,body = post({"status":"paused","pos":0,"duration":50,"extra":"private"})
-                self.assertEqual(status,200)
-                self.assertEqual(json.loads(body),{"play":True,"seek":14,"volume":.42})
-                self.assertNotIn("private",output.call_args.args[0])
-                self.assertEqual(json.loads(post({"status":"playing","pos":14})[1]),{})
-                self.assertEqual(json.loads(post({"status":"ended"})[1]),{"stop":True})
-            self.assertTrue(server.done)
-
     def test_spotify_only_uses_portable_engine(self):
         calls=Mock()
         with patch.dict(os.environ,KIZ_DATA="test",KIZ_SPOTIFY_BROWSER="personal-browser"), \

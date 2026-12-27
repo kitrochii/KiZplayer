@@ -151,12 +151,11 @@ pub(super) fn wrap(s: &str, limit: usize) -> Vec<String> {
 }
 impl App {
     fn artwork(&mut self, ui: &mut Ui, r: Rect) {
-        let track = self.current.clone();
-        let key = track.key();
+        let key = self.current.key();
         let style = self.library.art % ART.len();
         let n = self.library.density.clamp(22, 94);
         let tag = style * 1000 + n as usize;
-        if let Some(img) = self.art_data.get(&key) {
+        if let Some(img) = self.artwork_cache.get(&key).map(|c| &c.image) {
             if !self
                 .big_art
                 .as_ref()
@@ -184,7 +183,9 @@ impl App {
             }
             Image::from_texture(&self.big_art.as_ref().unwrap().2).paint_at(ui, r)
         } else {
-            self.request_cover(&track);
+            if self.needs_cover(&self.current, &key) {
+                self.request_cover(&self.current.clone());
+            }
             for j in 0..25 {
                 let d = r.width() / 35.;
                 let dot = (d - 2.).max(d * 0.6);
@@ -414,7 +415,7 @@ impl App {
             return theme;
         }
         let key = self.current.key();
-        let Some(art) = self.art_data.get(&key) else {
+        let Some(art) = self.artwork_cache.get(&key).map(|c| &c.image) else {
             return theme;
         };
         if let Some((id, base, tint)) = &self.lyric_tint {

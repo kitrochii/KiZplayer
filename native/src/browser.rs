@@ -1,12 +1,9 @@
-use crate::catalog::{music_command, root, Track};
+mod bridge;
+
+use crate::catalog::Track;
+use bridge::{Bridge, Command, Playback, State};
 use eframe::egui::{Context, OpenUrl};
-use serde_json::{json, Value};
-use std::{
-    io::{BufRead, BufReader, Write},
-    process::{ChildStdin, Stdio},
-    sync::mpsc,
-    thread,
-};
+use std::{sync::mpsc, thread};
 
 pub fn target(t: &Track) -> Option<String> {
     let slug = |s: &str| {
@@ -31,8 +28,8 @@ pub fn target(t: &Track) -> Option<String> {
 }
 
 pub struct Tab {
-    input: ChildStdin,
-    events: mpsc::Receiver<Value>,
+    input: mpsc::Sender<Command>,
+    events: mpsc::Receiver<State>,
     pub playing: bool,
     pub connected: bool,
     pub attached: bool,
@@ -47,80 +44,61 @@ pub enum Status {
 
 impl Tab {
     pub fn open(ctx: Context, url: String, pos: f64, volume: f32) -> std::io::Result<Self> {
-        let mut child = music_command()
-            .args(["-B", "-X", "utf8"])
-            .arg(root().join("native/bridge.py"))
-            .arg(url)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()?;
-        let input = child.stdin.take().unwrap();
-        let output = child.stdout.take().unwrap();
+        let server = Bridge::bind(url, pos, volume)?;
+        let endpoint = server.endpoint();
+        let (input, commands) = mpsc::channel();
         let (tx, events) = mpsc::channel();
-        thread::spawn(move || {
-            for line in BufReader::new(output).lines().map_while(Result::ok) {
-                if let Ok(v) = serde_json::from_str(&line) {
-                    if tx.send(v).is_err() {
-                        break;
-                    }
-                    ctx.request_repaint();
-                }
-            }
-            let _ = child.wait();
-            drop(tx);
-            ctx.request_repaint();
-        });
-        let mut tab = Self {
+        let repaint = ctx.clone();
+        thread::Builder::new()
+            .name("browser-playback".into())
+            .spawn(move || {
+                server.run(commands, |state| {
+                    let _ = tx.send(state);
+                    repaint.request_repaint();
+                });
+                drop(tx);
+                repaint.request_repaint();
+            })?;
+        ctx.open_url(OpenUrl::new_tab(endpoint));
+        Ok(Self {
             input,
             events,
             playing: false,
             connected: false,
             attached: false,
             pos,
-        };
-        tab.send(json!({"volume":volume,"seek":pos}));
-        Ok(tab)
+        })
     }
 
-    fn send(&mut self, command: Value) {
-        let _ = writeln!(self.input, "{command}");
-    }
     pub fn toggle(&mut self) {
-        self.send(json!({"play":!self.playing}));
+        let _ = self.input.send(Command::Play(!self.playing));
     }
     pub fn seek(&mut self, pos: f64) {
-        self.send(json!({"seek":pos}));
+        let _ = self.input.send(Command::Seek(pos));
     }
     pub fn volume(&mut self, volume: f32) {
-        self.send(json!({"volume":volume}));
+        let _ = self.input.send(Command::Volume(volume));
     }
-    pub fn poll(&mut self, ctx: &Context, duration: &mut f64) -> Status {
+    pub fn poll(&mut self, duration: &mut f64) -> Status {
         loop {
-            let v = match self.events.try_recv() {
+            let state = match self.events.try_recv() {
                 Ok(v) => v,
                 Err(mpsc::TryRecvError::Empty) => return Status::Active,
                 Err(mpsc::TryRecvError::Disconnected) => return Status::Lost,
             };
-            if let Some(url) = v["url"]
-                .as_str()
-                .filter(|s| s.starts_with("http://127.0.0.1:"))
-            {
-                ctx.open_url(OpenUrl::new_tab(url));
-                continue;
-            }
-            match v["status"].as_str() {
-                Some("attached") => self.attached = true,
-                Some("ended") => return Status::Ended,
-                Some("playing" | "paused") => {
+            match state.status {
+                Playback::Ready => self.attached = true,
+                Playback::Ended => return Status::Ended,
+                Playback::Playing | Playback::Paused => {
                     self.connected = true;
-                    self.playing = v["status"] == "playing";
-                    self.pos = v["pos"].as_f64().unwrap_or(self.pos);
-                    if let Some(n) = v["duration"].as_f64().filter(|n| *n > 0.) {
-                        *duration = n;
+                    self.playing = state.status == Playback::Playing;
+                    self.pos = state.pos;
+                    if state.duration > 0. {
+                        *duration = state.duration;
                     }
                 }
-                _ => return Status::Lost,
+                Playback::Error => return Status::Lost,
+                Playback::Waiting => {}
             }
         }
     }

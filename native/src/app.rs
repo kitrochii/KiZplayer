@@ -1,14 +1,16 @@
+mod artwork;
 use crate::{catalog, catalog::*, player::*};
 use eframe::egui::{self, Context, TextureHandle};
 use std::{
-    collections::{HashMap, HashSet},
+    cell::OnceCell,
+    collections::HashSet,
     path::PathBuf,
     sync::mpsc::{self, Receiver, Sender},
     thread,
     time::{Duration, Instant},
 };
 
-#[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Page {
     Home,
     Search,
@@ -62,7 +64,7 @@ enum Event {
     EarlyResults(u64, Vec<Track>),
     Audio(u64, Res<PathBuf>),
     Words(u64, bool, Res<Lyrics>),
-    Cover(String, Option<image::RgbaImage>),
+    Cover(String, u64, Option<artwork::Cover>),
 }
 pub struct App {
     upcoming: Option<Upcoming>,
@@ -83,6 +85,8 @@ pub struct App {
     pub tray: crate::tray::Tray,
     pub export: crate::ui::export::Export,
     pub library: Library,
+    pub library_view: crate::ui::library::LibraryView,
+    home: OnceCell<Vec<Track>>,
     pub page: Page,
     pub dialog: Option<Dialog>,
     pub name: String,
@@ -103,9 +107,8 @@ pub struct App {
     finder_id: u64,
     pub toast: Option<(String, Instant)>,
     pub error: String,
-    pub covers: HashMap<String, TextureHandle>,
+    pub artwork_cache: artwork::Artwork,
     pub big_art: Option<(String, usize, TextureHandle)>,
-    pub art_data: HashMap<String, image::RgbaImage>,
     pub ctx: Context,
     pub stored_volume: f32,
     pub focus: bool,
@@ -115,9 +118,6 @@ pub struct App {
     pub lyric_tint: Option<(String, egui::Color32, egui::Color32)>,
     tx: Sender<Event>,
     rx: Receiver<Event>,
-    art_tx: Sender<(Track, Option<PathBuf>)>,
-    requested: HashSet<String>,
-    failed_art: HashMap<String, Instant>,
     audio_id: u64,
     pub search_id: u64,
     words_id: u64,
@@ -126,24 +126,6 @@ pub struct App {
 impl App {
     pub fn new(ctx: Context) -> Self {
         let (tx, rx) = mpsc::channel();
-        let (art_tx, art_rx) = mpsc::channel::<(Track, Option<PathBuf>)>();
-        let art_rx = std::sync::Arc::new(std::sync::Mutex::new(art_rx));
-        for _ in 0..3 {
-            let tx = tx.clone();
-            let rx = art_rx.clone();
-            let ctx = ctx.clone();
-            thread::spawn(move || loop {
-                let item = rx.lock().unwrap().recv();
-                let Ok((t, custom)) = item else { break };
-                if tx
-                    .send(Event::Cover(t.key(), catalog::cover(&t, custom)))
-                    .is_err()
-                {
-                    break;
-                }
-                ctx.request_repaint();
-            });
-        }
         let library = Library::read();
         network(library.proxy_port, library.fallback, library.direct);
         crate::lang::set(library.english);
@@ -171,6 +153,8 @@ impl App {
             tray: crate::tray::Tray::new(ctx.clone()),
             export: Default::default(),
             library,
+            library_view: Default::default(),
+            home: OnceCell::new(),
             page: Page::Home,
             dialog: None,
             name: String::new(),
@@ -191,9 +175,8 @@ impl App {
             finder_id: 0,
             toast: None,
             error: String::new(),
-            covers: HashMap::new(),
+            artwork_cache: artwork::Artwork::new(&ctx, &tx),
             big_art: None,
-            art_data: HashMap::new(),
             ctx,
             stored_volume: 0.65,
             focus: false,
@@ -203,15 +186,11 @@ impl App {
             lyric_tint: None,
             tx,
             rx,
-            art_tx,
-            requested: HashSet::new(),
-            failed_art: HashMap::new(),
             audio_id: 0,
             search_id: 0,
             words_id: 0,
             pending_save: None,
         };
-        app.queue = app.tracks();
         if let Some(session) = std::fs::read(data().join("session.json"))
             .ok()
             .and_then(|b| serde_json::from_slice::<LocalSession>(&b).ok())
@@ -243,6 +222,8 @@ impl App {
                 app.current = session.current;
                 app.resume = session.position.clamp(0., app.current.duration as f64);
             }
+        } else {
+            app.queue = app.tracks().to_vec();
         }
         let current = app.current.clone();
         if app.library.recordings.is_empty() {
@@ -299,6 +280,7 @@ impl App {
         self.ctx.request_repaint_after(Duration::from_millis(400))
     }
     pub fn save_choice(&mut self) {
+        self.library_view.invalidate();
         self.pending_save = None;
         if self.library.save().is_err() {
             self.notify("Не удалось сохранить медиатеку");
@@ -328,15 +310,18 @@ impl App {
         self.ctx.request_repaint_after(Duration::from_secs(4))
     }
     pub fn go(&mut self, page: Page) {
+        if self.page != page {
+            self.library_view.close_filter();
+        }
         self.narrow_cover = false;
         self.solo = false;
         self.page = page;
         self.studio = false;
         self.focus_search = page == Page::Search
     }
-    pub fn tracks(&self) -> Vec<Track> {
+    pub fn tracks(&self) -> &[Track] {
         match self.page {
-            Page::Home => {
+            Page::Home => self.home.get_or_init(|| {
                 let mut tracks = self.library.recent.clone();
                 for t in suggestions() {
                     if !tracks.iter().any(|x| x.same(&t)) {
@@ -344,16 +329,16 @@ impl App {
                     }
                 }
                 tracks
-            }
-            Page::Search => self.results.clone(),
-            Page::Liked => self.library.liked.clone(),
-            Page::Files => self.library.files.clone(),
-            Page::Queue => self.queue.clone(),
+            }),
+            Page::Search => &self.results,
+            Page::Liked => &self.library.liked,
+            Page::Files => &self.library.files,
+            Page::Queue => &self.queue,
             Page::List(i) => self
                 .library
                 .lists
                 .get(i)
-                .map(|p| p.tracks.clone())
+                .map(|p| p.tracks.as_slice())
                 .unwrap_or_default(),
         }
     }
@@ -409,39 +394,18 @@ impl App {
         self.job(|| Event::Probe(catalog::probe()))
     }
     pub fn liked(&self, t: &Track) -> bool {
-        self.library
-            .liked
-            .iter()
-            .any(|x| x.same(t) || self.library.selected(x).same(t))
+        self.library_view.liked(&self.library, t)
     }
     pub fn like(&mut self, t: Track) {
         if self.liked(&t) {
-            let choices = &self.library.replacements;
-            let local = &self.library.local_choices;
-            self.library.liked.retain(|x| {
-                !x.same(&t)
-                    && !local
-                        .get(&x.key())
-                        .or_else(|| choices.get(&x.key()))
-                        .is_some_and(|v| v.same(&t))
-            })
+            let mut liked = std::mem::take(&mut self.library.liked);
+            liked.retain(|x| !x.same(&t) && !self.library.selected(x).same(&t));
+            self.library.liked = liked;
         } else {
             self.library.liked.insert(0, t)
         }
+        self.library_view.invalidate();
         self.dirty()
-    }
-    pub fn request_cover(&mut self, t: &Track) {
-        if let Some(at) = self.failed_art.get(&t.key()) {
-            if at.elapsed() < Duration::from_secs(60) {
-                return;
-            }
-            self.failed_art.remove(&t.key());
-        }
-        if self.requested.insert(t.key()) {
-            let _ = self
-                .art_tx
-                .send((t.clone(), self.library.custom_art.get(&t.key()).cloned()));
-        }
     }
     pub fn choose_cover(&mut self, reset: bool) {
         let key = self.current.key();
@@ -455,11 +419,8 @@ impl App {
         } else {
             return;
         }
-        self.covers.remove(&key);
-        self.art_data.remove(&key);
+        self.artwork_cache.invalidate(&key);
         self.lyric_tint = None;
-        self.requested.remove(&key);
-        self.failed_art.remove(&key);
         self.big_art = None;
         self.request_cover(&self.current.clone());
         self.dirty();
@@ -553,34 +514,15 @@ impl App {
         }
     }
     pub fn files(&mut self, paths: Vec<PathBuf>) {
-        let mut added = vec![];
-        for p in paths {
-            let ext = p
-                .extension()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .to_lowercase();
-            if !["mp3", "flac", "m4a", "wav", "ogg", "aac"].contains(&ext.as_str()) {
-                continue;
-            }
-            let t = Track::local(p);
-            if !self.library.files.iter().any(|x| x.same(&t)) {
-                self.library.files.push(t.clone())
-            }
-            added.push(t)
-        }
-        if let Some(t) = added.first() {
+        if let Some(t) = append_files(&mut self.library.files, &paths) {
             self.go(Page::Files);
-            self.play(t.clone(), self.library.files.clone());
+            self.play(t, self.library.files.clone());
             self.dirty()
         }
     }
     pub fn file_dialog(&mut self) {
         if let Some(paths) = rfd::FileDialog::new()
-            .add_filter(
-                crate::lang::tr("Музыка"),
-                &["mp3", "flac", "wav", "ogg", "m4a", "aac"],
-            )
+            .add_filter(crate::lang::tr("Музыка"), AUDIO_EXTENSIONS)
             .pick_files()
         {
             self.files(paths)
@@ -591,10 +533,11 @@ impl App {
         self.shuffled.clear();
         self.upcoming = None;
     }
-    pub fn select_queue(&mut self, queue: Vec<Track>, index: usize) {
+    pub fn select_row(&mut self, index: usize) {
         let same_queue = self.library.shuffle
-            && self.queue.len() == queue.len()
-            && self.queue.iter().zip(&queue).all(|(a, b)| a.same(b));
+            && (self.page == Page::Queue
+                || self.queue.len() == self.tracks().len()
+                    && self.queue.iter().zip(self.tracks()).all(|(a, b)| a.same(b)));
         if same_queue {
             if self.cursor != Some(index) {
                 self.history.forward.clear();
@@ -607,26 +550,33 @@ impl App {
         } else {
             self.reset_shuffle();
         }
-        self.queue = queue;
+        if self.page != Page::Queue {
+            self.queue = self.tracks().to_vec();
+        }
         self.cursor = Some(index);
     }
     pub fn shuffle_play(&mut self) {
-        let tracks = self.tracks();
-        if let Some(index) = next_index(tracks.len(), None, 1, true, Some(&mut HashSet::new())) {
+        if let Some(index) = next_index(
+            self.tracks().len(),
+            None,
+            1,
+            true,
+            Some(&mut HashSet::new()),
+        ) {
             self.library.shuffle = true;
             self.reset_shuffle();
             self.cursor = None;
             if self.library.repeat == Repeat::One {
                 self.library.repeat = Repeat::Off;
             }
-            self.select_queue(tracks, index);
+            self.select_row(index);
             self.start(self.queue[index].clone());
             self.dirty();
         } else {
             self.notify("Список пуст")
         }
     }
-    pub fn play(&mut self, t: Track, queue: Vec<Track>) {
+    fn play(&mut self, t: Track, queue: Vec<Track>) {
         self.cursor = queue.iter().position(|item| item.same(&t));
         self.queue = queue;
         self.reset_shuffle();
@@ -911,7 +861,7 @@ impl App {
         let Some(tab) = &mut self.deck.tab else {
             return;
         };
-        match tab.poll(&self.ctx, &mut self.deck.duration) {
+        match tab.poll(&mut self.deck.duration) {
             Status::Active => {
                 if self.busy && tab.connected {
                     self.busy = false;
@@ -1104,6 +1054,7 @@ impl App {
                                 .retain(|x| !x.same(&original) && !x.same(&self.current));
                             self.library.recent.insert(0, original);
                             self.library.recent.truncate(30);
+                            self.home.take();
                             self.dirty()
                         }
                         Err(msg) => {
@@ -1187,35 +1138,16 @@ impl App {
                         ..Default::default()
                     });
                 }
-                Event::Cover(key, None) if key.starts_with("sc:") => {
-                    self.requested.remove(&key);
-                    self.failed_art
-                        .retain(|_, at| at.elapsed() < Duration::from_secs(60));
-                    self.failed_art.insert(key, Instant::now());
-                }
-                Event::Cover(key, Some(img)) => {
-                    if key == self.current.key() && self.library.discord {
-                        self.presence.cover_ready(&self.current);
-                    }
-                    if self.lyric_tint.as_ref().is_some_and(|(k, _, _)| k == &key) {
+                Event::Cover(key, version, cover) => {
+                    let current = self.current.key();
+                    let active = key == current;
+                    if self.artwork_cache.finish(key, version, cover, &current) && active {
                         self.lyric_tint = None;
+                        self.big_art = None;
+                        if self.library.discord {
+                            self.presence.cover_ready(&self.current);
+                        }
                     }
-                    if self.covers.len() >= 40 {
-                        let keep = self.current.key();
-                        // Keep in-flight requests marked while evicting decoded images.
-                        self.requested
-                            .retain(|k| k == &keep || !self.covers.contains_key(k));
-                        self.art_data.retain(|k, _| k == &keep);
-                        self.covers.retain(|k, _| k == &keep);
-                    }
-                    let thumb = image::imageops::thumbnail(&img, 80, 80);
-                    let tex = self.ctx.load_texture(
-                        &key,
-                        egui::ColorImage::from_rgba_unmultiplied([80, 80], thumb.as_raw()),
-                        egui::TextureOptions::LINEAR,
-                    );
-                    self.art_data.insert(key.clone(), img);
-                    self.covers.insert(key, tex);
                 }
                 _ => {}
             }
@@ -1259,6 +1191,48 @@ impl App {
         }
     }
 }
+fn append_files(files: &mut Vec<Track>, paths: &[PathBuf]) -> Option<Track> {
+    use std::borrow::Cow;
+    let mut known: HashSet<_> = files
+        .iter()
+        .filter(|t| t.source == "file")
+        .map(|t| Cow::Borrowed(t.id.as_str()))
+        .collect();
+    let mut added = Vec::new();
+    let mut first = None;
+    for path in paths {
+        let Some(ext) = path.extension().and_then(|ext| ext.to_str()) else {
+            continue;
+        };
+        if !AUDIO_EXTENSIONS.iter().any(|e| ext.eq_ignore_ascii_case(e)) {
+            continue;
+        }
+        let new = known.insert(path.to_string_lossy());
+        if new || first.is_none() {
+            let track = Track::local(path.clone());
+            first.get_or_insert_with(|| track.clone());
+            if new {
+                added.push(track);
+            }
+        }
+    }
+    files.extend(added);
+    first
+}
+
+#[test]
+fn append_files_keeps_order_and_can_replay_an_existing_file() {
+    let first = PathBuf::from("one.Mp3");
+    let second = PathBuf::from("two.flac");
+    let mut files = vec![Track::local(first.clone())];
+    let input = [PathBuf::from("notes.txt"), first, second.clone(), second];
+    let replay = append_files(&mut files, &input).unwrap();
+    assert!(replay.same(&files[0]));
+    assert_eq!(files.len(), 2);
+    assert_eq!(files[1].id, "two.flac");
+    assert!(append_files(&mut files, &input[..1]).is_none());
+}
+
 #[derive(PartialEq, Debug)]
 struct PreloadSettings {
     quality: u8,

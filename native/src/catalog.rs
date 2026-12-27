@@ -1,10 +1,17 @@
+mod artwork;
+mod lyrics;
+mod runtime;
+
+pub use artwork::{cover, public_artwork, warm_art};
+pub use lyrics::{lyric_search, lyrics, LyricChoice, Lyrics};
+pub use runtime::{data, encoder, music_command, python, root};
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     fs,
     io::{Read, Write},
     path::{Path, PathBuf},
-    process::Command,
     sync::atomic::{AtomicBool, AtomicU16, Ordering},
     time::Duration,
 };
@@ -29,69 +36,6 @@ pub fn network(port: u16, fallback: bool, direct: bool) {
     DIRECT.store(direct, Ordering::Relaxed);
     FALLBACK.store(fallback, Ordering::Relaxed);
 }
-pub fn music_command() -> Command {
-    let mut cmd = python();
-    cmd.env("KIZ_HTTP_PORT", PROXY.load(Ordering::Relaxed).to_string());
-    if DIRECT.load(Ordering::Relaxed) {
-        cmd.env("KIZ_HTTP_PORT", "direct");
-    }
-    // A launcher or IDE may supply options meant for its own runtimes.
-    cmd.current_dir(root())
-        .env_remove("NODE_OPTIONS")
-        .env_remove("NODE_PATH")
-        .env_remove("PYTHONHOME")
-        .env_remove("PYTHONPATH");
-    cmd
-}
-pub fn root() -> PathBuf {
-    let path = std::env::current_exe()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .to_owned();
-    if cfg!(test) || cfg!(debug_assertions) || path.ends_with("target/release") {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap()
-            .into()
-    } else {
-        path
-    }
-}
-pub fn data() -> PathBuf {
-    #[cfg(windows)]
-    let p = std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .unwrap_or_else(std::env::temp_dir)
-        .join("KiZplayer");
-    #[cfg(not(windows))]
-    let p = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share")
-        })
-        .join("KiZplayer");
-    let _ = fs::create_dir_all(&p);
-    p
-}
-fn tool_command(relative: &str, fallback: &str) -> Command {
-    let exe = root().join(relative);
-    let mut cmd = Command::new(if exe.is_file() { exe } else { fallback.into() });
-    #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x08000000);
-    cmd.env("KIZ_DATA", data());
-    cmd
-}
-pub fn encoder() -> Command {
-    if cfg!(windows) {
-        tool_command("tools/ffmpeg.exe", "ffmpeg.exe")
-    } else {
-        tool_command("tools/ffmpeg", "ffmpeg")
-    }
-}
-
 #[derive(Default, Serialize, Deserialize, Debug, Clone)]
 #[serde(default)]
 pub struct Track {
@@ -139,22 +83,12 @@ impl Track {
         }
     }
     pub fn demo() -> Self {
-        if !root().join("web/api/media/Barry_Dylan.m4a").is_file() {
-            return Self {
-                id: "first-light".into(),
-                title: "First Light".into(),
-                artist: "KiZplayer".into(),
-                source: "demo".into(),
-                duration: 24,
-                ..Default::default()
-            };
-        }
         Self {
-            id: "thIdYTuAr0M".into(),
-            source: "yt".into(),
-            title: "Barry Dylan".into(),
-            artist: "Sqwore".into(),
-            duration: 92,
+            id: "first-light".into(),
+            title: "First Light".into(),
+            artist: "KiZplayer".into(),
+            source: "demo".into(),
+            duration: 24,
             ..Default::default()
         }
     }
@@ -192,12 +126,6 @@ impl Track {
     pub fn cached(&self) -> Option<PathBuf> {
         if self.source == "file" {
             return Some(PathBuf::from(&self.id));
-        }
-        if self.source == "yt"
-            && self.id == "thIdYTuAr0M"
-            && root().join("web/api/media/Barry_Dylan.m4a").is_file()
-        {
-            return Some(root().join("web/api/media/Barry_Dylan.m4a"));
         }
         let p = data().join("Music");
         if matches!(self.source.as_str(), "sc" | "yt" | "bc" | "sp") {
@@ -554,13 +482,6 @@ pub fn suggestions() -> Vec<Track> {
     }
     tracks
 }
-pub fn python() -> Command {
-    if cfg!(windows) {
-        tool_command("runtime/python.exe", "python.exe")
-    } else {
-        tool_command("runtime/bin/python3", "python3")
-    }
-}
 pub fn explanation(code: &str) -> &'static str {
     match code {
         "OK" => "OK",
@@ -590,7 +511,7 @@ pub fn explanation(code: &str) -> &'static str {
     }
 }
 pub fn probe() -> Res<Vec<(String, String)>> {
-    let report = yt(&["probe", "test"])?;
+    let report = adapter_request(&["probe", "test"])?;
     Ok(report
         .as_object()
         .ok_or("Каталог недоступен")?
@@ -609,7 +530,7 @@ pub fn probe() -> Res<Vec<(String, String)>> {
         })
         .collect())
 }
-pub(crate) fn yt(args: &[&str]) -> Res<Value> {
+fn adapter_request(args: &[&str]) -> Res<Value> {
     adapter(args, |_| {})
 }
 fn adapter(args: &[&str], mut partial: impl FnMut(Vec<Track>)) -> Res<Value> {
@@ -688,7 +609,8 @@ fn adapter(args: &[&str], mut partial: impl FnMut(Vec<Track>)) -> Res<Value> {
     Ok(v)
 }
 fn get(url: &str) -> ureq::Request {
-    ureq::get(url)
+    static HTTP: std::sync::LazyLock<ureq::Agent> = std::sync::LazyLock::new(ureq::agent);
+    HTTP.get(url)
         .timeout(Duration::from_secs(35))
         .set("User-Agent", "KiZplayer/1.0")
 }
@@ -704,11 +626,11 @@ pub fn search(q: &str, source: usize) -> Res<Vec<Track>> {
     if q.starts_with("spotify:track:")
         || q.starts_with("https://open.spotify.com/") && q.contains("/track/")
     {
-        return serde_json::from_value(yt(&["spotify-track", q])?)
+        return serde_json::from_value(adapter_request(&["spotify-track", q])?)
             .map_err(|_| "Не удалось прочитать каталог".into());
     }
     if source == ALL || source == 5 {
-        return serde_json::from_value(yt(&[
+        return serde_json::from_value(adapter_request(&[
             if source == ALL {
                 "combined"
             } else {
@@ -719,7 +641,7 @@ pub fn search(q: &str, source: usize) -> Res<Vec<Track>> {
         .map_err(|_| "Не удалось прочитать каталог".into());
     }
     if source == 2 {
-        return serde_json::from_value(yt(&["sc-search", q])?)
+        return serde_json::from_value(adapter_request(&["sc-search", q])?)
             .map_err(|_| "Ошибка поиска SoundCloud".into());
     }
     if matches!(source, 3 | 4) {
@@ -775,7 +697,7 @@ pub fn search(q: &str, source: usize) -> Res<Vec<Track>> {
             .collect());
     }
     if source == 0 {
-        return serde_json::from_value(yt(&["search", q])?)
+        return serde_json::from_value(adapter_request(&["search", q])?)
             .map_err(|_| "Ошибка поиска YouTube Music".into());
     }
     let v: Value = get("https://api.audius.co/v1/tracks/search")
@@ -851,7 +773,7 @@ fn download_once(t: &Track, quality: u8, recording: &str) -> Res<PathBuf> {
         return crate::demo::audio();
     }
     if matches!(t.source.as_str(), "yt" | "sc" | "bc" | "sp") {
-        let response = yt(&[
+        let response = adapter_request(&[
             "resolve",
             &serde_json::to_string(t).map_err(|_| "Ошибка кэша")?,
             match quality {
@@ -960,444 +882,6 @@ fn download_once(t: &Track, quality: u8, recording: &str) -> Res<PathBuf> {
     }
     result.map(|_| path)
 }
-fn artwork_bytes(url: &str) -> Option<Vec<u8>> {
-    let mut bytes = Vec::new();
-    get(url)
-        .timeout(Duration::from_secs(8))
-        .call()
-        .ok()?
-        .into_reader()
-        .take(6_000_000)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    image::guess_format(&bytes).ok()?;
-    Some(bytes)
-}
-
-fn spotify_art(url: &str) -> Option<String> {
-    let id = url.rsplit('/').next()?;
-    // Spotify's list thumbnails and album covers share the same album suffix.
-    if id.len() != 40 || !id.starts_with("ab67616d") || !id.bytes().all(|c| c.is_ascii_hexdigit()) {
-        return None;
-    }
-    Some(format!(
-        "https://i.scdn.co/image/ab67616d0000b273{}",
-        &id[16..]
-    ))
-}
-
-fn album_art(t: &Track) -> Option<String> {
-    let artist = t.artist.split([',', ';']).next()?.trim();
-    let title = t
-        .title
-        .split(" (feat.")
-        .next()?
-        .split(" - Remaster")
-        .next()?
-        .trim();
-    let norm = |s: &str| {
-        s.to_lowercase()
-            .replace('ё', "е")
-            .chars()
-            .filter(|c| c.is_alphanumeric())
-            .collect::<String>()
-    };
-    let (a, b) = (norm(artist), norm(title));
-    if a.is_empty() || b.is_empty() {
-        return None;
-    }
-    let data: Value = get("https://itunes.apple.com/search")
-        .query("term", &format!("{artist} {title}"))
-        .query("entity", "song")
-        .query("limit", "12")
-        .timeout(Duration::from_secs(6))
-        .call()
-        .ok()?
-        .into_json()
-        .ok()?;
-    data["results"]
-        .as_array()?
-        .iter()
-        .filter_map(|s| {
-            let name = norm(s["trackName"].as_str()?);
-            let who = norm(s["artistName"].as_str()?);
-            let delta = (s["trackTimeMillis"].as_u64()? / 1000).abs_diff(t.duration);
-            if !(name == b || name.starts_with(&format!("{b}feat")))
-                || !(who == a
-                    || (a.chars().count() >= 3
-                        && who.starts_with(&a)
-                        && norm(&t.artist).contains(&who)))
-                || (t.duration > 0 && delta > 12)
-            {
-                return None;
-            }
-            let url = s["artworkUrl100"].as_str()?;
-            url.starts_with("https://")
-                .then(|| (delta, url.replace("100x100bb", "600x600bb")))
-        })
-        .min_by_key(|v| v.0)
-        .map(|v| v.1)
-}
-
-pub fn warm_art(tracks: &[Track]) {
-    use std::sync::{mpsc, OnceLock};
-    static QUEUE: OnceLock<mpsc::Sender<Track>> = OnceLock::new();
-    let queue = QUEUE.get_or_init(|| {
-        let (tx, rx) = mpsc::channel::<Track>();
-        std::thread::spawn(move || {
-            for t in rx {
-                if data()
-                    .join(format!("cover-sp-hd-{}", t.safe_id()))
-                    .is_file()
-                {
-                    continue;
-                }
-                let _ = spotify_cover(&t);
-                std::thread::sleep(Duration::from_secs(if t.id.len() == 22 { 1 } else { 4 }));
-            }
-        });
-        tx
-    });
-    for t in tracks
-        .iter()
-        .filter(|t| t.source == "sp" && t.image.is_empty())
-    {
-        let _ = queue.send(t.clone());
-    }
-}
-fn spotify_url(t: &Track) -> String {
-    let mut url = t.image.clone();
-    if url.is_empty() && t.id.len() == 22 && t.id.bytes().all(|v| v.is_ascii_alphanumeric()) {
-        if let Ok(response) = get("https://open.spotify.com/oembed")
-            .query("url", &format!("https://open.spotify.com/track/{}", t.id))
-            .timeout(Duration::from_secs(6))
-            .call()
-        {
-            if let Ok(info) = response.into_json::<Value>() {
-                url = val(&info["thumbnail_url"]);
-            }
-        }
-    }
-    url
-}
-
-fn artwork_link(t: &Track) -> PathBuf {
-    data().join(format!("art-{}-{}.txt", t.source, t.safe_id()))
-}
-
-// Recover the public URL for older image caches without publishing local artwork.
-pub fn public_artwork(t: &Track) -> Option<String> {
-    if !matches!(t.source.as_str(), "sp" | "sc") {
-        return None;
-    }
-    let path = artwork_link(t);
-    if let Ok(url) = fs::read_to_string(&path) {
-        if url.starts_with("https://") {
-            return Some(url);
-        }
-    }
-    let url = if t.source == "sc" {
-        if t.image.starts_with("https://i1.sndcdn.com/artworks-") {
-            return Some(t.image.clone());
-        }
-        val(&yt(&["sc-cover-url", &t.id, &t.image, &t.url]).ok()?)
-    } else {
-        let url = spotify_url(t);
-        spotify_art(&url)
-            .or_else(|| (!url.is_empty()).then_some(url))
-            .or_else(|| album_art(t))?
-    };
-    if !url.starts_with("https://") {
-        return None;
-    }
-    let _ = fs::write(path, &url);
-    Some(url)
-}
-
-fn spotify_cover(t: &Track) -> Option<Vec<u8>> {
-    let path = data().join(format!("cover-sp-hd-{}", t.safe_id()));
-    if let Some(bytes) = fs::read(&path)
-        .ok()
-        .filter(|b| image::guess_format(b).is_ok())
-    {
-        return Some(bytes);
-    }
-    let url = spotify_url(t);
-    let load = |u: String| {
-        let bytes = artwork_bytes(&u)?;
-        let _ = fs::write(artwork_link(t), u);
-        Some(bytes)
-    };
-    let hd = spotify_art(&url)
-        .or_else(|| url.starts_with("https://").then(|| url.clone()))
-        .and_then(load)
-        .or_else(|| album_art(t).and_then(load));
-    if let Some(bytes) = hd {
-        let tmp = path.with_extension(format!("{:?}.tmp", std::thread::current().id()));
-        if fs::write(&tmp, &bytes).is_ok() {
-            let _ = fs::rename(&tmp, path);
-        }
-        let _ = fs::remove_file(tmp);
-        return Some(bytes);
-    }
-    // Never let a cached thumbnail prevent a later high-resolution retry.
-    fs::read(data().join(format!("cover-sp-{}", t.safe_id())))
-        .ok()
-        .or_else(|| {
-            if url.starts_with("https://") {
-                artwork_bytes(&url)
-            } else {
-                None
-            }
-        })
-}
-
-pub fn cover(t: &Track, custom: Option<PathBuf>) -> Option<image::RgbaImage> {
-    let bytes = if let Some(file) = custom.filter(|p| p.is_file()) {
-        fs::read(file).ok()?
-    } else if t.source == "demo" {
-        return Some(crate::demo::art());
-    } else if t.source == "yt"
-        && t.id == "thIdYTuAr0M"
-        && root().join("web/api/media/Barry_Dylan.png").is_file()
-    {
-        fs::read(root().join("web/api/media/Barry_Dylan.png")).ok()?
-    } else if t.source == "sp" {
-        spotify_cover(t)?
-    } else if t.source == "sc" {
-        let path = data().join(format!("cover-sc-{}", t.safe_id()));
-        if let Some(img) = fs::read(&path).ok().and_then(decode_cover) {
-            return Some(img);
-        }
-        // Use the same proxy, native trust store and runtime as catalog search.
-        let out = music_command()
-            .args(["-B", "-X", "utf8"])
-            .arg(root().join("native/youtube.py"))
-            .args(["sc-cover", &t.id, &t.image, &t.url])
-            .output()
-            .ok()?;
-        if !out.status.success() {
-            return None;
-        }
-        let img = decode_cover(&out.stdout)?;
-        if let Some(url) = String::from_utf8_lossy(&out.stderr)
-            .lines()
-            .find_map(|line| line.strip_prefix("artwork:https://"))
-        {
-            let _ = fs::write(artwork_link(t), format!("https://{url}"));
-        }
-        let tmp = path.with_extension(format!(
-            "{}-{:?}.tmp",
-            std::process::id(),
-            std::thread::current().id()
-        ));
-        if fs::write(&tmp, out.stdout).is_ok() {
-            let _ = fs::rename(&tmp, path);
-        }
-        let _ = fs::remove_file(tmp);
-        return Some(img);
-    } else if t.image.starts_with("https://") {
-        let path = data().join(format!(
-            "cover-{}-{}",
-            match t.source.as_str() {
-                "yt" => "yt",
-                "bc" => "bc",
-                "it" => "it",
-                "dz" => "dz",
-                _ => "au",
-            },
-            t.safe_id()
-        ));
-        if let Ok(bytes) = fs::read(&path) {
-            bytes
-        } else {
-            let bytes = artwork_bytes(&t.image)?;
-            let _ = fs::write(path, &bytes);
-            bytes
-        }
-    } else if t.source == "file" && !t.image.is_empty() {
-        fs::read(&t.image).ok()?
-    } else {
-        return None;
-    };
-    decode_cover(bytes)
-}
-
-fn decode_cover(bytes: impl AsRef<[u8]>) -> Option<image::RgbaImage> {
-    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
-        .with_guessed_format()
-        .ok()?;
-    let mut limits = image::Limits::default();
-    limits.max_alloc = Some(80_000_000);
-    reader.limits(limits);
-    let image = reader.decode().ok()?;
-    let side = image.width().min(image.height()).min(640);
-    Some(
-        image
-            .resize_to_fill(side, side, image::imageops::FilterType::Lanczos3)
-            .into_rgba8(),
-    )
-}
-
-#[derive(Default, Clone)]
-pub struct Lyrics {
-    pub lines: Vec<(f64, String)>,
-    pub source: String,
-    pub timed: bool,
-}
-#[derive(Deserialize)]
-pub struct LyricChoice {
-    pub artist: String,
-    pub title: String,
-    pub duration: u64,
-    pub timed: bool,
-    pub text: String,
-}
-pub fn lyric_search(title: &str, artist: &str, duration: u64) -> Res<Vec<LyricChoice>> {
-    serde_json::from_value(yt(&["lyric-search", title, artist, &duration.to_string()])?)
-        .map_err(|_| "Нет связи с LRCLIB".into())
-}
-impl Lyrics {
-    pub fn missing(&self) -> bool {
-        self.lines.is_empty() && self.source != "Ищем текст…"
-    }
-    pub fn file(p: &Path) -> Res<Self> {
-        let text = fs::read_to_string(p).map_err(|_| "Нужен файл UTF-8")?;
-        Ok(Self::parse(&text, "Файл"))
-    }
-    pub fn parse(text: &str, source: &str) -> Self {
-        let mut lines = vec![];
-        let mut offset = 0.;
-        for row in text.lines() {
-            let mut rest = row.trim_start_matches('\u{feff}').trim();
-            let mut times = vec![];
-            while let Some((tag, tail)) = rest.strip_prefix('[').and_then(|s| s.split_once(']')) {
-                rest = tail;
-                if let Some((m, s)) = tag.split_once(':') {
-                    if m == "offset" {
-                        offset = s.parse::<f64>().unwrap_or(0.) / 1000.;
-                        continue;
-                    }
-                    if let (Ok(m), Ok(s)) = (m.parse::<u32>(), s.replace(':', ".").parse::<f64>()) {
-                        if s.is_finite() {
-                            times.push(m as f64 * 60. + s)
-                        }
-                    }
-                }
-            }
-            for time in times {
-                lines.push((time, rest.trim().to_owned()))
-            }
-        }
-        lines.sort_by(|a, b| a.0.total_cmp(&b.0));
-        for (time, _) in &mut lines {
-            *time = (*time - offset).max(0.)
-        }
-        let timed = !lines.is_empty();
-        if !timed {
-            lines = text.lines().map(|s| (0., s.to_owned())).collect()
-        }
-        Self {
-            lines,
-            source: source.into(),
-            timed,
-        }
-    }
-}
-pub fn lyrics(t: &Track, refresh: bool) -> Res<Lyrics> {
-    if t.source == "demo" {
-        return Ok(crate::demo::words());
-    }
-    if matches!(t.source.as_str(), "it" | "dz") {
-        return Ok(Lyrics {
-            source: "Превью · без синхронизации".into(),
-            ..Default::default()
-        });
-    }
-    if t.source == "file" {
-        let file = Path::new(&t.id).with_extension("lrc");
-        if file.exists() {
-            return Lyrics::file(&file);
-        }
-    }
-    let cache = match t.source.as_str() {
-        "yt" => Some(data().join(format!("lyrics-{}.json", t.safe_id()))),
-        "sc" | "bc" | "au" | "sp" => {
-            Some(data().join(format!("lyrics-{}-{}.json", t.source, t.safe_id())))
-        }
-        _ => None,
-    };
-    let cached = cache
-        .as_ref()
-        .and_then(|path| fs::read(path).ok())
-        .and_then(|b| serde_json::from_slice::<Value>(&b).ok());
-    let v = if let Some(v) = cached.as_ref().filter(|v| {
-        !refresh
-            && v["match_version"] == 3
-            && (t.duration == 0
-                || v["duration"]
-                    .as_u64()
-                    .is_some_and(|d| d.abs_diff(t.duration) <= 3))
-    }) {
-        v.clone()
-    } else {
-        let video = if t.source == "yt" { &t.id } else { "" };
-        let previous = if refresh {
-            cached
-                .as_ref()
-                .map(|v| {
-                    if v["lines"].is_array() {
-                        "youtube"
-                    } else {
-                        v["fingerprint"].as_str().unwrap_or("")
-                    }
-                })
-                .unwrap_or("")
-        } else {
-            ""
-        };
-        let result = yt(&[
-            "lyrics",
-            video,
-            &t.title,
-            &t.artist,
-            &t.duration.to_string(),
-            previous,
-        ]);
-        match result {
-            Ok(mut v)
-                if v.get("source").is_some()
-                    && (previous.is_empty() || v["lrc"].is_string() || v["lines"].is_array()) =>
-            {
-                v["match_version"] = Value::from(3);
-                v["duration"] = Value::from(t.duration);
-                if let Some(path) = cache.filter(|_| t.duration > 0 || t.source == "yt") {
-                    let _ = fs::write(path, v.to_string());
-                }
-                v
-            }
-            _ if cached.is_some() && !refresh => cached.unwrap(),
-            Ok(_) if refresh => return Err("Другой текст не найден".into()),
-            other => other?,
-        }
-    };
-    let source = val(&v["source"]);
-    if let Some(rows) = v["lines"].as_array() {
-        return Ok(Lyrics {
-            source,
-            timed: true,
-            lines: rows
-                .iter()
-                .map(|row| (row[0].as_f64().unwrap_or(0.), val(&row[1])))
-                .collect(),
-        });
-    }
-    Ok(Lyrics::parse(
-        v["lrc"].as_str().or(v["text"].as_str()).unwrap_or_default(),
-        &source,
-    ))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

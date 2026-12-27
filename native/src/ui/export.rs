@@ -131,12 +131,13 @@ impl App {
             self.dirty();
         }
         let track = self.current.clone();
+        let key = track.key();
         let ready = track.cached().filter(|p| p.is_file());
         let disabled = if matches!(track.source.as_str(), "it" | "dz") {
             "Превью нельзя экспортировать"
         } else if ready.is_none() {
             "Сначала запустите трек для загрузки аудио"
-        } else if !self.art_data.contains_key(&track.key()) {
+        } else if self.artwork_cache.get(&key).is_none() {
             "Добавьте обложку в Студии"
         } else if self.lyrics.source == "Ищем текст…" {
             "Поиск текста…"
@@ -168,6 +169,9 @@ impl App {
                         self.export.status = "Выберите другой файл".into();
                         return;
                     }
+                    let Some(art) = self.artwork_cache.get(&key).map(|c| &c.image) else {
+                        return;
+                    };
                     let (tx, rx) = mpsc::channel();
                     self.export.cancel.store(false, Ordering::Relaxed);
                     self.export.progress.store(0, Ordering::Relaxed);
@@ -175,21 +179,17 @@ impl App {
                     let job = Job {
                         lyric_colors: (self.library.adaptive_lyrics
                             && !self.library.adaptive_export)
-                            .then(|| {
-                                Palette::new(self.accent(), Some(&self.art_data[&track.key()]))
-                            }),
+                            .then(|| Palette::new(self.accent(), Some(art))),
                         colors: Palette::new(
                             self.accent(),
-                            self.library
-                                .adaptive_export
-                                .then(|| &self.art_data[&track.key()]),
+                            self.library.adaptive_export.then_some(art),
                         ),
                         audio,
                         out,
                         title,
                         h,
                         words: self.lyrics.clone(),
-                        art: self.art_data[&track.key()].clone(),
+                        art: art.clone(),
                         style: self.library.art,
                         density: self.library.density,
                         scale: self.library.scale,

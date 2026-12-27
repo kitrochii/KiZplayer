@@ -35,6 +35,7 @@
     } else failures = 0;
     if (cmd?.stop || failures >= 3) {
       if (started && !paused && !ad) media ? media.pause() : button?.click();
+      if (failures >= 3) await send({status:'disconnect'});
       return;
     }
     if (!ready) {

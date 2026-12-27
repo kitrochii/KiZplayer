@@ -11,7 +11,7 @@ app=$work/KiZplayer.AppDir
 mkdir -p "$app"/{native,tools,fonts}
 cp "${CARGO_TARGET_DIR:-native/target}/release/kizplayer" "$app/AppRun"
 cp live.py music_cache.py "$app/"
-cp native/{youtube,sources,services,playlists,bridge,cloud,update}.py "$app/native/"
+cp native/{youtube,sources,services,playlists,cloud,update}.py "$app/native/"
 cp native/spotify.cjs "$app/native/"
 curl -fsSL --retry 3 https://registry.npmjs.org/playwright-core/-/playwright-core-1.66.0.tgz -o "$work/playwright.tgz"
 echo "48c71e982a7bfa578df2dd534f26aab915d19e85ea7aa931ea550da25ef30890  $work/playwright.tgz" | sha256sum -c -
@@ -24,6 +24,7 @@ tar -xJf "$work/node.tar.xz" -C "$work" "$node/bin/node" "$node/LICENSE"
 cp "$work/$node/bin/node" "$app/tools/node"
 cp "$work/$node/LICENSE" "$app/tools/NODE-LICENSE.txt"
 "$app/tools/node" --version
+"$app/tools/node" --test native/test_extension.cjs
 if [[ -f native/telegram-api.json ]]; then
   cp native/telegram-api.json "$app/native/"
 fi

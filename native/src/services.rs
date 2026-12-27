@@ -419,8 +419,10 @@ impl App {
                 let changed = result != &task.snapshot;
                 match apply(&mut self.library, result) {
                     Ok(()) => {
+                        self.library_view.invalidate();
                         s.previous = Some(result.clone());
                         if changed && matches!(self.page, crate::app::Page::List(_)) {
+                            self.library_view.close_filter();
                             self.page = crate::app::Page::Liked
                         }
                         "Синхронизировано".into()
