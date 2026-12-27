@@ -1,7 +1,14 @@
-use super::{adapter, data, val, Res, Track};
+mod lrclib;
+mod matching;
+mod online;
+mod youtube;
+
+#[cfg(test)]
+mod tests;
+
+use super::{data, val, Res, Track};
 use crate::lang::msg;
-use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::{fs, path::Path};
 
 #[derive(Default, Clone)]
@@ -10,7 +17,7 @@ pub struct Lyrics {
     pub source: String,
     pub timed: bool,
 }
-#[derive(Deserialize)]
+
 pub struct LyricChoice {
     pub artist: String,
     pub title: String,
@@ -18,11 +25,11 @@ pub struct LyricChoice {
     pub timed: bool,
     pub text: String,
 }
+
 pub fn lyric_search(title: &str, artist: &str, duration: u64) -> Res<Vec<LyricChoice>> {
-    let query = json!({"title": title, "artist": artist, "duration": duration});
-    serde_json::from_value(adapter::request("lyric-search", query)?)
-        .map_err(|_| msg::LRCLIB_ERROR.into())
+    lrclib::manual(title, artist, duration, lrclib::search)
 }
+
 impl Lyrics {
     pub fn missing(&self) -> bool {
         self.lines.is_empty() && self.source != msg::LOOKING_FOR_LYRICS
@@ -70,6 +77,7 @@ impl Lyrics {
         }
     }
 }
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum LyricLookup {
     Offline,
@@ -109,8 +117,19 @@ pub fn lyrics(t: &Track, mode: LyricLookup) -> Res<Lyrics> {
         }
         _ => None,
     };
+    resolve(t, mode, cache.as_deref(), |previous| {
+        online::lookup(t, previous, lrclib::search, youtube::requests())
+    })
+}
+
+fn resolve(
+    t: &Track,
+    mode: LyricLookup,
+    cache: Option<&Path>,
+    fetch: impl FnOnce(&str) -> Res<Value>,
+) -> Res<Lyrics> {
+    let refresh = mode == LyricLookup::Refresh;
     let cached = cache
-        .as_ref()
         .and_then(|path| fs::read(path).ok())
         .and_then(|b| serde_json::from_slice::<Value>(&b).ok());
     if let Some(v) = cached.as_ref().filter(|v| {
@@ -127,7 +146,6 @@ pub fn lyrics(t: &Track, mode: LyricLookup) -> Res<Lyrics> {
         return Ok(Lyrics::default());
     }
     let v = {
-        let video = if t.source == "yt" { &t.id } else { "" };
         let previous = if refresh {
             cached
                 .as_ref()
@@ -142,15 +160,7 @@ pub fn lyrics(t: &Track, mode: LyricLookup) -> Res<Lyrics> {
         } else {
             ""
         };
-        let query = json!({
-            "video": video,
-            "title": t.title,
-            "artist": t.artist,
-            "duration": t.duration,
-            "previous": previous,
-        });
-        let result = adapter::request("lyrics", query);
-        match result {
+        match fetch(previous) {
             Ok(mut v)
                 if v.get("source").is_some()
                     && (previous.is_empty() || v["lrc"].is_string() || v["lines"].is_array()) =>
@@ -158,7 +168,7 @@ pub fn lyrics(t: &Track, mode: LyricLookup) -> Res<Lyrics> {
                 v["match_version"] = Value::from(3);
                 v["duration"] = Value::from(t.duration);
                 if let Some(path) = cache.filter(|_| t.duration > 0 || t.source == "yt") {
-                    let _ = crate::storage::json(&path, &v);
+                    let _ = crate::storage::json(path, &v);
                 }
                 v
             }
@@ -186,42 +196,4 @@ fn decode(v: &Value) -> Res<Lyrics> {
         v["lrc"].as_str().or(v["text"].as_str()).unwrap_or_default(),
         &source,
     ))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn timed_lyrics_sort_repeat_and_apply_offset() {
-        let words = Lyrics::parse(
-            "\u{feff}[00:02.50][00:05.00]припев\n[00:00.02]старт\n[offset:100]",
-            "LRC",
-        );
-        assert!(words.timed);
-        assert_eq!(
-            words.lines,
-            vec![
-                (0., "старт".into()),
-                (2.4, "припев".into()),
-                (4.9, "припев".into())
-            ]
-        );
-    }
-
-    #[test]
-    fn offline_prefers_lrc_then_txt_and_never_needs_an_adapter() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("song.flac");
-        let track = Track::local(path.clone());
-        assert!(lyrics(&track, LyricLookup::Offline).unwrap().missing());
-        fs::write(path.with_extension("txt"), "Пример").unwrap();
-        let plain = lyrics(&track, LyricLookup::Automatic).unwrap();
-        assert!(!plain.timed);
-        assert_eq!(plain.lines[0].1, "Пример");
-        fs::write(path.with_extension("lrc"), "[00:01.20]Строка").unwrap();
-        let synced = lyrics(&track, LyricLookup::Offline).unwrap();
-        assert!(synced.timed);
-        assert_eq!(synced.lines[0], (1.2, "Строка".into()));
-    }
 }

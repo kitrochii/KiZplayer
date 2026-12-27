@@ -2,6 +2,7 @@ mod adapter;
 mod artwork;
 mod audio_cache;
 mod download;
+pub(crate) mod http;
 mod library;
 mod lyrics;
 mod proxy;
@@ -19,6 +20,7 @@ pub use audio_cache::{audio_origin, saved_recordings};
 #[cfg(test)]
 pub use download::audio;
 pub use download::download;
+use http::get;
 pub use library::{CustomTheme, Library, List, Repeat};
 pub use lyrics::{lyric_search, lyrics, LyricChoice, LyricLookup, Lyrics};
 pub use runtime::{data, encoder, media_command, node, root};
@@ -28,10 +30,7 @@ pub use search::{interactive_search, suggestions, ALL, SOURCES};
 pub use track::{Track, AUDIO_EXTENSIONS};
 
 use serde_json::Value;
-use std::{
-    sync::atomic::{AtomicBool, AtomicU16, Ordering},
-    time::Duration,
-};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 
 pub type Res<T> = Result<T, String>;
 
@@ -43,13 +42,6 @@ pub fn network(port: u16, fallback: bool, direct: bool) {
     PROXY.store(port, Ordering::Relaxed);
     DIRECT.store(direct, Ordering::Relaxed);
     FALLBACK.store(fallback, Ordering::Relaxed);
-}
-
-fn get(url: &str) -> ureq::Request {
-    static HTTP: std::sync::LazyLock<ureq::Agent> = std::sync::LazyLock::new(ureq::agent);
-    HTTP.get(url)
-        .timeout(Duration::from_secs(35))
-        .set("User-Agent", "KiZplayer/1.0")
 }
 
 fn val(v: &Value) -> String {

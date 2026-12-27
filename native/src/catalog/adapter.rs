@@ -43,7 +43,7 @@ pub(super) fn request(action: &str, data: Value) -> Res<Value> {
     parse_output(action, &out.stdout)
 }
 
-fn parse_output(action: &str, output: &[u8]) -> Res<Value> {
+pub(super) fn parse_output(action: &str, output: &[u8]) -> Res<Value> {
     let last = output
         .rsplit(|b| *b == b'\n')
         .find(|row| !row.iter().all(u8::is_ascii_whitespace))
@@ -59,7 +59,6 @@ fn service_error(action: &str, code: &str) -> &'static str {
     match action {
         _ if code != "unavailable" => explanation(code),
         "combined-live" | "resolve" => explanation(code),
-        "lyrics" | "lyric-search" => msg::LRCLIB_ERROR,
         _ if action.starts_with("sc-") => msg::SOUNDCLOUD_UNAVAILABLE,
         "combined" | "bandcamp" => msg::CATALOG_UNAVAILABLE,
         _ => msg::YOUTUBE_TIMEOUT,
@@ -212,8 +211,8 @@ mod tests {
         assert_eq!(parse_output("search", output).unwrap(), json!([]));
         let unavailable = br#"{"error":"unavailable"}"#;
         assert_eq!(
-            parse_output("lyrics", unavailable).unwrap_err(),
-            msg::LRCLIB_ERROR
+            parse_output("youtube-lyrics", unavailable).unwrap_err(),
+            msg::YOUTUBE_TIMEOUT
         );
         assert_eq!(parse_output("search", b"").unwrap_err(), NO_RESPONSE);
     }

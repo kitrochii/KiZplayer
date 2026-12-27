@@ -3,19 +3,13 @@ mod spotify;
 
 pub use spotify::warm_art;
 
-use super::{data, get, Track};
+use super::{data, get, http::read_limited, Track};
 use std::{fs, io::Read, path::PathBuf, time::Duration};
 
 const MAX_IMAGE_BYTES: u64 = 6_000_000;
 
-fn read_limited(reader: impl Read, limit: u64) -> Option<Vec<u8>> {
-    let mut bytes = Vec::new();
-    reader.take(limit + 1).read_to_end(&mut bytes).ok()?;
-    (bytes.len() as u64 <= limit).then_some(bytes)
-}
-
 fn read_image(reader: impl Read) -> Option<Vec<u8>> {
-    let bytes = read_limited(reader, MAX_IMAGE_BYTES)?;
+    let bytes = read_limited(reader, MAX_IMAGE_BYTES).ok()?;
     image::guess_format(&bytes).ok()?;
     Some(bytes)
 }
