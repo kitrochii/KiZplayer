@@ -1,6 +1,6 @@
 use super::*;
 
-const PRESETS: [&str; 3] = ["Терминал", "Фарфор", "Лён"];
+const PRESETS: [&str; 3] = [msg::TERMINAL, msg::PORCELAIN, msg::LINEN];
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct Colors {
@@ -189,7 +189,7 @@ impl App {
         }
     }
     pub(super) fn theme_settings(&mut self, ui: &mut Ui) {
-        ui.heading(tr("Темы"));
+        ui.heading(tr(msg::THEMES));
         let id = ui.id().with("theme-draft");
         let mut draft = ui.data_mut(|d| d.get_temp::<Draft>(id));
         let before = self.colors();
@@ -223,7 +223,7 @@ impl App {
                 });
             }
             ui.horizontal_wrapped(|ui| {
-                if ui.button(tr("Новая тема")).clicked() {
+                if ui.button(tr(msg::NEW_THEME)).clicked() {
                     let c = self.colors();
                     draft = Some(Draft {
                         index: None,
@@ -237,7 +237,7 @@ impl App {
                 }
                 if let Some(i) = self.library.theme.checked_sub(PRESETS.len()) {
                     if let Some(t) = self.library.themes.get(i) {
-                        if ui.button(tr("Изменить тему")).clicked() {
+                        if ui.button(tr(msg::EDIT_THEME)).clicked() {
                             draft = Some(Draft {
                                 index: Some(i),
                                 theme: t.clone(),
@@ -251,13 +251,13 @@ impl App {
             ui.add(
                 TextEdit::singleline(&mut t.name)
                     .char_limit(26)
-                    .hint_text(tr("Название")),
+                    .hint_text(tr(msg::NAME)),
             );
             ui.horizontal_wrapped(|ui| {
                 for (name, value) in [
-                    ("Фон", &mut t.background),
-                    ("Надписи", &mut t.text),
-                    ("Акцент", &mut t.accent),
+                    (msg::BACKGROUND, &mut t.background),
+                    (msg::TEXT_COLOR, &mut t.text),
+                    (msg::ACCENT, &mut t.accent),
                 ] {
                     ui.horizontal(|ui| {
                         ui.color_edit_button_srgb(value);
@@ -290,14 +290,14 @@ impl App {
                     );
                 });
             if !c.readable() {
-                ui.label(tr("Выберите более контрастные цвета"));
+                ui.label(tr(msg::LOW_CONTRAST));
             }
             let mut close = false;
             ui.horizontal_wrapped(|ui| {
                 if ui
                     .add_enabled(
                         c.readable() && !t.name.trim().is_empty(),
-                        Button::new(tr("Сохранить")),
+                        Button::new(tr(msg::SAVE)),
                     )
                     .clicked()
                 {
@@ -310,11 +310,11 @@ impl App {
                     self.library.theme = PRESETS.len() + i;
                     close = true;
                 }
-                if ui.button(tr("Отменить")).clicked() {
+                if ui.button(tr(msg::CANCEL)).clicked() {
                     close = true
                 }
                 if let Some(i) = edit.index {
-                    if ui.button(tr("Удалить тему")).clicked() {
+                    if ui.button(tr(msg::DELETE_THEME)).clicked() {
                         self.library.themes.remove(i);
                         self.library.theme = 0;
                         close = true;

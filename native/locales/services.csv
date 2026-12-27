@@ -1,0 +1,32 @@
+key,ru,en
+ARCHIVE_NOTICE,Архив не шифрует данные. Не добавляйте участников в группу.,Archiving adds no encryption. Do not add members to the group.
+AUTO_SYNC,Автосинхронизация · Архив / KiZplayer Cloud,Auto-sync · Archive / KiZplayer Cloud
+CONNECTING,Подключение…,Connecting…
+CONTINUE,Продолжить,Continue
+CREATE_APP,Создать приложение,Create app
+DISCONNECT,Отключить,Disconnect
+DISCORD_ACTIVITY,Показывать трек в Discord,Show current song in Discord
+DISCORD_CONNECTED,Discord подключён,Discord connected
+DISCORD_REJECTED,Discord отклонил запрос. Проверьте ID.,Discord rejected the request. Check the ID.
+DISCORD_WAITING,Ожидание Discord…,Waiting for Discord…
+ENTER_APP_ID,Введите Application ID,Enter an Application ID
+LIBRARY_CHANGED,Библиотека изменилась. Повторите синхронизацию.,Library changed. Sync again.
+LOGIN_ERROR,Проверьте код или пароль и войдите снова,Check your code or password and sign in again
+PHONE,+ Номер телефона,+ Phone number
+PHONE_ERROR,Проверьте номер и код страны,Check phone number and country code
+SETUP,Настройка,Setup
+SIGNED_IN,Вход выполнен,Signed in
+SIGNED_OUT,Сеанс завершён,Signed out
+SYNC,Синхронизировать,Sync now
+SYNCED,Синхронизировано,Synced
+SYNC_DESCRIPTION,"Плейлисты, лайки и замены треков. Локальные файлы и сеанс остаются на устройстве.","Playlists, likes and track replacements. Local files and session stay on this device."
+SYNC_ERROR,Ошибка синхронизации,Sync failed
+SYNC_STOPPED,Синхронизация остановлена: проверьте описание и участников группы.,Sync stopped: check group description and members.
+TELEGRAM_CODE,Код из Telegram,Telegram code
+TELEGRAM_LOGIN,Войти в Telegram,Sign in to Telegram
+TELEGRAM_LOGIN_ERROR,Не удалось войти в Telegram,Telegram sign-in failed
+TELEGRAM_RELOGIN,Войдите в Telegram повторно,Sign in to Telegram again
+TELEGRAM_RETRY,Telegram просит повторить позже,Telegram asks you to try again later
+TELEGRAM_SESSION_NOTICE,"KiZplayer создаст личную группу в архиве. Код и пароль передаются только Telegram и не сохраняются. Сеанс защищён средствами ОС, но даёт доступ ко всему аккаунту. Отозвать: Telegram → Настройки → Устройства.","KiZplayer creates a private archived group. Only Telegram handles authentication. Code and password are not saved. The OS protects the session, which grants full account access. Revoke in Telegram → Settings → Devices."
+TELEGRAM_SETUP_REQUIRED,Не настроен Telegram API. См. «Настройка».,Telegram API not configured. See Setup.
+TWO_FACTOR_PASSWORD,Пароль двухэтапной проверки,Two-step verification password

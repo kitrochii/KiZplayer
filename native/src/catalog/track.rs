@@ -1,3 +1,4 @@
+use crate::lang::msg;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -49,10 +50,10 @@ impl Track {
             "au" => "Audius",
             "sc" => "SoundCloud",
             "bc" => "Bandcamp",
-            "dz" => "Deezer · превью",
-            "it" => "iTunes · превью",
+            "dz" => msg::DEEZER_PREVIEW,
+            "it" => msg::ITUNES_PREVIEW,
             "demo" => "KiZplayer",
-            _ => "На устройстве",
+            _ => msg::ON_DEVICE,
         }
     }
 
@@ -69,7 +70,7 @@ impl Track {
 
     pub fn local(path: PathBuf) -> Self {
         let name = path.file_stem().unwrap_or_default().to_string_lossy();
-        let (artist, title) = name.split_once(" - ").unwrap_or(("Локальный файл", &name));
+        let (artist, title) = name.split_once(" - ").unwrap_or((msg::LOCAL_FILE, &name));
         let image = ["jpg", "png", "webp", "jpeg"]
             .iter()
             .map(|ext| path.with_extension(ext))

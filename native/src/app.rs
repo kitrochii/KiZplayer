@@ -1,5 +1,6 @@
 mod artwork;
 mod cache;
+use crate::lang::msg;
 use cache::CacheJob;
 mod queue;
 mod session;
@@ -218,7 +219,7 @@ impl App {
         self.library_view.invalidate();
         self.pending_save = None;
         if self.library.save().is_err() {
-            self.notify("Не удалось сохранить медиатеку");
+            self.notify(msg::LIBRARY_SAVE_ERROR);
             self.dirty();
         } else {
             self.services.library_saved(&self.library);
@@ -347,7 +348,7 @@ impl App {
         if reset {
             self.library.custom_art.remove(&key);
         } else if let Some(file) = rfd::FileDialog::new()
-            .add_filter(crate::lang::tr("Обложка"), &["png", "jpg", "jpeg", "webp"])
+            .add_filter(crate::lang::tr(msg::COVER), &["png", "jpg", "jpeg", "webp"])
             .pick_file()
         {
             self.library.custom_art.insert(key.clone(), file);
@@ -376,7 +377,7 @@ impl App {
         let artist = self.finder.artist.trim().to_owned();
         let duration = self.current.duration;
         self.finder.pending = true;
-        self.finder.status = "Ищем текст…".into();
+        self.finder.status = msg::LOOKING_FOR_LYRICS.into();
         self.finder.results.clear();
         self.finder_id += 1;
         let id = self.finder_id;
@@ -391,7 +392,7 @@ impl App {
             h.finish()
         }));
         if crate::storage::bytes(&path, &choice.text).is_err() {
-            self.finder.status = "Ошибка кэша".into();
+            self.finder.status = msg::CACHE_ERROR.into();
             return;
         }
         self.words_id += 1;
@@ -408,10 +409,10 @@ impl App {
             self.finder_id += 1;
             self.finder.results.clear();
             self.finder.pending = true;
-            self.finder.status = "Ищем текст…".into();
+            self.finder.status = msg::LOOKING_FOR_LYRICS.into();
         } else {
             self.lyrics = Lyrics {
-                source: "Ищем текст…".into(),
+                source: msg::LOOKING_FOR_LYRICS.into(),
                 ..Default::default()
             };
         }
@@ -438,7 +439,7 @@ impl App {
     }
     pub fn import_lyrics(&mut self) {
         if let Some(p) = rfd::FileDialog::new()
-            .add_filter(crate::lang::tr("Тексты"), &["lrc", "txt"])
+            .add_filter(crate::lang::tr(msg::LYRIC_FILES), &["lrc", "txt"])
             .pick_file()
         {
             match Lyrics::file(&p) {
@@ -465,7 +466,7 @@ impl App {
     }
     pub fn file_dialog(&mut self) {
         if let Some(paths) = rfd::FileDialog::new()
-            .add_filter(crate::lang::tr("Музыка"), AUDIO_EXTENSIONS)
+            .add_filter(crate::lang::tr(msg::MUSIC), AUDIO_EXTENSIONS)
             .pick_files()
         {
             self.files(paths)
@@ -571,7 +572,7 @@ impl App {
         } else if self.deck.sink.is_none() && self.deck.duration > 0. {
             self.resume = time;
         } else if !self.deck.seek(time) {
-            self.notify("Сначала запустите трек")
+            self.notify(msg::PLAY_FIRST)
         } else {
             self.presence.invalidate();
         }
@@ -596,7 +597,7 @@ impl App {
         let pos = self.pos();
         let Ok(tab) = crate::browser::Tab::open(self.ctx.clone(), url, pos, self.library.volume)
         else {
-            self.notify("Не удалось запустить связь с браузером");
+            self.notify(msg::TAB_START_ERROR);
             return false;
         };
         self.audio_id += 1;
@@ -618,7 +619,7 @@ impl App {
                     self.resume = 0.;
                     self.presence.invalidate();
                     if !tab.playing {
-                        self.notify("Если звук не начался, нажмите ▶ во вкладке сайта");
+                        self.notify(msg::TAB_PLAY_HINT);
                     }
                 }
             }
@@ -638,11 +639,11 @@ impl App {
                     self.dirty();
                 }
                 self.notify(if connected {
-                    "Связь с вкладкой прервана"
+                    msg::TAB_LOST
                 } else if attached {
-                    "Сайт не начал воспроизведение. Проверьте вход и нажмите ▶ во вкладке."
+                    msg::TAB_PLAY_ERROR
                 } else {
-                    "Нет связи с расширением KiZplayer"
+                    msg::TAB_NO_EXTENSION
                 });
             }
         }
@@ -702,7 +703,7 @@ impl App {
     fn skip_failed(&mut self) {
         self.notify(format!(
             "{}: {}",
-            crate::lang::tr("Пропущено"),
+            crate::lang::tr(msg::SKIPPED),
             self.current.title
         ));
         self.skipped += 1;
@@ -763,7 +764,7 @@ impl App {
                                 {
                                     self.notify(format!(
                                         "{}: {other}",
-                                        crate::lang::tr("Резервный источник")
+                                        crate::lang::tr(msg::FALLBACK_SOURCE)
                                     ))
                                 }
                             }
@@ -803,7 +804,7 @@ impl App {
                         }
                         Err(msg) => {
                             if self.library.browser_fallback
-                                && msg != "Нет устройства воспроизведения"
+                                && msg != msg::NO_OUTPUT
                                 && self.current.cached().is_none()
                                 && self.browser_play()
                             {
@@ -825,7 +826,7 @@ impl App {
                                     explanation("tls-trust"),
                                 ]
                                 .contains(&msg.as_str())
-                                && msg != "Нет устройства воспроизведения"
+                                && msg != msg::NO_OUTPUT
                             {
                                 self.skip_failed();
                                 continue;
@@ -833,7 +834,7 @@ impl App {
                             self.error = msg.clone();
                             if matches!(self.current.source.as_str(), "yt" | "sc" | "bc" | "sp")
                                 && self.dialog.is_none()
-                                && msg != "Нет устройства воспроизведения"
+                                && msg != msg::NO_OUTPUT
                             {
                                 self.dialog = Some(Dialog::Unavailable(self.current.clone(), msg))
                             } else {
@@ -847,7 +848,7 @@ impl App {
                     match result {
                         Ok(rows) => {
                             self.finder.status = if rows.is_empty() {
-                                "Нет результатов".into()
+                                msg::NO_MATCHES.into()
                             } else {
                                 String::new()
                             };
@@ -868,9 +869,7 @@ impl App {
                             self.dirty();
                         }
                         other => {
-                            let msg = other
-                                .err()
-                                .unwrap_or_else(|| "Другой текст не найден".into());
+                            let msg = other.err().unwrap_or_else(|| msg::NO_OTHER_LYRICS.into());
                             self.finder.status = msg.clone();
                             self.notify(msg);
                         }
@@ -907,7 +906,7 @@ impl App {
             if remaining.is_zero() {
                 self.pending_save = None;
                 if self.library.save().is_err() {
-                    self.notify("Не удалось сохранить медиатеку")
+                    self.notify(msg::LIBRARY_SAVE_ERROR)
                 } else {
                     self.services.library_saved(&self.library);
                 }

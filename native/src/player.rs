@@ -1,10 +1,11 @@
 use crate::catalog::Res;
+use crate::lang::msg;
 use rodio::{Decoder, OutputStream, OutputStreamBuilder, Sink, Source};
 use std::{fs::File, io::BufReader, path::Path, time::Duration};
 
 fn decode(path: &Path) -> Res<Decoder<BufReader<File>>> {
-    let file = File::open(path).map_err(|_| "Файл не найден")?;
-    Decoder::try_from(file).map_err(|_| "Формат записи не поддерживается".into())
+    let file = File::open(path).map_err(|_| msg::FILE_MISSING)?;
+    Decoder::try_from(file).map_err(|_| msg::UNSUPPORTED_RECORDING.into())
 }
 
 struct Preview {
@@ -27,8 +28,8 @@ impl Deck {
         let stream = match &self.stream {
             Some(stream) => stream,
             None => {
-                let mut stream = OutputStreamBuilder::open_default_stream()
-                    .map_err(|_| "Нет устройства воспроизведения")?;
+                let mut stream =
+                    OutputStreamBuilder::open_default_stream().map_err(|_| msg::NO_OUTPUT)?;
                 stream.log_on_drop(false);
                 self.stream.insert(stream)
             }

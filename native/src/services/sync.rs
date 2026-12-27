@@ -1,4 +1,5 @@
-use super::{Services, Task};
+use super::{Action, Services, Task, LINK_ERROR};
+use crate::lang::msg;
 use crate::{
     app::{App, Page},
     catalog::{data, Library, List, Res, Track},
@@ -125,7 +126,7 @@ fn apply_if_changed(
         recordings: BTreeMap<String, String>,
     }
 
-    let mut incoming = Incoming::deserialize(result).map_err(|_| "Ошибка синхронизации")?;
+    let mut incoming = Incoming::deserialize(result).map_err(|_| msg::SYNC_ERROR)?;
     restore_files(&l.liked, &mut incoming.liked);
     restore_lists(&l.lists, &mut incoming.lists);
     if !l.recordings.is_empty() {
@@ -145,7 +146,7 @@ fn apply_if_changed(
     swap(l);
     if save(l).is_err() {
         swap(l);
-        return Err("Не удалось сохранить медиатеку".into());
+        return Err(msg::LIBRARY_SAVE_ERROR.into());
     }
     Ok(true)
 }
@@ -162,19 +163,19 @@ impl Services {
         }
     }
 
-    fn cloud_error(&mut self, action: &str, code: Option<&str>) -> &'static str {
+    fn cloud_error(&mut self, action: Action, code: Option<&str>) -> &'static str {
         match code {
-            Some("client") => "Не настроен Telegram API. См. «Настройка».",
-            Some("private") => "Синхронизация остановлена: проверьте описание и участников группы.",
-            Some("wait") => "Telegram просит повторить позже",
-            Some("phone") => "Проверьте номер и код страны",
-            Some("code") => "Проверьте код или пароль и войдите снова",
+            Some("client") => msg::TELEGRAM_SETUP_REQUIRED,
+            Some("private") => msg::SYNC_STOPPED,
+            Some("wait") => msg::TELEGRAM_RETRY,
+            Some("phone") => msg::PHONE_ERROR,
+            Some("code") => msg::LOGIN_ERROR,
             Some("relogin") => {
                 self.reauth = true;
-                "Войдите в Telegram повторно"
+                msg::TELEGRAM_RELOGIN
             }
-            _ if action == "link" => "Не удалось войти в Telegram",
-            _ => "Ошибка синхронизации",
+            _ if action == Action::Link => LINK_ERROR,
+            _ => msg::SYNC_ERROR,
         }
     }
 }
@@ -191,7 +192,7 @@ impl App {
             .saturating_duration_since(Instant::now());
         if delay.is_zero() && self.dialog.is_none() {
             s.next_sync = Some(Instant::now() + SYNC_INTERVAL);
-            s.start("sync", snapshot(&self.library));
+            s.start(Action::Sync, snapshot(&self.library));
         } else {
             self.ctx
                 .request_repaint_after(delay.max(Duration::from_secs(1)));
@@ -204,18 +205,18 @@ impl App {
         s.answer.clear();
         s.linked = linked();
         let result = value.get_mut("result");
-        if task.action == "link" && result.is_some() {
+        if task.action == Action::Link && result.is_some() {
             s.reauth = false;
             s.next_sync = None;
-        } else if task.action == "sync" {
+        } else if task.action == Action::Sync {
             s.next_sync = Some(Instant::now() + SYNC_INTERVAL);
         }
         self.ctx.request_repaint();
         let status = match (result, &task.snapshot) {
             (None, _) => s.cloud_error(task.action, value["error"].as_str()).into(),
             (Some(result), Some(sent)) => self.finish_sync(sent, result.take()),
-            _ if s.linked => "Вход выполнен".into(),
-            _ => "Сеанс завершён".into(),
+            _ if s.linked => msg::SIGNED_IN.into(),
+            _ => msg::SIGNED_OUT.into(),
         };
         self.services.cloud_status = status;
     }
@@ -223,7 +224,7 @@ impl App {
     fn finish_sync(&mut self, sent: &Arc<Value>, result: Value) -> String {
         if self.dialog.is_some() || snapshot(&self.library) != **sent {
             self.services.next_sync = Some(Instant::now() + CHANGE_DELAY);
-            return "Библиотека изменилась. Повторите синхронизацию.".into();
+            return msg::LIBRARY_CHANGED.into();
         }
         let changed = match apply_if_changed(&mut self.library, sent, &result, Library::save) {
             Ok(changed) => changed,
@@ -237,14 +238,14 @@ impl App {
             }
         }
         if crate::storage::json(&data().join("telegram-base.json"), &result).is_err() {
-            return "Ошибка синхронизации".into();
+            return msg::SYNC_ERROR.into();
         }
         self.services.previous = Some(if changed {
             Arc::new(result)
         } else {
             Arc::clone(sent)
         });
-        "Синхронизировано".into()
+        msg::SYNCED.into()
     }
 }
 

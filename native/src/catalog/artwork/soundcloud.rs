@@ -1,5 +1,5 @@
 use super::{read_image, MAX_IMAGE_BYTES};
-use crate::catalog::{music_command, root, Track, DIRECT, PROXY};
+use crate::catalog::{adapter, Track, DIRECT, PROXY};
 use std::{
     sync::{atomic::Ordering, LazyLock},
     time::Duration,
@@ -81,9 +81,7 @@ fn direct_artwork(t: &Track) -> Option<(Vec<u8>, String)> {
 }
 
 fn recovered_artwork(t: &Track) -> Option<(Vec<u8>, String)> {
-    let out = music_command()
-        .args(["-B", "-X", "utf8"])
-        .arg(root().join("native/youtube.py"))
+    let out = adapter::command()
         .args(["sc-cover", &t.id, &t.image, &t.url])
         .output()
         .ok()?;

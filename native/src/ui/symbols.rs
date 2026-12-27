@@ -89,7 +89,7 @@ pub(super) fn service(ui: &Ui, center: Pos2, size: f32, source: usize, color: C)
 pub(super) fn actions(ui: &mut Ui, accent: C) -> Option<usize> {
     let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 44.), Sense::hover());
     let mut clicked = None;
-    for (i, name) in ["Сеть и диагностика", "Повторить", "Заменить", "Пропустить"]
+    for (i, name) in [msg::NETWORK, msg::RETRY, msg::REPLACE, msg::SKIP]
         .iter()
         .enumerate()
     {

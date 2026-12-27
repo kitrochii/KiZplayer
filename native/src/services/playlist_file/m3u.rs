@@ -1,9 +1,10 @@
 use super::{Preview, READ};
 use crate::catalog::{Track, AUDIO_EXTENSIONS};
+use crate::lang::msg;
 use std::path::{Path, PathBuf};
 
 pub(super) fn parse(bytes: &[u8], path: &Path) -> Result<Preview, &'static str> {
-    let text = std::str::from_utf8(bytes).map_err(|_| "Сохраните плейлист в UTF-8")?;
+    let text = std::str::from_utf8(bytes).map_err(|_| msg::PLAYLIST_UTF8)?;
     let base = path.parent().ok_or(READ)?;
     let mut result = Preview::new(
         path.file_stem()
@@ -44,7 +45,7 @@ pub(super) fn parse(bytes: &[u8], path: &Path) -> Result<Preview, &'static str> 
         }
     }
     if result.list.tracks.is_empty() {
-        return Err("В плейлисте нет доступных локальных аудиофайлов");
+        return Err(msg::M3U_EMPTY);
     }
     Ok(result)
 }

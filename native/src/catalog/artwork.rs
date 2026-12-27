@@ -3,7 +3,7 @@ mod spotify;
 
 pub use spotify::warm_art;
 
-use super::{adapter_request, data, get, val, Track};
+use super::{adapter, data, get, val, Track};
 use std::{fs, io::Read, path::PathBuf, time::Duration};
 
 const MAX_IMAGE_BYTES: u64 = 6_000_000;
@@ -49,7 +49,7 @@ pub fn public_artwork(t: &Track) -> Option<String> {
         if soundcloud::image_url(t).is_some() {
             return Some(t.image.clone());
         }
-        val(&adapter_request(&["sc-cover-url", &t.id, &t.image, &t.url]).ok()?)
+        val(&adapter::request(&["sc-cover-url", &t.id, &t.image, &t.url]).ok()?)
     } else {
         spotify::public_url(t)?
     };

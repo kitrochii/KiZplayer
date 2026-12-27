@@ -1,0 +1,12 @@
+key,ru,en
+AUTO_UPDATE,Автообновление с GitHub,Automatic updates from GitHub
+CHECKING_UPDATES,Проверяем GitHub…,Checking GitHub…
+CHECK_UPDATES,Проверить обновления,Check for updates
+INSTALL_UPDATES,Установить обновления,Install updates
+PROJECT_LINK,KiZplayer на GitHub,KiZplayer on GitHub
+UPDATED,Обновлено. Перезапустите плеер,Updated. Restart the player
+UPDATE_FAILED,Не удалось обновить плеер,Update failed
+UPDATE_ON_EXIT,Установится при выходе через трей,Will install when you quit from the tray
+UPDATE_READY,Обновление готово · Нужен перезапуск,Update ready · Restart required
+UPDATE_REQUIREMENTS,Автообновление доступно в ZIP и AppImage,Automatic updates require the ZIP or AppImage build
+UP_TO_DATE,Установлена последняя версия,Up to date

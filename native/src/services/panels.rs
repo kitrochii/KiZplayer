@@ -1,8 +1,8 @@
-use super::{import::PLAYLIST_EXTENSIONS, sync::snapshot, Services};
+use super::{import::PLAYLIST_EXTENSIONS, sync::snapshot, Action, Services};
 use crate::{
     app::{App, Page},
     catalog::{data, root, warm_art},
-    lang::tr,
+    lang::{msg, tr},
     ui::replace::Picker,
 };
 use eframe::egui::*;
@@ -11,22 +11,18 @@ use serde_json::{json, Value};
 impl App {
     pub fn import_panel(&mut self, ui: &mut Ui) -> bool {
         let s = &mut self.services;
-        ui.label(tr(
-            "Публичный плейлист · Spotify, SoundCloud, Яндекс Музыка, YouTube Music, VK Музыка",
-        ));
-        ui.small(tr(
-            "Spotify: список сохраняется сразу. Звук ищется при запуске или кэшировании.",
-        ));
+        ui.label(tr(msg::PLAYLIST_LINK_HINT));
+        ui.small(tr(msg::SPOTIFY_IMPORT_HINT));
         if s.reading.is_some() {
-            if ui.button(tr("Отменить")).clicked() {
+            if ui.button(tr(msg::CANCEL)).clicked() {
                 s.reading = None;
                 s.import_status.clear();
             }
         } else if let Some(task) = &s.task {
-            if matches!(task.action, "import" | "replace") {
+            if task.action.is_import() {
                 s.cancel_button(ui);
             } else {
-                ui.label(tr("Дождитесь завершения операции"));
+                ui.label(tr(msg::WAIT_FOR_TASK));
             }
         } else if self.import_controls(ui) {
             return true;
@@ -58,11 +54,11 @@ impl App {
             return false;
         };
         ui.text_edit_singleline(&mut list.name);
-        ui.label(format!("{}: {}", tr("Будет добавлено"), list.tracks.len()));
+        ui.label(format!("{}: {}", tr(msg::WILL_ADD), list.tracks.len()));
         let can_create = !list.tracks.is_empty() && !list.name.trim().is_empty();
         self.missing_tracks(ui);
         if ui
-            .add_enabled(can_create, Button::new(tr("Создать плейлист")))
+            .add_enabled(can_create, Button::new(tr(msg::CREATE_PLAYLIST)))
             .clicked()
         {
             let list = self.services.preview.take().unwrap();
@@ -81,10 +77,10 @@ impl App {
             return;
         }
         let mut skip = None;
-        ui.label(format!("{}: {}", tr("Не найдено"), s.missing.len()));
+        ui.label(format!("{}: {}", tr(msg::NOT_FOUND), s.missing.len()));
         let replace_missing = ui
-            .button(tr("Заменить все ненайденные"))
-            .on_hover_text(tr("Искать в SoundCloud"))
+            .button(tr(msg::REPLACE_ALL))
+            .on_hover_text(tr(msg::SEARCH_SOUNDCLOUD))
             .clicked();
         ui.spacing_mut().item_spacing.y = 5.;
         ScrollArea::vertical()
@@ -94,13 +90,13 @@ impl App {
                     let name = &s.missing[i].1;
                     ui.horizontal(|ui| {
                         if ui
-                            .button(tr("Заменить"))
-                            .on_hover_text(tr("Искать в SoundCloud"))
+                            .button(tr(msg::REPLACE))
+                            .on_hover_text(tr(msg::SEARCH_SOUNDCLOUD))
                             .clicked()
                         {
                             self.dialog = Some(Picker::missing(i, name, &self.ctx));
                         }
-                        if ui.button(tr("Пропустить")).clicked() {
+                        if ui.button(tr(msg::SKIP)).clicked() {
                             skip = Some(i)
                         }
                         ui.add(Label::new(name.as_str()).truncate())
@@ -112,7 +108,7 @@ impl App {
             s.skip_missing(i)
         }
         if replace_missing && !s.missing.is_empty() {
-            s.start("replace", json!(s.missing));
+            s.start(Action::Replace, json!(s.missing));
         }
     }
 
@@ -126,29 +122,25 @@ impl App {
                     .char_limit(20),
             );
             ui.hyperlink_to(
-                tr("Создать приложение"),
+                tr(msg::CREATE_APP),
                 "https://discord.com/developers/applications",
             );
         });
-        ui.checkbox(&mut self.library.discord, tr("Показывать трек в Discord"));
+        ui.checkbox(&mut self.library.discord, tr(msg::DISCORD_ACTIVITY));
         if self.library.discord {
             ui.small(tr(self.presence.status()));
         }
         ui.separator();
         ui.heading("Telegram Cloud");
-        ui.small(tr(
-            "Плейлисты, лайки и замены треков. Локальные файлы и сеанс остаются на устройстве.",
-        ));
+        ui.small(tr(msg::SYNC_DESCRIPTION));
         let s = &mut self.services;
-        if !s.linked || s.reauth || s.task.as_ref().is_some_and(|t| t.action == "link") {
-            ui.small(tr("KiZplayer создаст личную группу в архиве. Код и пароль передаются только Telegram и не сохраняются. Сеанс защищён средствами ОС, но даёт доступ ко всему аккаунту. Отозвать: Telegram → Настройки → Устройства."));
-            ui.small(tr(
-                "Архив не шифрует данные. Не добавляйте участников в группу.",
-            ));
+        if !s.linked || s.reauth || s.task.as_ref().is_some_and(|t| t.action == Action::Link) {
+            ui.small(tr(msg::TELEGRAM_SESSION_NOTICE));
+            ui.small(tr(msg::ARCHIVE_NOTICE));
         }
         if let Some(task) = &s.task {
-            if matches!(task.action, "import" | "replace") {
-                ui.label(tr("Дождитесь завершения операции"));
+            if task.action.is_import() {
+                ui.label(tr(msg::WAIT_FOR_TASK));
             } else {
                 if !s.prompt.is_empty() {
                     s.telegram_prompt(ui);
@@ -156,13 +148,13 @@ impl App {
                 s.cancel_button(ui);
             }
         } else if s.linked && !s.reauth {
-            ui.small(tr("Автосинхронизация · Архив / KiZplayer Cloud"));
+            ui.small(tr(msg::AUTO_SYNC));
             ui.horizontal_wrapped(|ui| {
-                if ui.button(tr("Синхронизировать")).clicked() {
-                    s.start("sync", snapshot(&self.library))
+                if ui.button(tr(msg::SYNC)).clicked() {
+                    s.start(Action::Sync, snapshot(&self.library))
                 }
-                if ui.button(tr("Отключить")).clicked() {
-                    s.start("unlink", Value::Null)
+                if ui.button(tr(msg::DISCONNECT)).clicked() {
+                    s.start(Action::Unlink, Value::Null)
                 }
             });
         } else {
@@ -176,7 +168,7 @@ impl App {
 
 impl Services {
     fn cancel_button(&mut self, ui: &mut Ui) {
-        if ui.button(tr("Отменить")).clicked() {
+        if ui.button(tr(msg::CANCEL)).clicked() {
             self.cancel();
         }
     }
@@ -186,11 +178,11 @@ impl Services {
             if ui
                 .add_enabled(
                     !self.link.trim().is_empty(),
-                    Button::new(tr("Импортировать")),
+                    Button::new(tr(msg::IMPORT_ACTION)),
                 )
                 .clicked()
             {
-                self.start("import", json!(self.link))
+                self.start(Action::Import, json!(self.link))
             }
             if ui.button("CSV / JSON / M3U / M3U8").clicked() {
                 if let Some(file) = rfd::FileDialog::new()
@@ -219,16 +211,16 @@ impl Services {
         });
         if let Some(index) = selected {
             self.select_export(index);
-        } else if ui.button(tr("Отменить")).clicked() {
+        } else if ui.button(tr(msg::CANCEL)).clicked() {
             self.choices.clear();
         }
     }
 
     fn telegram_prompt(&mut self, ui: &mut Ui) {
         let hint = if self.prompt == "password" {
-            "Пароль двухэтапной проверки"
+            msg::TWO_FACTOR_PASSWORD
         } else {
-            "Код из Telegram"
+            msg::TELEGRAM_CODE
         };
         ui.label(tr(hint));
         ui.horizontal(|ui| {
@@ -240,7 +232,7 @@ impl Services {
                     .desired_width(135.),
             );
             if !self.answer.is_empty()
-                && (ui.button(tr("Продолжить")).clicked()
+                && (ui.button(tr(msg::CONTINUE)).clicked()
                     || field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)))
             {
                 self.send_answer();
@@ -252,31 +244,31 @@ impl Services {
         let configured = data().join("telegram-api.json").is_file()
             || root().join("native/telegram-api.json").is_file();
         if !configured {
-            ui.label(tr("Не настроен Telegram API. См. «Настройка»."));
+            ui.label(tr(msg::TELEGRAM_SETUP_REQUIRED));
         }
         ui.horizontal_wrapped(|ui| {
             ui.add_enabled(
                 configured,
                 TextEdit::singleline(&mut self.phone)
-                    .hint_text(tr("+ Номер телефона"))
+                    .hint_text(tr(msg::PHONE))
                     .desired_width(148.)
                     .char_limit(24),
             );
             if ui
                 .add_enabled(
                     configured && !self.phone.trim().is_empty(),
-                    Button::new(tr("Войти в Telegram")),
+                    Button::new(tr(msg::TELEGRAM_LOGIN)),
                 )
                 .clicked()
             {
                 let phone = std::mem::take(&mut self.phone);
-                self.start("link", json!(phone))
+                self.start(Action::Link, json!(phone))
             }
-            if self.linked && ui.button(tr("Отключить")).clicked() {
-                self.start("unlink", Value::Null)
+            if self.linked && ui.button(tr(msg::DISCONNECT)).clicked() {
+                self.start(Action::Unlink, Value::Null)
             }
             ui.hyperlink_to(
-                tr("Настройка"),
+                tr(msg::SETUP),
                 "https://github.com/kitrochii/KiZplayer/blob/main/docs/services.md",
             );
         });

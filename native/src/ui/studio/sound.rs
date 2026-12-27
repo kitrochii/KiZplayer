@@ -13,7 +13,7 @@ impl App {
             PRESETS
                 .iter()
                 .find(|(_, gains)| *gains == eq)
-                .map_or(tr("Вручную"), |(name, _)| tr(name))
+                .map_or(tr(msg::MANUAL), |(name, _)| tr(name))
         });
         ui.horizontal_wrapped(|ui| {
             ComboBox::from_id_salt("eq-presets")
@@ -43,11 +43,11 @@ impl App {
                         }
                     }
                 });
-            if ui.button(tr("Сохранить как…")).clicked() {
+            if ui.button(tr(msg::SAVE_AS)).clicked() {
                 self.preset_name = Some(String::new());
             }
             if let Some(name) = &custom {
-                if ui.button(tr("Удалить")).clicked() {
+                if ui.button(tr(msg::DELETE)).clicked() {
                     self.library.eq_presets.remove(name);
                     self.library.active_preset = None;
                     self.dirty();
@@ -61,7 +61,7 @@ impl App {
                     TextEdit::singleline(&mut name)
                         .desired_width(135.)
                         .char_limit(26)
-                        .hint_text(tr("Название")),
+                        .hint_text(tr(msg::NAME)),
                 );
                 let key = name.trim();
                 let allowed = !key.is_empty()
@@ -69,9 +69,9 @@ impl App {
                         n.eq_ignore_ascii_case(key) || tr(n).eq_ignore_ascii_case(key)
                     });
                 let label = if self.library.eq_presets.contains_key(key) {
-                    "Перезаписать"
+                    msg::OVERWRITE
                 } else {
-                    "Сохранить"
+                    msg::SAVE
                 };
                 if ui.add_enabled(allowed, Button::new(tr(label))).clicked() {
                     self.library.eq_presets.insert(key.into(), self.library.eq);
@@ -79,7 +79,7 @@ impl App {
                     self.dirty();
                     close = true;
                 }
-                close |= ui.button(tr("Отменить")).clicked();
+                close |= ui.button(tr(msg::CANCEL)).clicked();
             });
             if !close {
                 self.preset_name = Some(name);
@@ -90,9 +90,9 @@ impl App {
     pub(super) fn sound_settings(&mut self, ui: &mut Ui) {
         let a = self.accent();
         ui.horizontal(|ui| {
-            ui.heading(tr("Эквалайзер"));
+            ui.heading(tr(msg::EQUALIZER));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.button(tr("Сброс")).clicked() {
+                if ui.button(tr(msg::RESET)).clicked() {
                     self.library.active_preset = None;
                     self.library.eq = [0; 5]
                 }
@@ -137,14 +137,15 @@ impl App {
         });
         self.deck.spectrum.eq.set(self.library.eq);
         ui.separator();
-        ui.heading(tr("Качество загрузки"));
+        ui.heading(tr(msg::QUALITY));
         ui.horizontal_wrapped(|ui| {
-            for (i, name) in [tr("Лучшее"), "96 kbps", "64 kbps"].into_iter().enumerate() {
+            for (i, name) in [tr(msg::BEST_QUALITY), "96 kbps", "64 kbps"]
+                .into_iter()
+                .enumerate()
+            {
                 ui.selectable_value(&mut self.library.quality, i as u8, name);
             }
         });
-        ui.small(tr(
-            "Для новых загрузок YouTube Music, SoundCloud и Bandcamp.",
-        ));
+        ui.small(tr(msg::QUALITY_HINT));
     }
 }

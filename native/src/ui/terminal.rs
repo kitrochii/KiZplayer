@@ -203,7 +203,7 @@ impl App {
             }
         }
         if hit(ui, r)
-            .on_hover_text(format!("{} · {}", tr(ART[style]), tr("Сменить стиль")))
+            .on_hover_text(format!("{} · {}", tr(ART[style]), tr(msg::CHANGE_STYLE)))
             .clicked()
         {
             self.cycle()
@@ -316,7 +316,7 @@ impl App {
             );
             // Timed lines retain their own seek targets above the background.
             if hit(ui, lyric.expand(3.))
-                .on_hover_text(tr("Открыть управление текстом"))
+                .on_hover_text(tr(msg::MANAGE_LYRICS))
                 .clicked()
             {
                 self.dialog = Some(Dialog::Lyrics);
@@ -332,18 +332,18 @@ impl App {
         let hidden = self.library.hide_lyrics;
         let search = missing && !hidden;
         let button = hit(ui, toggle).on_hover_text(tr(if search {
-            "Найти текст вручную"
+            msg::FIND_LYRICS_MANUALLY
         } else if hidden {
-            "Показать текст"
+            msg::SHOW_LYRICS
         } else {
-            "Скрыть текст в плеере"
+            msg::HIDE_LYRICS
         }));
         fill(ui, toggle, 0, terminal_color(ui));
         ui.painter().text(
             toggle.center(),
             Align2::CENTER_CENTER,
             if search {
-                tr("Найти")
+                tr(msg::FIND)
             } else if hidden {
                 "+ LRC"
             } else {
@@ -407,7 +407,10 @@ impl App {
             mono(ts, true),
             a,
         );
-        if hit(ui, info).on_hover_text(tr("Заменить трек")).clicked() {
+        if hit(ui, info)
+            .on_hover_text(tr(msg::REPLACE_TRACK))
+            .clicked()
+        {
             self.dialog = Some(replace::Picker::alternate(
                 &self.current,
                 self.replacement_query(),
@@ -447,7 +450,7 @@ impl App {
         let rows = &self.lyrics.lines;
         if rows.is_empty() {
             let msg = if self.lyrics.source.is_empty() {
-                "Текст не найден · Найти"
+                msg::FIND_MISSING_LYRICS
             } else {
                 &self.lyrics.source
             };

@@ -3,11 +3,12 @@ mod json;
 mod m3u;
 
 use crate::catalog::{List, Track};
+use crate::lang::msg;
 use std::{fs::File, io::Read, path::Path};
 
 const JSON_LIMIT: u64 = 128 * 1024 * 1024;
 const FILE_LIMIT: u64 = 32 * 1024 * 1024;
-const READ: &str = "Не удалось открыть файл";
+const READ: &str = msg::FILE_OPEN_ERROR;
 
 pub struct Preview {
     pub list: List,
@@ -72,7 +73,7 @@ fn read_bytes(path: &Path, limit: u64) -> Result<Vec<u8>, &'static str> {
         .map_err(|_| READ)?;
     if bytes.len() as u64 > limit {
         return Err(if limit == JSON_LIMIT {
-            "Размер JSON превышает 128 МБ"
+            msg::JSON_TOO_LARGE
         } else {
             READ
         });

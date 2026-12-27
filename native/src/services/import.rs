@@ -2,7 +2,7 @@ use super::{playlist_file, Services, ADAPTER_ERROR};
 use crate::{
     app::{App, Dialog},
     catalog::{List, Track},
-    lang::tr,
+    lang::{msg, tr},
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -23,14 +23,14 @@ fn is_playlist_drop(paths: &[PathBuf]) -> bool {
 
 fn import_error(code: Option<&str>) -> &'static str {
     match code {
-        Some("vk") => "VK не открыл список треков. Нужна публичная ссылка с ключом доступа.",
-        Some("engine") => "Не удалось загрузить модуль Spotify. Проверьте сеть и место на диске или откройте JSON.",
-        Some("launch" | "adapter") => "Модуль импорта Spotify не запустился. Распакуйте сборку целиком.",
-        Some("incomplete" | "changed") => "Spotify не отдал весь список. Повторите импорт или откройте CSV / JSON.",
-        Some("spotify") => "Не удалось открыть список Spotify. Для закрытого плейлиста используйте CSV / JSON.",
-        Some("empty") => "Список пуст",
+        Some("vk") => msg::VK_IMPORT_ERROR,
+        Some("engine") => msg::SPOTIFY_ENGINE_ERROR,
+        Some("launch" | "adapter") => msg::SPOTIFY_ADAPTER_ERROR,
+        Some("incomplete" | "changed") => msg::SPOTIFY_INCOMPLETE,
+        Some("spotify") => msg::SPOTIFY_PRIVATE,
+        Some("empty") => msg::EMPTY_LIST,
         None => ADAPTER_ERROR,
-        _ => "Не удалось прочитать плейлист. Проверьте ссылку и открытый доступ.",
+        _ => msg::PLAYLIST_LINK_ERROR,
     }
 }
 
@@ -41,7 +41,7 @@ impl Services {
         self.preview = Some(selected.list);
         self.missing = selected.missing;
         self.import_status = if selected.skipped > 0 {
-            format!("{}: {}", tr("Пропущено"), selected.skipped)
+            format!("{}: {}", tr(msg::SKIPPED), selected.skipped)
         } else {
             String::new()
         };
@@ -54,7 +54,7 @@ impl Services {
         self.link.clear();
         let (tx, rx) = mpsc::channel();
         self.reading = Some(rx);
-        self.import_status = "Загрузка…".into();
+        self.import_status = msg::LOADING.into();
         std::thread::spawn(move || {
             let _ = tx.send(playlist_file::read(&path));
         });
@@ -72,7 +72,7 @@ impl Services {
                 }
             }
             Ok(Err(message)) => self.import_status = message.into(),
-            Err(_) => self.import_status = "Не удалось открыть файл".into(),
+            Err(_) => self.import_status = msg::FILE_OPEN_ERROR.into(),
         }
         self.reading = None;
     }
@@ -105,9 +105,9 @@ impl Services {
 
     pub(super) fn import_progress(&mut self, event: &Value) {
         let phase = match event["phase"].as_str() {
-            Some("read") => "Загрузка…",
-            Some("engine") => "Загрузка модуля Spotify (≈130 МБ)",
-            _ => "Сопоставление",
+            Some("read") => msg::LOADING,
+            Some("engine") => msg::SPOTIFY_ENGINE_DOWNLOAD,
+            _ => msg::MATCHING,
         };
         let progress = &event["progress"];
         self.import_status = format!("{}  {} / {}", tr(phase), progress[0], progress[1]);
@@ -119,10 +119,10 @@ impl Services {
         self.missing = Vec::deserialize(&result["missing"]).unwrap_or_default();
         if self.preview.is_some() {
             self.import_status.clear();
-            "Импорт завершён"
+            msg::IMPORT_DONE
         } else {
             self.import_status = import_error(value["error"].as_str()).into();
-            "Ошибка импорта"
+            msg::IMPORT_ERROR
         }
     }
 
@@ -130,9 +130,9 @@ impl Services {
         self.import_status = if success {
             String::new()
         } else {
-            "Ошибка поиска SoundCloud".into()
+            msg::SOUNDCLOUD_SEARCH_ERROR.into()
         };
-        "Подбор завершён"
+        msg::MATCH_COMPLETE
     }
 }
 
@@ -143,7 +143,7 @@ impl App {
             return;
         }
         if self.services.task.is_some() || self.services.reading.is_some() {
-            self.notify("Дождитесь завершения операции");
+            self.notify(msg::WAIT_FOR_TASK);
             return;
         }
         if self.dialog.is_none() || matches!(self.dialog, Some(Dialog::Import)) {
@@ -220,7 +220,7 @@ mod tests {
         let mut s = Services::default();
         let reply =
             json!({"result":{"name":"Mix","tracks":[],"missing":[[0,"One",1],[1,"Two",2]]}});
-        assert_eq!(s.finish_import(&reply), "Импорт завершён");
+        assert_eq!(s.finish_import(&reply), msg::IMPORT_DONE);
         let mut track = Track {
             source: "yt".into(),
             id: "a".into(),
@@ -233,8 +233,11 @@ mod tests {
         s.accept_replacement(1, &json!(track));
         assert_eq!(s.missing.len(), 1);
         assert_eq!(s.preview.as_ref().unwrap().tracks.len(), 1);
-        assert_eq!(s.finish_import(&json!({"error":"empty"})), "Ошибка импорта");
+        assert_eq!(
+            s.finish_import(&json!({"error":"empty"})),
+            msg::IMPORT_ERROR
+        );
         assert!(s.preview.is_none() && s.missing.is_empty());
-        assert_eq!(s.import_status, "Список пуст");
+        assert_eq!(s.import_status, msg::EMPTY_LIST);
     }
 }

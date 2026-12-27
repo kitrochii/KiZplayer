@@ -1,0 +1,26 @@
+key,ru,en
+CSV_ERROR,Не удалось прочитать CSV / JSON Spotify,Could not read Spotify CSV / JSON
+FILE_OPEN_ERROR,Не удалось открыть файл,Could not open file
+IMPORT_ACTION,Импортировать,Import
+IMPORT_DONE,Импорт завершён,Import finished
+IMPORT_ERROR,Ошибка импорта,Import failed
+JSON_EMPTY,В JSON не найдены песни с названием и исполнителем,No tracks with title and artist found in JSON
+JSON_INVALID,Некорректный JSON. Проверьте файл и его кодировку.,Invalid JSON. Check the file and its encoding.
+JSON_TOO_LARGE,Размер JSON превышает 128 МБ,JSON file exceeds 128 MB
+M3U_EMPTY,В плейлисте нет доступных локальных аудиофайлов,No local audio files are available in this playlist
+MATCHING,Сопоставление,Matching
+NOT_FOUND,Не найдено,Missing tracks
+OPEN_TRACKS_HINT,"Сначала YouTube Music, затем SoundCloud. Доступны только открытые треки.","YouTube Music first, then SoundCloud. Public tracks only."
+PLAYLIST_LINK_ERROR,Не удалось прочитать плейлист. Проверьте ссылку и открытый доступ.,Cannot read playlist. Check the link and public access.
+PLAYLIST_LINK_HINT,"Публичный плейлист · Spotify, SoundCloud, Яндекс Музыка, YouTube Music, VK Музыка","Public playlist · Spotify, SoundCloud, Yandex Music, YouTube Music, VK Music"
+PLAYLIST_UTF8,Сохраните плейлист в UTF-8,Save the playlist as UTF-8
+SKIPPED,Пропущено,Skipped
+SPOTIFY_ADAPTER_ERROR,Модуль импорта Spotify не запустился. Распакуйте сборку целиком.,The Spotify importer could not start. Extract the entire release archive.
+SPOTIFY_ENGINE_DOWNLOAD,Загрузка модуля Spotify (≈130 МБ),Downloading Spotify helper (~130 MB)
+SPOTIFY_ENGINE_ERROR,Не удалось загрузить модуль Spotify. Проверьте сеть и место на диске или откройте JSON.,Could not download Spotify helper. Check the network and disk space or open JSON.
+SPOTIFY_IMPORT_HINT,Spotify: список сохраняется сразу. Звук ищется при запуске или кэшировании.,Spotify: import the list first. Audio is matched on play or cache.
+SPOTIFY_INCOMPLETE,Spotify не отдал весь список. Повторите импорт или откройте CSV / JSON.,Spotify returned an incomplete list. Try again or open a CSV / JSON file.
+SPOTIFY_PRIVATE,Не удалось открыть список Spotify. Для закрытого плейлиста используйте CSV / JSON.,Cannot open Spotify playlist. For private playlists use CSV / JSON.
+VK_IMPORT_ERROR,VK не открыл список треков. Нужна публичная ссылка с ключом доступа.,VK did not share tracks. Use a public link with an access key.
+WAIT_FOR_TASK,Дождитесь завершения операции,Wait for the current operation to finish
+WILL_ADD,Будет добавлено,Tracks to add

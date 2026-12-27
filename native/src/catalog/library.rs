@@ -1,4 +1,7 @@
-use super::{data, recording_id, Track, ALL};
+use super::{
+    audio_cache::{recording_id, uses_resolver},
+    data, Track, ALL,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -159,9 +162,7 @@ impl Library {
     }
 
     pub fn remember_audio(&mut self, t: &Track, path: &Path) -> bool {
-        if !matches!(t.source.as_str(), "yt" | "sp" | "bc" | "sc")
-            || path.parent() != Some(data().join("Music").as_path())
-        {
+        if !uses_resolver(&t.source) || path.parent() != Some(data().join("Music").as_path()) {
             return false;
         }
         let Some(target) = recording_id(path) else {

@@ -1,7 +1,8 @@
 use super::{spotify_id, Preview};
+use crate::lang::msg;
 use ::csv::{ReaderBuilder, StringRecord, Trim};
 
-const CSV_ERROR: &str = "Не удалось прочитать CSV / JSON Spotify";
+const CSV_ERROR: &str = msg::CSV_ERROR;
 
 fn csv_id(artist: &str, title: &str, seconds: Option<f64>) -> String {
     use ring::digest::{digest, SHA256};

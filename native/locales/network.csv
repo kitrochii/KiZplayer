@@ -1,0 +1,34 @@
+key,ru,en
+ADAPTER_START_ERROR,Не удалось запустить модуль поиска. Проверьте папку runtime.,Cannot launch the search component. Check the runtime folder.
+APPLY_TEST,Применить и проверить,Apply and test
+AUDIO,Аудио,Audio
+AUDIO_PROCESSING_ERROR,Ошибка обработки аудио FFmpeg,FFmpeg audio processing failed
+AUTO_REPLACE,Искать замену автоматически,Automatically find another source
+CHECKING_NETWORK,Проверяем поиск и загрузку…,Testing search and downloads…
+COMPONENT_ERROR,Компонент не запускается,Component failed to start
+COPY_REPORT,Скопировать отчёт,Copy report
+DIRECT,Без системного прокси,No system proxy
+DIRECT_NO_PROXY,"Напрямую, без системного прокси",Connect directly without a system proxy
+DNS_ERROR,Не удалось найти сервер DNS,DNS lookup failed
+DOWNLOAD_FAILED,Не удалось загрузить трек,Could not load track
+FALLBACK_SOURCE,Резервный источник,Alternative source
+FORBIDDEN,Сервис ограничил доступ (403),Service denied access (403)
+HTTP_PROXY,Локальный HTTP-прокси VPN,Local VPN HTTP proxy
+NETWORK,Сеть и диагностика,Network and diagnostics
+NETWORK_TEST_HINT,Проверка временно скачает по одной записи из трёх каталогов.,The check temporarily downloads one track from each of three catalogs.
+PLAYER_PROXY,Прокси плеера,Player proxy
+PORT_RANGE,Порт от 1 до 65535,Port must be 1–65535
+PROXY_ERROR,Нет соединения с прокси,Proxy connection failed
+PROXY_HINT,Укажите порт HTTP или Mixed из приложения VPN. Оставьте пустым для системных настроек. Расширение браузера не меняет сеть плеера.,Enter your VPN app’s HTTP or Mixed port. Leave blank for system settings. Browser extensions don’t route player traffic.
+RATE_LIMITED,Слишком много запросов (429),Too many requests (429)
+SEARCH_COMPONENTS_MISSING,Не хватает компонентов поиска. Распакуйте сборку целиком.,Missing search components. Extract the entire release archive.
+SYSTEM_NETWORK,Системная сеть,System network
+SYSTEM_PROXY_DETECTED,Обнаружен системный прокси,System proxy detected
+TIMEOUT,Сервер не ответил вовремя,Server timed out
+TLS_DISCONNECTED,TLS: соединение оборвалось. Проверьте фильтрацию HTTPS и сеть.,TLS: connection interrupted. Check HTTPS filtering and network.
+TLS_ERROR,Сбой соединения TLS. Проверьте сеть и прокси.,TLS connection failed. Check the network and proxy.
+TLS_EXPIRED,TLS: сертификат вне срока действия. Проверьте дату и время.,TLS: certificate outside its validity period. Check date and time.
+TLS_HOST,TLS: сертификат выдан другому сайту. Проверьте DNS и прокси.,TLS: certificate hostname mismatch. Check DNS and proxy.
+TLS_INVALID,TLS: сертификат не подтверждён. Проверьте корневые сертификаты и HTTPS-фильтрацию.,TLS: untrusted certificate. Check root certificates and HTTPS filtering.
+TLS_PROTOCOL,TLS: неверный протокол. Проверьте порт HTTP/Mixed в настройках сети.,TLS: wrong protocol. Check the HTTP/Mixed port in network settings.
+TUN_HINT,"VPN в режиме TUN: порт не нужен. Если мешает системный прокси, включите «Напрямую». Маршрут задаёт VPN.","TUN VPN: no port needed. If a system proxy interferes, enable direct mode. The VPN controls routing."

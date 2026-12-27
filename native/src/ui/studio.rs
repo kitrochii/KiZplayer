@@ -5,7 +5,14 @@ mod sound;
 impl App {
     pub(super) fn studio_panel(&mut self, ui: &mut Ui, r: Rect) {
         let mut area = child(ui, r, "studio");
-        let names = ["Звук", "Вид", "Текст", "Видео", "Сервисы", "Система"];
+        let names = [
+            msg::SOUND,
+            msg::STYLE,
+            msg::LYRICS,
+            msg::VIDEO,
+            msg::SERVICES,
+            msg::SYSTEM,
+        ];
         let columns = if r.width() < 420. { 3 } else { 6 };
         area.spacing_mut().item_spacing.y = 5.;
         for (row, group) in names.chunks(columns).enumerate() {
@@ -42,12 +49,12 @@ impl App {
     }
 
     fn connection_settings(&mut self, ui: &mut Ui) {
-        ui.heading(tr("Подключение"));
+        ui.heading(tr(msg::CONNECTION));
         ui.horizontal_wrapped(|ui| {
-            if ui.button(tr("Сеть и диагностика")).clicked() {
+            if ui.button(tr(msg::NETWORK)).clicked() {
                 self.dialog = Some(Dialog::Network)
             }
-            if ui.button(tr("Вход через браузер")).clicked() {
+            if ui.button(tr(msg::BROWSER_LOGIN)).clicked() {
                 self.dialog = Some(Dialog::Accounts);
             }
         });
@@ -65,11 +72,11 @@ impl App {
             ui.ctx().send_viewport_cmd(ViewportCommand::Close);
         }
         ui.separator();
-        ui.heading(tr("Интерфейс"));
-        ui.checkbox(&mut self.library.captions, tr("Подписи COVER и LYRICS"));
-        ui.checkbox(&mut self.library.animations, tr("Анимации интерфейса"));
+        ui.heading(tr(msg::INTERFACE));
+        ui.checkbox(&mut self.library.captions, tr(msg::CAPTIONS));
+        ui.checkbox(&mut self.library.animations, tr(msg::ANIMATIONS));
         ui.horizontal_wrapped(|ui| {
-            ui.label(tr("Масштаб"));
+            ui.label(tr(msg::ZOOM));
             let screen = ui.ctx().screen_rect().size() * ui.ctx().zoom_factor();
             let max = zoom_limit(screen);
             let current = ui.ctx().zoom_factor() / BASE_ZOOM;
@@ -92,10 +99,10 @@ impl App {
             ui.small("Ctrl + / −");
         });
         ui.separator();
-        ui.heading(tr("Панели"));
+        ui.heading(tr(msg::PANELS));
         ui.horizontal_wrapped(|ui| {
             for (value, text) in [
-                (0., "Авто"),
+                (0., msg::AUTO),
                 (0.4, "40 / 60"),
                 (0.5, "50 / 50"),
                 (0.6, "60 / 40"),
@@ -103,25 +110,25 @@ impl App {
                 ui.selectable_value(&mut self.library.cover_share, value, tr(text));
             }
         });
-        ui.checkbox(&mut self.library.flip, tr("Поменять панели местами"));
+        ui.checkbox(&mut self.library.flip, tr(msg::SWAP_PANELS));
     }
 
     fn appearance_settings(&mut self, ui: &mut Ui) {
         self.theme_settings(ui);
         ui.separator();
-        ui.heading(tr("Обложка"));
+        ui.heading(tr(msg::COVER));
         ui.horizontal_wrapped(|ui| {
             for (i, name) in ART.iter().enumerate() {
                 ui.selectable_value(&mut self.library.art, i, tr(name));
             }
         });
-        ui.add(Slider::new(&mut self.library.density, 22..=94).text(tr("Ширина сетки")));
+        ui.add(Slider::new(&mut self.library.density, 22..=94).text(tr(msg::GRID_WIDTH)));
         ui.horizontal_wrapped(|ui| {
-            if ui.button(tr("Выбрать изображение")).clicked() {
+            if ui.button(tr(msg::PICK_IMAGE)).clicked() {
                 self.choose_cover(false)
             }
             if self.library.custom_art.contains_key(&self.current.key())
-                && ui.button(tr("Вернуть обложку")).clicked()
+                && ui.button(tr(msg::RESTORE_COVER)).clicked()
             {
                 self.choose_cover(true)
             }
@@ -129,57 +136,59 @@ impl App {
     }
 
     fn lyrics_settings(&mut self, ui: &mut Ui) {
-        ui.heading(tr("Текст"));
+        ui.heading(tr(msg::LYRICS));
         if ui
             .checkbox(
                 &mut self.library.adaptive_lyrics,
-                tr("Цвет текста по обложке"),
+                tr(msg::MATCH_LYRICS_COLOR),
             )
             .changed()
         {
             self.dirty();
         }
         if ui
-            .checkbox(&mut self.library.hide_lyrics, tr("Скрыть текст в плеере"))
+            .checkbox(&mut self.library.hide_lyrics, tr(msg::HIDE_LYRICS))
             .changed()
         {
             self.dirty();
         }
         if ui
-            .checkbox(
-                &mut self.library.auto_lyrics,
-                tr("Искать текст в сети автоматически"),
-            )
+            .checkbox(&mut self.library.auto_lyrics, tr(msg::AUTO_LYRICS))
             .changed()
         {
             if !self.finder.pending
-                && (self.lyrics.missing() || self.lyrics.source == "Ищем текст…")
+                && (self.lyrics.missing() || self.lyrics.source == msg::LOOKING_FOR_LYRICS)
             {
                 self.refresh_lyrics(false);
             }
             self.dirty();
         }
         ui.horizontal_wrapped(|ui| {
-            for (i, s) in ["По буквам", "По словам", "Целиком"].iter().enumerate()
+            for (i, s) in [msg::BY_LETTER, msg::BY_WORD, msg::WHOLE_LINE]
+                .iter()
+                .enumerate()
             {
                 ui.selectable_value(&mut self.library.reveal, i, tr(s));
             }
         });
         ui.horizontal(|ui| {
-            for (i, s) in ["Слева", "По центру", "Справа"].iter().enumerate() {
+            for (i, s) in [msg::ALIGN_LEFT, msg::ALIGN_CENTER, msg::ALIGN_RIGHT]
+                .iter()
+                .enumerate()
+            {
                 ui.selectable_value(&mut self.library.align, i, tr(s));
             }
         });
-        ui.add(Slider::new(&mut self.library.scale, 0.8..=1.45).text(tr("Размер текста")));
+        ui.add(Slider::new(&mut self.library.scale, 0.8..=1.45).text(tr(msg::TEXT_SIZE)));
         ui.horizontal_wrapped(|ui| {
-            if ui.button(tr("Открыть LRC / TXT")).clicked() {
+            if ui.button(tr(msg::OPEN_LYRICS)).clicked() {
                 self.import_lyrics()
             }
-            if ui.button(tr("Весь текст")).clicked() {
+            if ui.button(tr(msg::ALL_LYRICS)).clicked() {
                 self.dialog = Some(Dialog::Lyrics)
             }
             if ui
-                .add_enabled(!self.finder.pending, Button::new(tr("Автопоиск")))
+                .add_enabled(!self.finder.pending, Button::new(tr(msg::AUTO_SEARCH)))
                 .clicked()
             {
                 self.refresh_lyrics(true)

@@ -1,4 +1,5 @@
-use super::{adapter_request, data, val, Res, Track};
+use super::{adapter, data, val, Res, Track};
+use crate::lang::msg;
 use serde::Deserialize;
 use serde_json::Value;
 use std::{fs, path::Path};
@@ -18,21 +19,21 @@ pub struct LyricChoice {
     pub text: String,
 }
 pub fn lyric_search(title: &str, artist: &str, duration: u64) -> Res<Vec<LyricChoice>> {
-    serde_json::from_value(adapter_request(&[
+    serde_json::from_value(adapter::request(&[
         "lyric-search",
         title,
         artist,
         &duration.to_string(),
     ])?)
-    .map_err(|_| "Нет связи с LRCLIB".into())
+    .map_err(|_| msg::LRCLIB_ERROR.into())
 }
 impl Lyrics {
     pub fn missing(&self) -> bool {
-        self.lines.is_empty() && self.source != "Ищем текст…"
+        self.lines.is_empty() && self.source != msg::LOOKING_FOR_LYRICS
     }
     pub fn file(p: &Path) -> Res<Self> {
-        let text = fs::read_to_string(p).map_err(|_| "Нужен файл UTF-8")?;
-        Ok(Self::parse(&text, "Файл"))
+        let text = fs::read_to_string(p).map_err(|_| msg::UTF8_REQUIRED)?;
+        Ok(Self::parse(&text, msg::FILE))
     }
     pub fn parse(text: &str, source: &str) -> Self {
         let mut lines = vec![];
@@ -87,7 +88,7 @@ pub fn lyrics(t: &Track, mode: LyricLookup) -> Res<Lyrics> {
     }
     if matches!(t.source.as_str(), "it" | "dz") {
         return Ok(Lyrics {
-            source: "Превью · без синхронизации".into(),
+            source: msg::PREVIEW_NO_SYNC.into(),
             ..Default::default()
         });
     }
@@ -145,7 +146,7 @@ pub fn lyrics(t: &Track, mode: LyricLookup) -> Res<Lyrics> {
         } else {
             ""
         };
-        let result = adapter_request(&[
+        let result = adapter::request(&[
             "lyrics",
             video,
             &t.title,
@@ -166,7 +167,7 @@ pub fn lyrics(t: &Track, mode: LyricLookup) -> Res<Lyrics> {
                 v
             }
             _ if cached.is_some() && !refresh => cached.unwrap(),
-            Ok(_) if refresh => return Err("Другой текст не найден".into()),
+            Ok(_) if refresh => return Err(msg::NO_OTHER_LYRICS.into()),
             other => other?,
         }
     };

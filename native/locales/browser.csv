@@ -1,0 +1,24 @@
+key,ru,en
+BROWSER_AUDIO,Звук в браузере,Browser audio
+BROWSER_LOGIN,Вход через браузер,Browser sign-in
+CHOOSE_TAB_TRACK,Выберите трек YouTube Music или SoundCloud со ссылкой на сайт.,Select a YouTube Music or SoundCloud track with a website link.
+CHROME_INSTRUCTIONS,"Chrome, Edge, Brave: включите режим разработчика в расширениях → «Загрузить распакованное» → вставьте путь к папке (Ctrl+V).","Chrome, Edge, Brave: enable Developer mode in Extensions → Load unpacked → paste the folder path (Ctrl+V)."
+EXTENSION_ERROR,Не удалось подготовить расширение,Could not prepare the extension
+EXTENSION_PATH_COPIED,Путь скопирован. Вставьте его при выборе расширения.,Path copied. Paste it when selecting the extension.
+FIREFOX_INSTRUCTIONS,"Firefox, Zen: about:debugging → «Этот Firefox» → временное дополнение → вставьте путь к manifest.json. До перезапуска браузера.","Firefox, Zen: about:debugging → This Firefox → Load Temporary Add-on → paste the manifest.json path. Until browser restart."
+OPEN_YOUTUBE,Открыть YouTube Music,Open YouTube Music
+PLAY_IN_TAB,Слушать текущий трек во вкладке,Play current track in a tab
+PREPARE_EXTENSION,Подготовить расширение и скопировать путь:,Prepare the extension and copy its path:
+SIGN_IN_HINT,"Войдите на сайте в обычном браузере по умолчанию. Если уже вошли, повторный вход не нужен.","Sign in on the site in your usual default browser. If already signed in, skip this step."
+STOP_TAB,Остановить вкладку,Stop tab playback
+TAB_CONTROLS,Управление вкладкой · бета,Tab playback · beta
+TAB_DESCRIPTION,"Звук играет на сайте. Расширение передаёт команды и позицию, без паролей и cookies. Кэш, эквалайзер и MP4 для вкладки недоступны.","Audio plays on the site. The extension sends controls and position, not passwords or cookies. Cache, EQ and MP4 are unavailable for tabs."
+TAB_LOST,Связь с вкладкой прервана,Tab disconnected
+TAB_NO_EXTENSION,Нет связи с расширением KiZplayer,KiZplayer extension did not connect
+TAB_ON_ERROR,Открывать вкладку при ошибке загрузки,Open a tab if the download fails
+TAB_PLAY_ERROR,Сайт не начал воспроизведение. Проверьте вход и нажмите ▶ во вкладке.,Playback did not start. Check sign-in and press ▶ in the tab.
+TAB_PLAY_HINT,"Если звук не начался, нажмите ▶ во вкладке сайта","If playback does not start, press ▶ in the website tab"
+TAB_START_ERROR,Не удалось запустить связь с браузером,Could not start browser connection
+TAB_WAITING,Ожидание вкладки…,Waiting for tab…
+YOUTUBE_LOGIN,YouTube требует входа,YouTube requires sign-in
+YOUTUBE_LOGIN_HINT,"Откройте трек в браузере и войдите в YouTube. Сеанс браузера не переносится в плеер. Если ошибка повторится, выберите другую запись.","Open the track in your browser and sign in to YouTube. Browser sign-in does not carry over to the player. If the error persists, choose another recording."

@@ -1,5 +1,6 @@
 use super::{App, Dialog, Event};
 use crate::catalog::{self, Library, Res, Track};
+use crate::lang::msg;
 use std::{collections::VecDeque, path::PathBuf};
 
 pub struct CacheJob {
@@ -84,9 +85,9 @@ impl App {
             return;
         }
         let msg = if job.cancel {
-            "Кэширование остановлено"
+            msg::CACHE_STOPPED
         } else {
-            "Плейлист в кэше"
+            msg::CACHE_FINISHED
         };
         self.cache = None;
         self.notify(msg)

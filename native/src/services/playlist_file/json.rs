@@ -1,8 +1,9 @@
 use super::{spotify_id, Preview};
+use crate::lang::msg;
 use serde_json::Value;
 
-const FORMAT: &str = "В JSON не найдены песни с названием и исполнителем";
-const INVALID: &str = "Некорректный JSON. Проверьте файл и его кодировку.";
+const FORMAT: &str = msg::JSON_EMPTY;
+const INVALID: &str = msg::JSON_INVALID;
 
 pub(super) fn parse(bytes: &[u8], name: &str) -> Result<Vec<Preview>, &'static str> {
     let decoded;
@@ -54,7 +55,7 @@ pub(super) fn parse(bytes: &[u8], name: &str) -> Result<Vec<Preview>, &'static s
         return Err(if result.iter().any(|p| !p.missing.is_empty()) {
             FORMAT
         } else {
-            "Список пуст"
+            msg::EMPTY_LIST
         });
     }
     Ok(result)

@@ -1,4 +1,8 @@
+#[path = "build/locales.rs"]
+mod locales;
+
 fn main() {
+    locales::generate();
     println!("cargo:rerun-if-changed=../player.ico");
     #[cfg(windows)]
     winresource::WindowsResource::new()

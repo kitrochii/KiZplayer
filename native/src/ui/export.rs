@@ -2,6 +2,7 @@ use super::{
     terminal::{raster, reveal, wrap},
     *,
 };
+use crate::lang::msg;
 use crate::spectrum::Spectrum;
 use ab_glyph::{point, Font, FontArc, PxScale, ScaleFont};
 use image::{Rgb, RgbImage};
@@ -20,7 +21,7 @@ use std::{
 
 const FPS: usize = 24;
 const FORMATS: [(&str, u32); 4] = [
-    ("Терминал", 1080),
+    (msg::TERMINAL, 1080),
     ("4:5", 900),
     ("9:16", 1280),
     ("1:1", 720),
@@ -85,16 +86,12 @@ impl Export {
     pub(super) fn poll(&mut self, ctx: &Context) {
         if let Some(rx) = &self.running {
             match rx.try_recv() {
-                Ok(result) => {
-                    self.status = result
-                        .err()
-                        .unwrap_or_else(|| "Готово · MP4 сохранён".into())
-                }
+                Ok(result) => self.status = result.err().unwrap_or_else(|| msg::MP4_SAVED.into()),
                 Err(mpsc::TryRecvError::Empty) => {
                     ctx.request_repaint_after(Duration::from_millis(160));
                     return;
                 }
-                Err(_) => self.status = "Экспорт прерван".into(),
+                Err(_) => self.status = msg::EXPORT_INTERRUPTED.into(),
             }
             self.running = None
         }
@@ -107,11 +104,11 @@ impl Drop for Export {
 }
 impl App {
     pub(super) fn export_panel(&mut self, ui: &mut Ui) {
-        ui.heading(tr("Экспорт видео"));
+        ui.heading(tr(msg::EXPORT_VIDEO));
         if self.export.running.is_some() {
             let p = self.export.progress.load(Ordering::Relaxed);
             ui.add(ProgressBar::new(p as f32 / 1000.).show_percentage());
-            if ui.button(tr("Отменить")).clicked() {
+            if ui.button(tr(msg::CANCEL)).clicked() {
                 self.export.cancel.store(true, Ordering::Relaxed)
             }
             return;
@@ -122,10 +119,7 @@ impl App {
             }
         });
         if ui
-            .checkbox(
-                &mut self.library.adaptive_export,
-                tr("Адаптивные цвета по обложке"),
-            )
+            .checkbox(&mut self.library.adaptive_export, tr(msg::ADAPTIVE_COLORS))
             .changed()
         {
             self.dirty();
@@ -134,13 +128,13 @@ impl App {
         let key = track.key();
         let ready = track.cached().filter(|p| p.is_file());
         let disabled = if matches!(track.source.as_str(), "it" | "dz") {
-            "Превью нельзя экспортировать"
+            msg::NO_PREVIEW_EXPORT
         } else if ready.is_none() {
-            "Сначала запустите трек для загрузки аудио"
+            msg::LOAD_AUDIO_FIRST
         } else if self.artwork_cache.get(&key).is_none() {
-            "Добавьте обложку в Студии"
-        } else if self.lyrics.source == "Ищем текст…" {
-            "Поиск текста…"
+            msg::ADD_COVER_HINT
+        } else if self.lyrics.source == msg::LOOKING_FOR_LYRICS {
+            msg::LYRICS_SEARCH
         } else {
             ""
         };
@@ -149,7 +143,7 @@ impl App {
             if ui
                 .add_enabled(
                     disabled.is_empty(),
-                    Button::new(RichText::new(tr("Сохранить MP4")).color(bg(ui)))
+                    Button::new(RichText::new(tr(msg::SAVE_MP4)).color(bg(ui)))
                         .fill(self.accent())
                         .corner_radius(15),
                 )
@@ -159,14 +153,14 @@ impl App {
                 let mut file = title.replace(['\\', '/', ':', '*', '?', '"', '<', '>', '|'], "_");
                 file.push_str(".mp4");
                 if let Some(path) = rfd::FileDialog::new()
-                    .add_filter(tr("Видео MP4"), &["mp4"])
+                    .add_filter(tr(msg::MP4_VIDEO), &["mp4"])
                     .set_file_name(&file)
                     .save_file()
                 {
                     let out = path.with_extension("mp4");
                     let audio = ready.unwrap();
                     if out == audio {
-                        self.export.status = "Выберите другой файл".into();
+                        self.export.status = msg::PICK_ANOTHER_FILE.into();
                         return;
                     }
                     let Some(art) = self.artwork_cache.get(&key).map(|c| &c.image) else {
@@ -211,7 +205,7 @@ impl App {
         } else if !self.export.status.is_empty() {
             ui.label(tr(&self.export.status));
         } else if self.lyrics.lines.is_empty() {
-            ui.small(tr("Без текста · добавьте LRC для синхронизации"));
+            ui.small(tr(msg::ADD_LYRICS_HINT));
         }
     }
 }
@@ -293,19 +287,18 @@ impl Job {
         result
     }
     fn render(&self, tmp: &PathBuf) -> Res<()> {
-        let font = FontArc::try_from_vec(
-            font_bytes("consolab.ttf").map_err(|_| "Не найден моноширинный шрифт")?,
-        )
-        .map_err(|_| "Ошибка шрифта")?;
-        let decoder = Decoder::try_from(fs::File::open(&self.audio).map_err(|_| "Нет аудио")?)
-            .map_err(|_| "Формат аудио не поддерживается")?;
+        let font =
+            FontArc::try_from_vec(font_bytes("consolab.ttf").map_err(|_| msg::FONT_MISSING)?)
+                .map_err(|_| msg::FONT_ERROR)?;
+        let decoder = Decoder::try_from(fs::File::open(&self.audio).map_err(|_| msg::NO_AUDIO)?)
+            .map_err(|_| msg::UNSUPPORTED_AUDIO)?;
         let duration = decoder
             .total_duration()
-            .ok_or("Неизвестная длина записи")?
+            .ok_or(msg::UNKNOWN_DURATION)?
             .as_secs_f64();
         let frames = (duration * FPS as f64).ceil() as usize;
         if frames == 0 {
-            return Err("Пустая запись".into());
+            return Err(msg::EMPTY_RECORDING.into());
         }
         let rate = decoder.sample_rate() as usize;
         let channels = decoder.channels() as usize;
@@ -423,13 +416,13 @@ impl Job {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|_| "Не удалось запустить FFmpeg")?;
+            .map_err(|_| msg::FFMPEG_START_ERROR)?;
         let mut stdin = process.stdin.take().unwrap();
         let mut consumed = 0;
         let mut error = None;
         for frame in 0..frames {
             if self.cancel.load(Ordering::Relaxed) {
-                error = Some("Экспорт отменён");
+                error = Some(msg::EXPORT_CANCELLED);
                 break;
             }
             let t = frame as f64 / FPS as f64;
@@ -476,7 +469,7 @@ impl Job {
             block(&mut canvas, left + 3, ly + 14, side - 6, lh - 18, DARK);
             self.draw_words(&mut canvas, &font, t, duration, &layout);
             if stdin.write_all(canvas.as_raw()).is_err() {
-                error = Some("Ошибка записи MP4");
+                error = Some(msg::MP4_WRITE_ERROR);
                 break;
             }
             self.progress
@@ -491,7 +484,7 @@ impl Job {
             return Err(msg.into());
         }
         if !status.success() {
-            return Err("FFmpeg не завершил запись MP4".into());
+            return Err(msg::FFMPEG_EXPORT_ERROR.into());
         }
         Ok(())
     }

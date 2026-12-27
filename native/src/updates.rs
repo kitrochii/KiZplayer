@@ -1,6 +1,6 @@
 use crate::{
     catalog::{python, root},
-    lang::tr,
+    lang::{msg, tr},
 };
 use eframe::egui::{self, Ui};
 use serde_json::Value;
@@ -25,7 +25,7 @@ impl Updates {
         let ctx = ctx.clone();
         let (tx, rx) = mpsc::channel();
         self.pending = Some(rx);
-        self.status = "Проверяем GitHub…";
+        self.status = msg::CHECKING_UPDATES;
         self.tag.clear();
         std::thread::spawn(move || {
             let result = python()
@@ -55,16 +55,16 @@ impl Updates {
             self.next = Some(Instant::now() + Duration::from_secs(6 * 3600));
             self.tag = v["tag"].as_str().unwrap_or_default().into();
             self.status = match v["status"].as_str() {
-                Some("current") => "Установлена последняя версия",
-                Some("manual") => "Автообновление доступно в ZIP и AppImage",
+                Some("current") => msg::UP_TO_DATE,
+                Some("manual") => msg::UPDATE_REQUIREMENTS,
                 Some("ready") => {
                     self.ready = Some((
                         PathBuf::from(v["work"].as_str().unwrap_or_default()),
                         v["digest"].as_str().unwrap_or_default().into(),
                     ));
-                    "Обновление готово · Нужен перезапуск"
+                    msg::UPDATE_READY
                 }
-                _ => "Не удалось обновить плеер",
+                _ => msg::UPDATE_FAILED,
             };
         }
         if auto {
@@ -84,7 +84,7 @@ impl Updates {
     }
     pub fn panel(&mut self, ui: &mut Ui, auto: &mut bool, accent: egui::Color32) -> bool {
         ui.heading(concat!("KiZplayer ", env!("CARGO_PKG_VERSION")).replace('+', ""));
-        let changed = ui.checkbox(auto, tr("Автообновление с GitHub")).changed();
+        let changed = ui.checkbox(auto, tr(msg::AUTO_UPDATE)).changed();
         let foreground = ui.visuals().panel_fill;
         let button = |label| {
             egui::Button::new(egui::RichText::new(tr(label)).color(foreground))
@@ -94,19 +94,19 @@ impl Updates {
         if ui
             .add_enabled(
                 self.pending.is_none() && !self.ready() && !self.restart,
-                button("Проверить обновления"),
+                button(msg::CHECK_UPDATES),
             )
             .clicked()
         {
             self.check(ui.ctx());
         }
         if ui
-            .add_enabled(self.ready(), button("Установить обновления"))
+            .add_enabled(self.ready(), button(msg::INSTALL_UPDATES))
             .clicked()
         {
             self.restart = self.install();
             if !self.restart {
-                self.status = "Не удалось обновить плеер";
+                self.status = msg::UPDATE_FAILED;
             }
         }
         if !self.status.is_empty() {

@@ -1,5 +1,6 @@
 use super::{App, Page};
 use crate::catalog::{self, Library, Repeat, Res, Track};
+use crate::lang::msg;
 use std::{
     collections::HashSet,
     hash::{BuildHasher, RandomState},
@@ -58,7 +59,7 @@ impl App {
             self.start(self.queue[index].clone());
             self.dirty();
         } else {
-            self.notify("Список пуст")
+            self.notify(msg::EMPTY_LIST)
         }
     }
     pub(super) fn prepare_next(&mut self) {

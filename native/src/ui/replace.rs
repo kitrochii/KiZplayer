@@ -66,7 +66,7 @@ impl Picker {
         self.request = Some(rx);
         self.results.clear();
         self.previews.clear();
-        self.status = "Ищем музыку…".into();
+        self.status = msg::SEARCHING.into();
         std::thread::spawn(move || {
             let result =
                 if source == ALL && !query.contains("://") && !query.starts_with("spotify:") {
@@ -90,7 +90,7 @@ impl Picker {
             match result {
                 Ok(items) => {
                     self.status = if items.is_empty() {
-                        "Ничего не найдено".into()
+                        msg::NO_RESULTS.into()
                     } else {
                         String::new()
                     };
@@ -137,7 +137,7 @@ impl Picker {
                     .margin(vec2(12., 7.))
                     .desired_width(ui.available_width() - 108.),
             );
-            if ui.button(tr("Найти")).clicked()
+            if ui.button(tr(msg::FIND)).clicked()
                 || field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))
             {
                 app.deck.end_preview();
@@ -145,7 +145,7 @@ impl Picker {
             }
         });
         ui.horizontal_wrapped(|ui| {
-            if ui.button(tr("Из кэша")).clicked() {
+            if ui.button(tr(msg::FROM_CACHE)).clicked() {
                 app.deck.end_preview();
                 self.request = None;
                 self.source = usize::MAX;
@@ -166,12 +166,12 @@ impl Picker {
                     .cloned()
                     .collect();
                 self.status = if self.results.is_empty() {
-                    "Нет записей в кэше".into()
+                    msg::CACHE_EMPTY.into()
                 } else {
                     String::new()
                 };
             }
-            if !self.is_import() && ui.button(tr("Файлы")).clicked() {
+            if !self.is_import() && ui.button(tr(msg::FILES)).clicked() {
                 app.deck.end_preview();
                 self.request = None;
                 self.source = usize::MAX;
@@ -184,12 +184,12 @@ impl Picker {
                     .cloned()
                     .collect();
                 self.status = if self.results.is_empty() {
-                    "Добавьте файлы в библиотеку".into()
+                    msg::ADD_FILES_HINT.into()
                 } else {
                     String::new()
                 };
             }
-            ui.small(tr("15 с · Строка выбирает замену"));
+            ui.small(tr(msg::PREVIEW_HINT));
         });
         if !self.status.is_empty() {
             ui.vertical_centered(|ui| ui.label(tr(&self.status)));
@@ -265,11 +265,7 @@ impl Picker {
                             ));
                         }
                         if button
-                            .on_hover_text(tr(if active {
-                                "Остановить"
-                            } else {
-                                "Прослушать 15 секунд"
-                            }))
+                            .on_hover_text(tr(if active { msg::STOP } else { msg::PREVIEW_15S }))
                             .clicked()
                         {
                             if active {
@@ -277,7 +273,7 @@ impl Picker {
                             } else if app.busy
                                 || app.deck.tab.as_ref().is_some_and(|tab| tab.playing)
                             {
-                                self.status = "Дождитесь загрузки или приостановите браузер".into();
+                                self.status = msg::WAIT_FOR_DOWNLOAD.into();
                             } else if let Err(msg) = app.deck.preview(key, path, app.library.volume)
                             {
                                 self.status = msg;
@@ -287,7 +283,7 @@ impl Picker {
                         }
                     } else if let Some(url) = t.link() {
                         icon(ui, p, "\u{e740}", 16., color);
-                        if button.on_hover_text(tr("Открыть трек")).clicked() {
+                        if button.on_hover_text(tr(msg::OPEN_TRACK)).clicked() {
                             app.deck.end_preview();
                             ui.ctx().open_url(OpenUrl::new_tab(url));
                         }

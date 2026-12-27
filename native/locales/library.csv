@@ -1,0 +1,69 @@
+key,ru,en
+ADD_FILES_HINT,Добавьте файлы в библиотеку,Add files to your library
+ADD_TO_PLAYLIST,Добавить в плейлист,Add to playlist
+ADD_TO_PLAYLIST_MENU,В плейлист…,Add to playlist…
+ALL_CATALOGS,Все каталоги,Multi-search
+CACHE_ALL,Кэшировать всё,Cache all
+CACHE_EMPTY,Нет записей в кэше,No cached recordings found
+CACHE_ERRORS,Ошибки загрузки,Download errors
+CACHE_FINISHED,Плейлист в кэше,Playlist cached
+CACHE_STOPPED,Кэширование остановлено,Caching stopped
+CLOSE_FILTER,Закрыть фильтр · Esc,Close filter · Esc
+CONFIRM_DELETE,Удалить плейлист?,Delete playlist?
+CREATE_PLAYLIST,Создать плейлист,Create playlist
+DELETE,Удалить,Delete
+DELETE_PLAYLIST,Удалить плейлист,Delete playlist
+EMPTY_LIST,Список пуст,Nothing here yet
+ENQUEUE,В очередь,Add to queue
+FAVORITES,Избранное,Favorites
+FILE,Файл,File
+FILES,Файлы,Files
+FILTER_HINT,Трек или исполнитель…,Track or artist…
+FILTER_LIST,Фильтр по списку · Ctrl+Shift+F,Filter list · Ctrl+Shift+F
+FIND,Найти,Search
+FIND_VERSION,Найти другую версию,Find another version
+FOUND,Найдено,Results
+FROM_CACHE,Из кэша,Cached
+IMPORT,Импорт,Import
+LIBRARY_SAVE_ERROR,Не удалось сохранить медиатеку,Could not save library
+LIKE,В избранное,Add to favorites
+LIKE_HINT,Лайк → Плейлисты → Избранное,Like → Playlists → Favorites
+LOADING,Загрузка…,Loading…
+LOCAL_FILE,Локальный файл,Local file
+MATCH_COMPLETE,Подбор завершён,Matching complete
+MUSIC,Музыка,Music
+MY_FILES,Мои файлы,My files
+NAME,Название,Name
+NEW_PLAYLIST,Новый плейлист,New playlist
+NEW_PLAYLIST_ACTION,+ Новый плейлист,+ New playlist
+NO_MATCHES,Нет результатов,No results
+NO_RESULTS,Ничего не найдено,No results
+ON_DEVICE,На устройстве,On device
+OPEN_FILES,Открыть файлы,Open files
+OPEN_FILES_HINT,Открыть аудиофайлы · Ctrl+O,Open audio files · Ctrl+O
+OPEN_FILES_MENU,Открыть файлы…,Open files…
+OPEN_TRACK,Открыть трек,Open track
+PLAYLISTS,Плейлисты,Playlists
+PREVIEW_15S,Прослушать 15 секунд,Preview 15 seconds
+PREVIEW_HINT,15 с · Строка выбирает замену,15 s · Click a row to replace
+QUEUE,Очередь,Queue
+REMOVE_FROM_LIST,Убрать из списка,Remove from list
+RENAME,Переименовать,Rename
+REPLACE,Заменить,Replace
+REPLACE_ALL,Заменить все ненайденные,Replace all missing tracks
+REPLACE_TRACK,Заменить трек,Replace track
+REPLACE_TRACK_MENU,Заменить трек…,Replace track…
+RESTORE_ORIGINAL,Вернуть оригинал,Restore original
+RETRY,Повторить,Retry
+SAVE,Сохранить,Save
+SEARCH,Поиск,Search
+SEARCHING,Ищем музыку…,Searching…
+SEARCH_HINT,Трек или ссылка…,Track or link…
+SEARCH_PROGRESS,Поиск…,Searching…
+SEARCH_SOUNDCLOUD,Искать в SoundCloud,Search SoundCloud
+SHUFFLE_PLAY,Слушать вперемешку,Shuffle play
+SKIP,Пропустить,Skip
+STOP,Остановить,Stop
+STOPPING,Остановка…,Stopping…
+UNLIKE,Убрать из избранного,Remove from favorites
+WAIT_FOR_DOWNLOAD,Дождитесь загрузки или приостановите браузер,Wait for loading or pause browser playback
