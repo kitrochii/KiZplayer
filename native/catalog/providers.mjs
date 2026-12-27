@@ -7,7 +7,7 @@ import { scSearch, scStream } from './soundcloud.mjs';
 import { musicSearch, youtubeStream, youtubeUploads } from './youtube.mjs';
 
 export async function lookup(source, query, {
-  interactive = false, diagnostic, songs = musicSearch, uploads = youtubeUploads, cloud = scSearch,
+  interactive = false, catalogOnly = false, diagnostic, songs = musicSearch, uploads = youtubeUploads, cloud = scSearch,
 } = {}) {
   if (source === 'sc') {
     const limit = interactive && !query.includes('://') ? 200 : 22;
@@ -20,9 +20,9 @@ export async function lookup(source, query, {
   let failure;
   try {
     const rows = await songs(query, interactive ? 100 : 20);
-    if (rows.length || link) return rows;
+    if (rows.length || link || catalogOnly) return rows;
   } catch (error) {
-    if (link || (/^(proxy|tls)/.test(reason(error)) && !transient(error))) throw error;
+    if (link || catalogOnly || (/^(proxy|tls)/.test(reason(error)) && !transient(error))) throw error;
     failure = error;
   }
   try {

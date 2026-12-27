@@ -5,11 +5,11 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
-function adapter(t, file, args, data = null) {
+function adapter(t, file, action, data) {
   const directory = mkdtempSync(join(tmpdir(), 'kiz-cli-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const cli = join(dirname(import.meta.dirname), file);
-  const result = spawnSync(process.execPath, ['--use-system-ca', cli, ...args], {
+  const result = spawnSync(process.execPath, ['--use-system-ca', cli, action], {
     input: JSON.stringify(data) + '\n',
     cwd: directory, timeout: 15000, windowsHide: true, encoding: 'utf8',
     env: { ...process.env, PATH: '', KIZ_HTTP_PORT: 'direct', KIZ_DATA: directory },
@@ -19,10 +19,20 @@ function adapter(t, file, args, data = null) {
 }
 
 test('адаптеры стартуют с пустым PATH из чужой рабочей папки', t => {
-  assert.deepEqual(adapter(t, 'services.mjs', ['replace'], []), { result: true });
-  assert.deepEqual(adapter(t, 'services.mjs', ['import'], 'file:///local'), { error: 'import' });
-  assert.deepEqual(adapter(t, 'media.mjs', ['spotify-track', 'invalid']), []);
-  assert.deepEqual(adapter(t, 'media.mjs', ['lyrics', '', '', '', '0', '']), {});
-  assert.deepEqual(adapter(t, 'media.mjs', ['resolve', '{"source":"yt","id":"../x"}', '96', 'only']),
-    { error: 'unavailable' });
+  assert.deepEqual(adapter(t, 'services.mjs', 'replace', []), { result: true });
+  assert.deepEqual(adapter(t, 'services.mjs', 'import', 'file:///local'), { error: 'import' });
+  assert.deepEqual(adapter(t, 'media.mjs', 'spotify-track', { query: 'invalid' }), []);
+  assert.deepEqual(adapter(t, 'media.mjs', 'lyrics', { video: '', title: '', artist: '', duration: 0 }), {});
+});
+
+test('поиск принимает длинный запрос с переводами строк и нулём через stdin', t => {
+  const query = 'spotify:track:' + 'т'.repeat(50_000) + '\n\0';
+  assert.deepEqual(adapter(t, 'media.mjs', 'spotify-track', { query }), []);
+});
+
+test('адаптер отклоняет отсутствующий идентификатор и выход из папки', t => {
+  for (const id of [undefined, '../x']) {
+    const data = { track: { source: 'yt', id }, quality: '96', fallback: false };
+    assert.deepEqual(adapter(t, 'media.mjs', 'resolve', data), { error: 'unavailable' });
+  }
 });

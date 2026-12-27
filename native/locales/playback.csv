@@ -39,6 +39,9 @@ SHUFFLE,Перемешать,Shuffle
 SOUNDCLOUD_SEARCH_ERROR,Ошибка поиска SoundCloud,SoundCloud search failed
 SOUNDCLOUD_UNAVAILABLE,SoundCloud: запись или поиск недоступны,SoundCloud: track or search unavailable
 TRACK_SIZE_ERROR,Неподходящий размер трека,Invalid track size
+STARTUP_ERROR,Ошибка KiZplayer,KiZplayer error
+STARTUP_HELP,Проверьте драйвер видеокарты и распакуйте ZIP целиком.,Check the graphics driver and extract the entire ZIP.
+STARTUP_LOG,Журнал,Log
 TRACK_UNAVAILABLE,Источник: трек недоступен,Track unavailable
 UNSUPPORTED_AUDIO,Формат аудио не поддерживается,Unsupported audio format
 UNSUPPORTED_RECORDING,Формат записи не поддерживается,Unsupported audio format

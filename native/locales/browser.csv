@@ -1,5 +1,6 @@
 key,ru,en
 BROWSER_AUDIO,Звук в браузере,Browser audio
+BROWSER_EXTENSION_HINT,"Если вкладка не переключилась, включите расширение KiZplayer и повторите запуск из плеера.","If this tab stays open, enable the KiZplayer extension and retry from the player."
 BROWSER_LOGIN,Вход через браузер,Browser sign-in
 CHOOSE_TAB_TRACK,Выберите трек YouTube Music или SoundCloud со ссылкой на сайт.,Select a YouTube Music or SoundCloud track with a website link.
 CHROME_INSTRUCTIONS,"Chrome, Edge, Brave: включите режим разработчика в расширениях → «Загрузить распакованное» → вставьте путь к папке (Ctrl+V).","Chrome, Edge, Brave: enable Developer mode in Extensions → Load unpacked → paste the folder path (Ctrl+V)."

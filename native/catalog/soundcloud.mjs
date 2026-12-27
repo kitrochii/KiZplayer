@@ -61,14 +61,15 @@ export async function scSearch(query, limit = 22, { client = sdk, directory = da
 
 export async function scPlaylist(path, progress, client = sdk) {
   if (!/^[\w-]+\/sets\/[\w-]+$/.test(path)) throw Error('link');
-  const playlist = await client.resolve.get('https://soundcloud.com/' + path, true);
+  const playlist = await retryNetwork(() => client.resolve.get('https://soundcloud.com/' + path, true));
   if (playlist?.kind !== 'playlist' || !Array.isArray(playlist.tracks)) throw Error('link');
   if (playlist.tracks.length > 20000) throw Error('incomplete');
   const rows = [];
   for (let offset = 0; offset < playlist.tracks.length; offset += 50) {
     const batch = playlist.tracks.slice(offset, offset + 50);
-    const ids = batch.filter(t => t && !t.title && Number.isSafeInteger(t.id)).map(t => t.id);
-    const details = ids.length ? await client.tracks.getArray(ids) : [];
+    const missing = batch.filter(t => t && !t.title && Number.isSafeInteger(t.id));
+    const ids = [...new Set(missing.map(t => t.id))];
+    const details = ids.length ? await retryNetwork(() => client.tracks.getArray(ids)) : [];
     const byId = new Map(details.map(t => [t.id, t]));
     for (const item of batch) {
       const track = scTrack(byId.get(item?.id) ?? item, true);
@@ -79,7 +80,11 @@ export async function scPlaylist(path, progress, client = sdk) {
   return { name: playlist.title || 'SoundCloud', rows };
 }
 
-export async function scStream(track, quality, client = sdk) {
+export function scStream(track, quality, client = sdk) {
+  return retryNetwork(() => openTrack(track, quality, client));
+}
+
+async function openTrack(track, quality, client) {
   if (!idPattern.test(track.id)) throw Error('track');
   let item;
   try {

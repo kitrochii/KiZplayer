@@ -33,6 +33,7 @@ async function lane(source, delay, context) {
     if (primary) race.release();
     const code = reason(error);
     if (terminal.has(code) || (searching && ['429', 'login'].includes(code))) throw error;
+    if (searching) return;
     if (code === '429' || (source === 'yt' && ['login', 'timeout'].includes(code))) throw error;
     if (source === 'yt' && code === '403' && (recent || !auto)) throw error;
   }

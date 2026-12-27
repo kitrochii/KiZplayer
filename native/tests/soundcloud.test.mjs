@@ -59,7 +59,7 @@ test('кэш повторно используется после сбоя, но
 test('запрос недостающих метаданных наборами сохраняет повторы и пропуски', async () => {
   const client = {
     resolve: { get: async () => ({ kind: 'playlist', title: 'Mix', tracks: [item, { id: 45 }, null, { id: 45 }] }) },
-    tracks: { getArray: async () => [{ ...item, id: 45 }] },
+    tracks: { getArray: async ids => { assert.deepEqual(ids, [45]); return [{ ...item, id: 45 }]; } },
   };
   const { rows } = await scPlaylist('user/sets/list', undefined, client);
   assert.deepEqual(rows.map(row => row.direct?.id), ['123', '45', undefined, '45']);
@@ -83,4 +83,22 @@ test('не берём превью, поток с чужим номером, о�
   data.policy = 'ALLOW';
   data.id = 456;
   await assert.rejects(run(), /unavailable/);
+});
+
+test('получение открытого потока повторяется только после временной ошибки', async () => {
+  for (const [failure, expected] of [['timeout', 2], ['certificate has expired', 1], ['HTTP 429', 1]]) {
+    let calls = 0;
+    const client = {
+      api: { getV2: async () => {
+        if (++calls === 1) throw Error(failure);
+        const format = { protocol: 'progressive', mime_type: 'audio/mpeg' };
+        const media = { transcodings: [{ format, url: 'https://api-v2.soundcloud.com/media/test' }] };
+        return { ...item, media, streamable: true };
+      } },
+      util: { streamLink: async () => 'https://cf.sndcdn.com/test' },
+    };
+    if (expected === 1) await assert.rejects(scStream(track, 'best', client), Error(failure));
+    else assert.equal((await scStream(track, 'best', client)).ext, 'mp3');
+    assert.equal(calls, expected);
+  }
 });

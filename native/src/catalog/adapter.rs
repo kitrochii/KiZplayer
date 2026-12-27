@@ -2,25 +2,37 @@ use super::{media_command, Res, Track};
 use crate::lang::msg;
 use serde_json::Value;
 use std::{
-    io::{BufRead, BufReader},
-    process::{Command, Stdio},
+    io::{BufRead, BufReader, Write},
+    process::{Child, Stdio},
 };
 
 const LAUNCH_ERROR: &str = msg::ADAPTER_START_ERROR;
 const NO_RESPONSE: &str = msg::ADAPTER_TIMEOUT;
 
-fn command() -> Command {
-    let mut command = media_command();
-    command.arg("native/media.mjs");
-    command
+fn start(action: &str, data: Value, stderr: Stdio) -> Res<Child> {
+    let mut child = media_command()
+        .args(["native/media.mjs", action])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(stderr)
+        .spawn()
+        .map_err(|_| LAUNCH_ERROR)?;
+    let sent = child
+        .stdin
+        .take()
+        .is_some_and(|mut stdin| stdin.write_all(data.to_string().as_bytes()).is_ok());
+    if !sent {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(NO_RESPONSE.into());
+    }
+    Ok(child)
 }
 
-pub(super) fn request(args: &[&str]) -> Res<Value> {
-    let action = *args.first().ok_or(NO_RESPONSE)?;
-    if action == "resolve" {
-        return stream(args, |_| {});
-    }
-    let out = command().args(args).output().map_err(|_| LAUNCH_ERROR)?;
+pub(super) fn request(action: &str, data: Value) -> Res<Value> {
+    let out = start(action, data, Stdio::piped())?
+        .wait_with_output()
+        .map_err(|_| NO_RESPONSE)?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
         if err.contains("MODULE_NOT_FOUND") {
@@ -54,15 +66,8 @@ fn service_error(action: &str, code: &str) -> &'static str {
     }
 }
 
-pub(super) fn stream(args: &[&str], partial: impl FnMut(Vec<Track>)) -> Res<Value> {
-    let action = *args.first().ok_or(NO_RESPONSE)?;
-    let mut child = command()
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| LAUNCH_ERROR)?;
+pub(super) fn stream(action: &str, data: Value, partial: impl FnMut(Vec<Track>)) -> Res<Value> {
+    let mut child = start(action, data, Stdio::null())?;
     let reader = BufReader::new(child.stdout.take().unwrap());
     std::thread::spawn(move || {
         let _ = child.wait();
@@ -129,7 +134,7 @@ fn explanation(code: &str) -> &'static str {
 }
 
 pub fn probe() -> Res<Vec<(String, String)>> {
-    let report = request(&["probe", "test"])?;
+    let report = request("probe", Value::Null)?;
     Ok(report
         .as_object()
         .ok_or(msg::CATALOG_UNAVAILABLE)?
@@ -155,6 +160,16 @@ pub fn probe() -> Res<Vec<(String, String)>> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    #[ignore = "requires Node.js and installed adapters"]
+    fn oversized_media_request() {
+        let query = format!("spotify:track:{}\n\0", "т".repeat(50_000));
+        let data = json!({"query": query});
+        assert_eq!(request("spotify-track", data.clone()).unwrap(), json!([]));
+        let rows = stream("spotify-track", data, |_| panic!()).unwrap();
+        assert_eq!(rows, json!([]));
+    }
 
     #[test]
     fn stream_yields_partial_tracks_before_final_list() {

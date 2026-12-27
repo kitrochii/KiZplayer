@@ -1,17 +1,71 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { musicSearch, readWords, youtube, youtubePlaylist, youtubeStream, youtubeUploads } from '../catalog/youtube.mjs';
+import { createClient, musicSearch, readWords, youtube, youtubePlaylist, youtubeStream, youtubeUploads } from '../catalog/youtube.mjs';
+import { preview } from '../import/match.mjs';
 
 const item = {
   id: 'A1234567890', title: 'Track', artists: [{ name: 'Artist' }], duration: { seconds: 123 },
   thumbnails: [{ width: 400, url: 'https://example.org/i=w400-h400' }, { width: 50, url: 'https://example.org/s' }],
 };
 
+const column = runs => ({ musicResponsiveListItemFlexColumnRenderer: { text: { runs } } });
+const continuations = [{ nextContinuationData: { continuation: 'next' } }];
+const grey = { displayPolicy: 'MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT' };
+
+function renderer(videoId, flags) {
+  const watchEndpoint = { videoId, watchEndpointMusicSupportedConfigs: {
+    watchEndpointMusicConfig: { musicVideoType: 'MUSIC_VIDEO_TYPE_ATV' },
+  } };
+  return { musicResponsiveListItemRenderer: {
+    playlistItemData: { videoId }, navigationEndpoint: { watchEndpoint }, ...flags,
+    flexColumns: [
+      column([{ text: 'Track', navigationEndpoint: { watchEndpoint } }]),
+      column([{ text: 'Artist', navigationEndpoint: { browseEndpoint: { browseId: 'UC123' } } }, { text: '2:03' }]),
+    ],
+  } };
+}
+
+function clientWithPages(...pages) {
+  return createClient(async () => {
+    assert.ok(pages.length);
+    return Response.json(pages.shift());
+  });
+}
+
 test('локальная инициализация клиента без загрузки внешнего проигрывателя', async () => {
   const client = await youtube();
   assert.equal(await youtube(), client);
   assert.equal(client.session.player, undefined);
   assert.equal(typeof client.music.getPlaylist, 'function');
+});
+
+test('парсер плейлиста сохраняет позиции недоступных записей и повторы на разных страницах', async () => {
+  const first = renderer(item.id), last = renderer('D1234567890');
+  const hidden = { musicResponsiveListItemRenderer: { ...grey, flexColumns: [column([{ text: 'Gone' }])] } };
+  const client = await clientWithPages(
+    { contents: { musicPlaylistShelfRenderer: { contents: [first, renderer('B1234567890', grey)], continuations } } },
+    { continuationContents: { musicPlaylistShelfContinuation: {
+      contents: [renderer('C1234567890', { isAvailable: false }), last, first, hidden],
+    } } },
+  );
+  const result = await youtubePlaylist('PLdemo', { client });
+  assert.deepEqual(result.rows.map(row => row.direct?.id),
+    [item.id, undefined, undefined, 'D1234567890', item.id, undefined]);
+  const empty = async () => [];
+  const { tracks, missing } = await preview(result, () => {}, { youtube: empty, soundcloud: empty });
+  assert.deepEqual(tracks.map(track => track.id), [item.id, 'D1234567890', item.id]);
+  assert.deepEqual(missing, [[1, 'Artist — Track', 123], [2, 'Artist — Track', 123], [5, 'Gone', 0]]);
+});
+
+test('поиск продолжает чтение после страницы без доступных песен', async () => {
+  const contents = [renderer('B1234567890', grey), renderer('C1234567890', { isAvailable: false })];
+  const sectionListRenderer = { contents: [{ musicShelfRenderer: { contents, continuations } }] };
+  const tabs = [{ tabRenderer: { selected: true, content: { sectionListRenderer } } }];
+  const client = await clientWithPages(
+    { contents: { tabbedSearchResultsRenderer: { tabs } } },
+    { continuationContents: { musicShelfContinuation: { contents: [renderer(item.id), renderer(item.id)] } } },
+  );
+  assert.deepEqual((await musicSearch('query', 20, client)).map(track => track.id), [item.id]);
 });
 
 test('продолжения поиска объединяются только до лимита, недоступные треки отбрасываются', async () => {

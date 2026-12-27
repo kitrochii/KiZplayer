@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { copyFile, mkdir, mkdtemp, rename, rm, stat } from 'node:fs/promises';
+import { copyFile, link, lstat, mkdir, mkdtemp, rename, rm, stat } from 'node:fs/promises';
 import { extname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { music } from '../catalog/cache.mjs';
@@ -42,6 +42,20 @@ export async function checkAudio(path, expected, signal) {
   checkDuration(match && +match[1] * 3600 + +match[2] * 60 + +match[3], expected);
 }
 
+export async function publishOnce(path, destination) {
+  try {
+    await link(path, destination);
+    return;
+  } catch (error) {
+    if (!['EEXIST', 'ENOTSUP', 'EPERM', 'ENOSYS', 'EXDEV'].includes(error.code)) throw error;
+  }
+  const current = await lstat(destination).catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+  });
+  if (current && !current.isFile()) throw Error('disk');
+  if (!current?.size) await rename(path, destination);
+}
+
 async function publish(raw, stem, quality, duration, directory, signal) {
   const rate = ['64', '96'].includes(quality) ? quality : undefined;
   let path = raw;
@@ -52,7 +66,7 @@ async function publish(raw, stem, quality, duration, directory, signal) {
   await checkAudio(path, duration, signal);
   signal?.throwIfAborted();
   const destination = join(directory, stem + extname(path));
-  await rename(path, destination);
+  await publishOnce(path, destination);
   return destination;
 }
 

@@ -4,7 +4,7 @@ APPLY_TEST,Применить и проверить,Apply and test
 AUDIO,Аудио,Audio
 AUDIO_PROCESSING_ERROR,Ошибка обработки аудио FFmpeg,FFmpeg audio processing failed
 AUTO_REPLACE,Искать замену автоматически,Automatically find another source
-CHECKING_NETWORK,Проверяем поиск и загрузку…,Testing search and downloads…
+CHECKING_NETWORK,Проверяем каталоги и потоки…,Checking catalogs and streams…
 COMPONENT_ERROR,Компонент не запускается,Component failed to start
 COPY_REPORT,Скопировать отчёт,Copy report
 DIRECT,Без системного прокси,No system proxy

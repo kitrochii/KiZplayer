@@ -23,7 +23,7 @@ export function playbackRace() {
 
   async function transfer(operation) {
     if (active >= 2) await new Promise(resolve => waiting.push(resolve));
-    active++;
+    else active++;
     try {
       signal.throwIfAborted();
       const path = await operation(signal);
@@ -33,8 +33,9 @@ export function playbackRace() {
         release();
       }
     } finally {
-      active--;
-      waiting.shift()?.();
+      const next = waiting.shift();
+      if (next) next();
+      else active--;
     }
   }
 

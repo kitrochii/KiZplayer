@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { checkDuration, fetchAudio, withWorkspace } from '../audio/cache.mjs';
+import { checkDuration, fetchAudio, publishOnce, withWorkspace } from '../audio/cache.mjs';
 import { saveStream, segments } from '../audio/stream.mjs';
 
 async function temporary(t) {
@@ -77,4 +77,41 @@ test('FFmpeg проверяет длительность и конвертиру
   await assert.rejects(fetchAudio({ ...track, id: '456', duration: 170 }, 'best', source, { directory }), /preview/);
   assert.deepEqual((await readdir(directory)).sort(), ['sc-123.m4a', 'silent.mp3']);
   await assert.rejects(fetchAudio({ ...track, id: '../oops' }, 'best', source, { directory }), /track/);
+});
+
+test('два параллельных запроса не перезаписывают уже готовый файл', async t => {
+  const directory = await temporary(t);
+  const target = join(directory, 'saved.m4a');
+  const write = data => withWorkspace(directory, async tmp => {
+    const file = join(tmp, 'ready.m4a');
+    await writeFile(file, data);
+    await publishOnce(file, target);
+  });
+  await Promise.all([write('first'), write('second')]);
+  const saved = await readFile(target, 'utf8');
+  assert.ok(['first', 'second'].includes(saved));
+  await write('late');
+  assert.equal(await readFile(target, 'utf8'), saved);
+  assert.deepEqual(await readdir(directory), ['saved.m4a']);
+  await writeFile(target, '');
+  await write('restored');
+  assert.equal(await readFile(target, 'utf8'), 'restored');
+});
+
+test('при обрыве повторная запись через IPv4 начинается с пустого файла', async t => {
+  const root = await temporary(t);
+  const target = join(root, 'raw');
+  const calls = [];
+  const get = async (_, { ipv4 }) => {
+    calls.push(ipv4);
+    const headers = { 'content-type': 'audio/mpeg' };
+    if (ipv4) return new Response('123', { headers });
+    return new Response(new ReadableStream({
+      start(controller) { controller.enqueue(Buffer.from('obsolete')); },
+      pull(controller) { controller.error(Error('ECONNRESET')); },
+    }), { headers });
+  };
+  await saveStream({ url: base }, target, { get });
+  assert.equal(await readFile(target, 'utf8'), '123');
+  assert.deepEqual(calls, [false, true]);
 });

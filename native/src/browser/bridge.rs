@@ -1,3 +1,4 @@
+use crate::lang::{english, msg};
 use mio::{net::TcpListener, Events, Interest, Poll, Token};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -12,10 +13,16 @@ use subtle::ConstantTimeEq;
 #[cfg(test)]
 mod tests;
 
-const PAGE: &str = r#"<!doctype html><meta charset=utf-8><title>KiZplayer</title>
+static PAGE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    let hint = msg::BROWSER_EXTENSION_HINT;
+    format!(
+        r#"<!doctype html><meta charset=utf-8><title>KiZplayer</title>
 <meta name=kizplayer content=playback-v1><h2>KiZplayer</h2>
-<p>Если вкладка не переключилась, включите расширение KiZplayer и повторите запуск из плеера.</p>
-<p>If this tab stays open, enable the KiZplayer extension and retry from the player.</p>"#;
+<p lang=ru>{hint}</p>
+<p lang=en>{}</p>"#,
+        english(hint)
+    )
+});
 const MAX_HEADERS: usize = 8192;
 const MAX_BODY: usize = 256;
 const IO_TIMEOUT: Duration = Duration::from_secs(1);
@@ -145,7 +152,7 @@ impl Bridge {
             }
             let state = match self.read(&mut stream) {
                 Ok(Request::Page) => {
-                    let _ = reply(&mut stream, OK, "text/html; charset=utf-8", PAGE);
+                    let _ = reply(&mut stream, OK, "text/html; charset=utf-8", &PAGE);
                     continue;
                 }
                 Err(code) => {

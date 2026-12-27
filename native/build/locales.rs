@@ -46,7 +46,7 @@ pub fn generate() {
     for (key, (ru, _)) in &messages {
         writeln!(code, "pub const {key}: &str = {ru:?};").unwrap();
     }
-    code.push_str("}\nfn english(text: &str) -> &str { match text {\n");
+    code.push_str("}\npub(crate) fn english(text: &str) -> &str { match text {\n");
     for (key, (_, en)) in &messages {
         writeln!(code, "msg::{key} => {en:?},").unwrap();
     }

@@ -1,10 +1,10 @@
 use super::*;
 use std::cell::OnceCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Default)]
 pub(crate) struct LibraryView {
-    liked: OnceCell<HashSet<String>>,
+    liked: OnceCell<HashMap<String, HashSet<String>>>,
     filter: Option<Filter>,
 }
 
@@ -21,17 +21,25 @@ impl LibraryView {
             return false;
         }
         let keys = self.liked.get_or_init(|| {
-            let mut keys = HashSet::with_capacity(library.liked.len());
+            let mut keys = HashMap::<String, HashSet<String>>::new();
+            let mut add = |t: &Track| {
+                if let Some(ids) = keys.get_mut(&t.source) {
+                    ids.insert(t.id.clone());
+                } else {
+                    keys.insert(t.source.clone(), HashSet::from([t.id.clone()]));
+                }
+            };
             for original in &library.liked {
-                keys.insert(original.key());
+                add(original);
                 let selected = library.selected(original);
                 if !selected.same(original) {
-                    keys.insert(selected.key());
+                    add(selected);
                 }
             }
             keys
         });
-        keys.contains(&track.key())
+        keys.get(&track.source)
+            .is_some_and(|ids| ids.contains(&track.id))
     }
 
     pub(super) fn filtering(&self) -> bool {
@@ -212,6 +220,22 @@ mod tests {
         view.close_filter();
         view.open_filter();
         assert_eq!(view.filter.as_ref().unwrap().rows(&library, &queue), None);
+    }
+
+    #[test]
+    fn favorites_keep_matching_ids_in_different_catalogs_separate() {
+        let first = track("123", "A", "B");
+        let second = Track {
+            source: "sc".into(),
+            ..first.clone()
+        };
+        let library = Library {
+            liked: vec![first.clone()],
+            ..Library::default()
+        };
+        let view = LibraryView::default();
+        assert!(view.liked(&library, &first));
+        assert!(!view.liked(&library, &second));
     }
 
     #[test]

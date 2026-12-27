@@ -20,6 +20,7 @@ test('подменяем сломанный поиск музыки ролика
     uploads: async () => [first, { ...first, artist: 'Two' }],
   };
   assert.deepEqual(await lookup('yt', 'song', sources), [first]);
+  await assert.rejects(lookup('yt', 'song', { ...sources, catalogOnly: true }), failure);
   await assert.rejects(lookup('yt', 'https://youtu.be/example', sources), failure);
   failure = Error('certificate has expired');
   await assert.rejects(lookup('yt', 'song', sources), failure);

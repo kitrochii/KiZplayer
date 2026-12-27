@@ -1,6 +1,6 @@
 use super::{adapter, get, val, Res, Track};
 use crate::lang::msg;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 pub const SOURCES: [&str; 7] = [
     "YouTube Music",
@@ -15,19 +15,15 @@ pub const ALL: usize = 6;
 
 const INVALID_CATALOG: &str = msg::CATALOG_ERROR;
 
-fn streaming_action(
-    query: &str,
-    source: usize,
-    fallback: bool,
-) -> Option<(&'static str, &'static str)> {
+fn streaming_action(query: &str, source: usize, fallback: bool) -> Option<&'static str> {
     if query.contains("://") || query.starts_with("spotify:") {
         return None;
     }
     match source {
-        ALL => Some(("combined-live", "")),
-        0 if fallback => Some(("search", "--fallback")),
-        2 if fallback => Some(("sc-search", "--fallback")),
-        5 if fallback => Some(("bandcamp", "--fallback")),
+        ALL => Some("combined-live"),
+        0 if fallback => Some("search"),
+        2 if fallback => Some("sc-search"),
+        5 if fallback => Some("bandcamp"),
         _ => None,
     }
 }
@@ -39,10 +35,10 @@ pub fn interactive_search(
     partial: impl FnMut(Vec<Track>),
 ) -> Res<Vec<Track>> {
     let q = q.trim();
-    let Some((action, option)) = streaming_action(q, source, fallback) else {
+    let Some(action) = streaming_action(q, source, fallback) else {
         return search(q, source);
     };
-    let tracks = adapter::stream(&[action, q, option], partial)?;
+    let tracks = adapter::stream(action, json!({"query": q, "fallback": fallback}), partial)?;
     serde_json::from_value(tracks).map_err(|_| INVALID_CATALOG.into())
 }
 
@@ -62,7 +58,7 @@ pub fn search(q: &str, source: usize) -> Res<Vec<Track>> {
             _ => return search_audius(q),
         }
     };
-    serde_json::from_value(adapter::request(&[action, q])?).map_err(|_| error.into())
+    serde_json::from_value(adapter::request(action, json!({"query": q}))?).map_err(|_| error.into())
 }
 
 fn search_previews(q: &str, apple: bool) -> Res<Vec<Track>> {
@@ -188,19 +184,12 @@ pub fn suggestions() -> Vec<Track> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn only_keyword_searches_can_try_other_catalogs() {
-        assert_eq!(
-            streaming_action("test", ALL, false),
-            Some(("combined-live", ""))
-        );
+        assert_eq!(streaming_action("test", ALL, false), Some("combined-live"));
         for (source, action) in [(0, "search"), (2, "sc-search"), (5, "bandcamp")] {
-            assert_eq!(
-                streaming_action("test", source, true),
-                Some((action, "--fallback"))
-            );
+            assert_eq!(streaming_action("test", source, true), Some(action));
             assert_eq!(streaming_action("test", source, false), None);
         }
         for source in 0..=ALL {

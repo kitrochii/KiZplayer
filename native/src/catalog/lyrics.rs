@@ -1,7 +1,7 @@
 use super::{adapter, data, val, Res, Track};
 use crate::lang::msg;
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::{fs, path::Path};
 
 #[derive(Default, Clone)]
@@ -19,13 +19,9 @@ pub struct LyricChoice {
     pub text: String,
 }
 pub fn lyric_search(title: &str, artist: &str, duration: u64) -> Res<Vec<LyricChoice>> {
-    serde_json::from_value(adapter::request(&[
-        "lyric-search",
-        title,
-        artist,
-        &duration.to_string(),
-    ])?)
-    .map_err(|_| msg::LRCLIB_ERROR.into())
+    let query = json!({"title": title, "artist": artist, "duration": duration});
+    serde_json::from_value(adapter::request("lyric-search", query)?)
+        .map_err(|_| msg::LRCLIB_ERROR.into())
 }
 impl Lyrics {
     pub fn missing(&self) -> bool {
@@ -146,14 +142,14 @@ pub fn lyrics(t: &Track, mode: LyricLookup) -> Res<Lyrics> {
         } else {
             ""
         };
-        let result = adapter::request(&[
-            "lyrics",
-            video,
-            &t.title,
-            &t.artist,
-            &t.duration.to_string(),
-            previous,
-        ]);
+        let query = json!({
+            "video": video,
+            "title": t.title,
+            "artist": t.artist,
+            "duration": t.duration,
+            "previous": previous,
+        });
+        let result = adapter::request("lyrics", query);
         match result {
             Ok(mut v)
                 if v.get("source").is_some()

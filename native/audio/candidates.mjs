@@ -26,8 +26,11 @@ export async function* candidates(source, context, done, failed) {
   const { track, row, auto, preferred, directory, search = lookup, uploads = youtubeUploads } = context;
   const query = row.artist + ' ' + row.title;
   const searches = new Map();
-  if (source !== track.source || source === 'sc') searches.set('catalog', search);
-  if (source === 'yt' && auto) searches.set('uploads', (_, q) => uploads(q));
+  const includeUploads = source === 'yt' && auto;
+  if (source !== track.source || source === 'sc') {
+    searches.set('catalog', (provider, text) => search(provider, text, { catalogOnly: includeUploads }));
+  }
+  if (includeUploads) searches.set('uploads', (_, q) => uploads(q));
   for (const [kind, request] of searches) {
     if (done()) return;
     try {

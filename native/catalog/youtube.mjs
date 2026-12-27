@@ -4,12 +4,33 @@ import { youtubeHosts } from './search.mjs';
 
 let session;
 
-async function createClient() {
+const greyedOut = 'MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT';
+
+class MusicMetadata extends Response {
+  async json() {
+    const raw = await this.text();
+    if (!raw.includes(greyedOut) && !/"isAvailable"\s*:\s*false/.test(raw)) return JSON.parse(raw);
+    return JSON.parse(raw, (key, item) => {
+      if (key === 'musicResponsiveListItemRenderer' &&
+          (item?.isAvailable === false || item?.displayPolicy === greyedOut)) {
+        delete item.playlistItemData;
+        delete item.navigationEndpoint;
+      }
+      return item;
+    });
+  }
+}
+
+export async function createClient(request = timedFetch) {
   const { Innertube, Log } = await import('youtubei.js/web.bundle');
   Log.setLevel(Log.Level.NONE);
   return Innertube.create({
     generate_session_locally: true, retrieve_player: false, retrieve_innertube_config: false,
-    fetch: (url, opts) => timedFetch(url, opts, 12000),
+    async fetch(input, options) {
+      const response = await request(input, options, 12000);
+      if (!response.ok || !/\/(browse|search)$/.test(new URL(input.url ?? input).pathname)) return response;
+      return new MusicMetadata(response.body, response);
+    },
   });
 }
 
@@ -46,6 +67,7 @@ export async function youtubePlaylist(key, { client, limit = 20000, progress } =
     for (const item of page.items) {
       const row = track(item);
       if (row) rows.push(row);
+      else if (item.type === 'MusicResponsiveListItem') rows.push(song('', item.title ?? ''));
       if (rows.length === limit) break;
     }
     if (!page.has_continuation || rows.length === before || rows.length >= limit) break;
@@ -74,10 +96,9 @@ export async function musicSearch(query, limit = 20, client) {
   const url = URL.parse(query);
   if (youtubeHosts.has(url?.hostname)) return fromLink(client, url);
   let page = await client.music.search(query, { type: 'song' });
-  const found = new Map();
+  const found = new Map(), continuations = new Set();
   for (;;) {
     const shelves = Array.isArray(page.contents) ? page.contents : [page.contents];
-    const before = found.size;
     for (const shelf of shelves) {
       for (const item of shelf?.contents ?? []) {
         const direct = track(item)?.direct;
@@ -85,7 +106,9 @@ export async function musicSearch(query, limit = 20, client) {
         if (found.size >= limit) return [...found.values()];
       }
     }
-    if (!page.has_continuation || found.size === before) break;
+    const token = shelves.find(shelf => shelf?.continuation)?.continuation;
+    if (!page.has_continuation || continuations.has(token)) break;
+    continuations.add(token);
     try {
       page = await page.getContinuation();
     } catch {

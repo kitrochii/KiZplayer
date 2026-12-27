@@ -164,3 +164,39 @@ test('проверенный файл по прежним метаданным �
   assert.equal(await resolveTrack(imported, 'best', true, { ...options, verify }), path);
   assert.deepEqual(seen, [[path, original.duration]]);
 });
+
+test('таймаут поиска песен оставляет одну попытку поиска видео', async t => {
+  let count = 0;
+  const options = await setup(t, {
+    search: async (source, query, { catalogOnly }) => {
+      if (source === 'sc') throw Error('timeout');
+      if (source !== 'yt') return [];
+      assert.ok(catalogOnly);
+      throw Error('timeout');
+    },
+    uploads: async () => { count++; return [alternate]; },
+    fetch: async item => item.id + '.m4a',
+  });
+  assert.equal(await resolveTrack(imported, 'best', true, options), 'alternate.m4a');
+  assert.equal(count, 1);
+});
+
+test('освободившееся место сразу переходит к ожидающему запросу', async () => {
+  const race = playbackRace(), gate = Promise.withResolvers(), stop = Promise.withResolvers();
+  let active = 0, peak = 0;
+  const order = [];
+  const start = index => race.transfer(async () => {
+    order.push(index);
+    peak = Math.max(peak, ++active);
+    await (index === 1 ? gate : stop).promise;
+    active--;
+  });
+  const jobs = [start(1), start(2), start(3)];
+  gate.resolve();
+  queueMicrotask(() => queueMicrotask(() => jobs.push(start(4))));
+  await new Promise(resolve => setImmediate(resolve));
+  stop.resolve();
+  await Promise.all(jobs);
+  assert.equal(peak, 2);
+  assert.deepEqual(order, [1, 2, 3, 4]);
+});

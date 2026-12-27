@@ -1,4 +1,7 @@
-use crate::catalog;
+use crate::{
+    catalog,
+    lang::{english, msg},
+};
 use std::{
     fs::{self, OpenOptions},
     io::Write,
@@ -80,8 +83,15 @@ pub fn failed(dx12: bool, reason: &str) {
         }
     }
     let msg = format!(
-        "Ошибка KiZplayer / KiZplayer error\n\n{}\n\nЖурнал / Log: {}\n\nПроверьте драйвер видеокарты и распакуйте ZIP целиком.\nCheck the graphics driver and extract the entire ZIP.",
-        reason.chars().take(500).collect::<String>(), catalog::data().join("startup.log").display()
+        "{} / {}\n\n{}\n\n{} / {}: {}\n\n{}\n{}",
+        msg::STARTUP_ERROR,
+        english(msg::STARTUP_ERROR),
+        reason.chars().take(500).collect::<String>(),
+        msg::STARTUP_LOG,
+        english(msg::STARTUP_LOG),
+        catalog::data().join("startup.log").display(),
+        msg::STARTUP_HELP,
+        english(msg::STARTUP_HELP),
     );
     let wide: Vec<u16> = msg.encode_utf16().chain([0]).collect();
     unsafe {

@@ -70,6 +70,8 @@ fn playback_lifecycle_and_coalesced_commands() {
         .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
     let page = s.request("GET", &s.path, &s.host, "", "");
     assert!(page.contains("meta name=kizplayer content=playback-v1"));
+    assert!(page.contains(msg::BROWSER_EXTENSION_HINT));
+    assert!(page.contains(english(msg::BROWSER_EXTENSION_HINT)));
     assert!(page.contains("Referrer-Policy: no-referrer"));
     assert!(page.contains("Cache-Control: no-store"));
     assert!(page.contains("frame-ancestors 'none'"));

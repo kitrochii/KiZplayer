@@ -4,7 +4,7 @@ use super::{
     data, encoder, get, val, Res, Track, DIRECT, FALLBACK, PROXY,
 };
 use crate::lang::msg;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::{
     collections::HashMap,
     fs,
@@ -52,21 +52,18 @@ fn resolve(t: &Track, quality: u8, recording: &str) -> Res<PathBuf> {
         }
         cached => cached,
     };
-    let response = adapter::request(&[
-        "resolve",
-        &serde_json::to_string(t).map_err(|_| msg::CACHE_ERROR)?,
-        match quality {
-            1 => "96",
-            2 => "64",
-            _ => "best",
-        },
-        if FALLBACK.load(Ordering::Relaxed) {
-            "auto"
-        } else {
-            "only"
-        },
-        recording,
-    ]);
+    let quality = match quality {
+        1 => "96",
+        2 => "64",
+        _ => "best",
+    };
+    let payload = json!({
+        "track": t,
+        "quality": quality,
+        "fallback": FALLBACK.load(Ordering::Relaxed),
+        "recording": recording,
+    });
+    let response = adapter::stream("resolve", payload, |_| {});
     let file = match response {
         Ok(value) => PathBuf::from(value.as_str().ok_or(msg::CACHE_ERROR)?),
         Err(error) => return fallback.ok_or(error),

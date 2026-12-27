@@ -22,8 +22,11 @@ export function segments(manifest, base) {
 }
 
 async function* hls(source, get, signal) {
-  const playlist = await get(source.url, { signal, redirect: 'error' });
-  const urls = segments((await bytes(playlist, 2_000_000)).toString('utf8'), source.url);
+  const manifest = await retryNetwork(async ipv4 => {
+    const playlist = await get(source.url, { signal, ipv4, redirect: 'error' });
+    return bytes(playlist, 2_000_000);
+  });
+  const urls = segments(manifest.toString('utf8'), source.url);
   const fragment = url => retryNetwork(async ipv4 => {
     const response = await get(url, { signal, ipv4, redirect: 'error' });
     const data = await bytes(response, 8_000_000);
@@ -54,8 +57,7 @@ export async function saveStream(source, path, { signal, get = request, limit = 
   const signals = [stop.signal, AbortSignal.timeout(60000)];
   if (signal) signals.push(signal);
   const active = AbortSignal.any(signals);
-  const stream = source.hls ? hls(source, get, active) : direct(source, get, active, limit);
-  async function* bounded() {
+  async function* bounded(stream) {
     let size = 0;
     for await (const chunk of stream) {
       size += chunk.length;
@@ -64,8 +66,18 @@ export async function saveStream(source, path, { signal, get = request, limit = 
     }
     if (!size) throw Error('empty');
   }
+  const write = (stream, flags = 'wx') =>
+    pipeline(bounded(stream), createWriteStream(path, { flags }), { signal: active });
   try {
-    await pipeline(bounded(), createWriteStream(path, { flags: 'wx' }), { signal: active });
+    if (source.hls) {
+      await write(hls(source, get, active));
+    } else {
+      await retryNetwork(ipv4 => {
+        active.throwIfAborted();
+        const read = (url, opts) => get(url, { ...opts, ipv4 });
+        return write(direct(source, read, active, limit), ipv4 ? 'w' : 'wx');
+      });
+    }
   } catch (error) {
     throw active.aborted ? active.reason : error;
   } finally {

@@ -33,6 +33,10 @@ jobs:
           key: linux-x64-${{ hashFiles('native/Cargo.lock') }}
           restore-keys: linux-x64-
       - run: cargo test --locked --release --manifest-path native/Cargo.toml
+      - name: Test the media adapter and FFmpeg offline
+        run: >-
+          cargo test --locked --release --manifest-path native/Cargo.toml --
+          --ignored oversized_media_request render_mp4 preview_wav_is_seekable_and_replaces_the_destination
       - run: bash packaging/linux.sh
       - name: Verify AppImage replacement before launch
         run: |
