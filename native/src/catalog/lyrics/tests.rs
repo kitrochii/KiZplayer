@@ -19,9 +19,7 @@ fn track() -> Track {
         title: "Номер".into(),
         artist: "Группа".into(),
         duration: 180,
-        id: "abcdefghijk".into(),
-        source: "yt".into(),
-        ..Default::default()
+        ..Track::stub("yt", "abcdefghijk")
     }
 }
 

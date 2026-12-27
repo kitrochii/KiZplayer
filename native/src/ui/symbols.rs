@@ -95,10 +95,7 @@ pub(super) fn actions(ui: &mut Ui, accent: C) -> Option<usize> {
     {
         let p = row.center() + vec2((i as f32 - 1.5) * 60., 0.);
         let r = at(p, 46., 42.);
-        let response = ui
-            .interact(r, ui.id().with(("action", i)), Sense::click())
-            .on_hover_cursor(CursorIcon::PointingHand)
-            .on_hover_text(tr(name));
+        let response = hit_id(ui, r, ui.id().with(("action", i))).on_hover_text(tr(name));
         let hot = response.hovered() || response.has_focus();
         fill(ui, r, 13, if hot { accent } else { soft(ui) });
         let b = Pen(ui.painter(), p, 1., if hot { bg(ui) } else { accent });

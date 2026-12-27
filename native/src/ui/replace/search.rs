@@ -1,56 +1,23 @@
 use super::*;
-use std::sync::mpsc::{self, TryRecvError};
-
-pub(super) enum Reply {
-    Partial(Vec<Track>),
-    Finished(Res<Vec<Track>>),
-}
 
 impl Picker {
     pub(super) fn search(&mut self, ctx: &Context) {
-        let query = self.query.trim();
-        if query.is_empty() {
+        let source = self.source.unwrap_or(ALL);
+        let Some(request) = online::start(&self.query, source, false, ctx) else {
             return;
-        }
-        let query = query.to_owned();
-        let source = *self.source.get_or_insert(ALL);
-        let ctx = ctx.clone();
-        let (tx, rx) = mpsc::channel();
-        self.request = Some(rx);
+        };
+        self.source = Some(source);
+        self.request = Some(request);
         self.results = Results::default();
         self.status = msg::SEARCHING.into();
-        std::thread::spawn(move || {
-            let result = interactive_search(&query, source, false, |rows| {
-                let _ = tx.send(Reply::Partial(rows));
-                ctx.request_repaint();
-            });
-            let _ = tx.send(Reply::Finished(result));
-            ctx.request_repaint();
-        });
     }
 
     pub(super) fn poll(&mut self) {
-        while let Some(request) = &self.request {
-            let tracks = match request.try_recv() {
-                Ok(Reply::Partial(tracks)) => tracks,
-                Ok(Reply::Finished(result)) => {
-                    self.request = None;
-                    match result {
-                        Ok(tracks) => tracks,
-                        Err(message) => {
-                            self.status = message;
-                            return;
-                        }
-                    }
-                }
-                Err(TryRecvError::Empty) => return,
-                Err(TryRecvError::Disconnected) => {
-                    self.request = None;
-                    self.status = msg::ADAPTER_TIMEOUT.into();
-                    return;
-                }
-            };
-            self.set_results(Results::new(tracks), msg::NO_RESULTS);
+        while let Some(result) = online::poll(&mut self.request) {
+            match result {
+                Ok(tracks) => self.set_results(Results::new(tracks), msg::NO_RESULTS),
+                Err(message) => self.status = message,
+            }
         }
     }
 
@@ -65,14 +32,13 @@ impl Picker {
     fn source_buttons(&mut self, ui: &mut Ui, app: &mut App) {
         let accent = app.accent();
         let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.), Sense::hover());
-        let step = (row.width() / 7.).min(55.);
-        for (index, i) in [ALL, 0, 2, 5, 1, 3, 4].into_iter().enumerate() {
-            let p = row.center() + vec2((index as f32 - 3.) * step, 0.);
+        let count = SOURCE_ORDER.len() as f32;
+        let step = (row.width() / count).min(55.);
+        let middle = (count - 1.) / 2.;
+        for (index, i) in SOURCE_ORDER.into_iter().enumerate() {
+            let p = row.center() + vec2((index as f32 - middle) * step, 0.);
             let r = at(p, step - 7., 39.);
-            let b = ui
-                .interact(r, ui.id().with(("source", i)), Sense::click())
-                .on_hover_cursor(CursorIcon::PointingHand)
-                .on_hover_text(tr(SOURCES[i]));
+            let b = hit_id(ui, r, ui.id().with(("source", i))).on_hover_text(tr(SOURCES[i]));
             let selected = self.source == Some(i);
             fill(ui, r, 12, if selected { accent } else { soft(ui) });
             symbols::service(
@@ -114,17 +80,17 @@ impl Picker {
             }
         });
         ui.horizontal_wrapped(|ui| {
-            if ui.button(tr(msg::FROM_CACHE)).clicked() {
+            let cache = ui.button(tr(msg::FROM_CACHE)).clicked();
+            let files = !self.is_import() && ui.button(tr(msg::FILES)).clicked();
+            if cache || files {
                 app.deck.end_preview();
                 self.request = None;
                 self.source = None;
-                self.set_results(Results::cached(&app.library, &app.queue), msg::CACHE_EMPTY);
-            }
-            if !self.is_import() && ui.button(tr(msg::FILES)).clicked() {
-                app.deck.end_preview();
-                self.request = None;
-                self.source = None;
-                self.set_results(Results::files(&app.library.files), msg::ADD_FILES_HINT);
+                if files {
+                    self.set_results(Results::files(&app.library.files), msg::ADD_FILES_HINT);
+                } else {
+                    self.set_results(Results::cached(&app.library, &app.queue), msg::CACHE_EMPTY);
+                }
             }
             ui.small(tr(msg::PREVIEW_HINT));
         });
@@ -134,6 +100,8 @@ impl Picker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use online::Reply;
+    use std::sync::mpsc;
 
     fn pending() -> (Picker, mpsc::Sender<Reply>) {
         let (tx, rx) = mpsc::channel();

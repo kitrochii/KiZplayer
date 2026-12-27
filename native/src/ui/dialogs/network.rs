@@ -15,10 +15,7 @@ impl App {
         ui.label(tr(msg::HTTP_PROXY));
         ui.small(tr(msg::PROXY_HINT));
         ui.small(tr(msg::TUN_HINT));
-        if ui
-            .checkbox(&mut self.library.direct, tr(msg::DIRECT_NO_PROXY))
-            .changed()
-        {
+        if toggle(ui, &mut self.library.direct, msg::DIRECT_NO_PROXY) {
             self.apply_network();
         }
         ui.horizontal(|ui| {
@@ -35,20 +32,14 @@ impl App {
         if port.is_none() {
             ui.colored_label(self.accent(), tr(msg::PORT_RANGE));
         }
-        if ui
-            .checkbox(&mut self.library.fallback, tr(msg::AUTO_REPLACE))
-            .changed()
-        {
+        if toggle(ui, &mut self.library.fallback, msg::AUTO_REPLACE) {
             self.apply_network();
         }
         ui.small(tr(msg::NETWORK_TEST_HINT));
         ui.horizontal_wrapped(|ui| {
             for run in [false, true] {
                 let name = if run { msg::APPLY_TEST } else { msg::SAVE };
-                if ui
-                    .add_enabled(!self.checking && port.is_some(), Button::new(tr(name)))
-                    .clicked()
-                {
+                if action_button(ui, name, !self.checking && port.is_some()) {
                     self.library.proxy_port = port.unwrap();
                     self.apply_network();
                     if run {
@@ -63,17 +54,12 @@ impl App {
         if self.checking {
             ui.label(tr(msg::CHECKING_NETWORK));
         }
-        for (service, status) in &self.report {
-            ui.label(format!("{service}: {}", tr(status)));
+        let lines = self.report.iter().map(|(s, v)| format!("{s}: {}", tr(v)));
+        for line in lines.clone() {
+            ui.label(line);
         }
         if !self.report.is_empty() && ui.button(tr(msg::COPY_REPORT)).clicked() {
-            ui.ctx().copy_text(
-                self.report
-                    .iter()
-                    .map(|(s, v)| format!("{s}: {}", tr(v)))
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            );
+            ui.ctx().copy_text(lines.collect::<Vec<_>>().join("\n"));
         }
 
         close

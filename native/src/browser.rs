@@ -103,11 +103,7 @@ impl Tab {
 #[cfg(test)]
 #[test]
 fn only_track_pages() {
-    let mut t = Track {
-        source: "yt".into(),
-        id: "abcdefghijk".into(),
-        ..Default::default()
-    };
+    let mut t = Track::stub("yt", "abcdefghijk");
     assert!(target(&t).is_some());
     t.id = "abcde&x=123".into();
     assert!(target(&t).is_none());

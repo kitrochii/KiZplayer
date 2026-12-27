@@ -50,7 +50,6 @@ fn demo_job(out: PathBuf) -> Job {
         mode: 0,
         captions: true,
         progress: Default::default(),
-        cancel: Default::default(),
     }
 }
 
@@ -61,9 +60,8 @@ fn failed_or_cancelled_export_preserves_destination() {
     fs::write(&path, b"old").unwrap();
     let mut job = demo_job(path.clone());
     job.audio = dir.path().join("missing.wav");
-    assert_eq!(job.encode().unwrap_err(), msg::NO_AUDIO);
-    job.cancel.store(true, Ordering::Relaxed);
-    assert_eq!(job.encode().unwrap_err(), msg::EXPORT_CANCELLED);
+    assert_eq!(job.encode(&false.into()).unwrap_err(), msg::NO_AUDIO);
+    assert_eq!(job.encode(&true.into()).unwrap_err(), msg::EXPORT_CANCELLED);
     assert_eq!(fs::read(path).unwrap(), b"old");
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
 }
@@ -98,7 +96,7 @@ fn render_mp4() {
     fs::write(&path, b"old").unwrap();
     let mut job = demo_job(path.clone());
     job.audio = audio(&Track::demo()).unwrap();
-    job.encode().unwrap();
+    job.encode(&false.into()).unwrap();
     assert_eq!(job.progress.load(Ordering::Relaxed), 1000);
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     let size = fs::metadata(&path).unwrap().len();

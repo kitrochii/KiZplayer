@@ -35,6 +35,15 @@ pub struct Track {
 }
 
 impl Track {
+    #[cfg(test)]
+    pub(crate) fn stub(source: &str, id: &str) -> Self {
+        Self {
+            source: source.into(),
+            id: id.into(),
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn is_device_only(&self) -> bool {
         matches!(self.source.as_str(), "file" | "win")
     }

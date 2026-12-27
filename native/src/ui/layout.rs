@@ -1,15 +1,18 @@
 use super::*;
 
-pub(super) struct LayoutSize {
-    pub(super) narrow: bool,
+struct LayoutSize {
+    narrow: bool,
     top: f32,
     width: f32,
     height: f32,
     gap: f32,
     transport: f32,
 }
-pub(super) fn layout(size: Vec2) -> LayoutSize {
-    let narrow = size.x < 780.;
+pub(super) fn is_narrow(size: Vec2) -> bool {
+    size.x < 780.
+}
+fn layout(size: Vec2) -> LayoutSize {
+    let narrow = is_narrow(size);
     let gap = if narrow {
         8.
     } else {
@@ -176,18 +179,22 @@ impl App {
                 auto.max(300.).max(space - 810.)
             }
         };
+        let mut display_w = width(self.library.cover_share);
         if !narrow && !self.solo && self.dialog.is_none() {
             let flip = self.library.flip;
-            let divider = |width: f32| x + gap / 2. + if flip { space - width } else { width };
-            let center = pos2(divider(width(self.library.cover_share)), top + h / 2.);
-            let (hot, share) = splitter(ui, at(center, gap.max(16.), h), x + gap / 2., space, flip);
+            let start = x + gap / 2.;
+            let divider = |width: f32| start + if flip { space - width } else { width };
+            let mut center = pos2(divider(display_w), top + h / 2.);
+            let (hot, share) = splitter(ui, at(center, gap.max(16.), h), start, space, flip);
             if let Some(share) = share {
                 self.library.cover_share = share;
+                display_w = width(share);
+                center.x = divider(display_w);
                 if !ui.input(|i| i.pointer.primary_down()) {
                     self.dirty();
                 }
                 if share > 0. {
-                    let badge = at(pos2(divider(width(share)), center.y - 52.), 96., 26.);
+                    let badge = at(center - vec2(0., 52.), 96., 26.);
                     let pct = (share * 100.).round() as i32;
                     let left = if flip { 100 - pct } else { pct };
                     let layer = ui
@@ -205,16 +212,11 @@ impl App {
             }
             fill(
                 ui,
-                at(
-                    pos2(divider(width(self.library.cover_share)), center.y),
-                    3.,
-                    if hot { 64. } else { 36. },
-                ),
+                at(center, 3., if hot { 64. } else { 36. }),
                 2,
                 if hot { self.accent() } else { rail(ui) },
             );
         }
-        let display_w = width(self.library.cover_share);
         let browser_w = if narrow { w } else { space - display_w };
         self.header(ui, rect(x, top - gap - 35., total, 35.), narrow);
         let display_x = if narrow {
@@ -283,28 +285,25 @@ impl App {
             self.tray.translate();
             self.dirty();
         }
-        if let Some((msg, _)) = &self.toast {
-            let bar = at(
-                pos2(win.center().x, controls.top() - 32.),
-                (msg.chars().count() as f32 * 8. + 36.).min(total),
-                38.,
-            );
-            fill(ui, bar, 14, self.accent());
-            center(ui, bar.center(), tr(msg), 13., bg(ui));
+        let (message, width, update) = if let Some((msg, _)) = &self.toast {
+            (msg.as_str(), msg.chars().count() as f32 * 8. + 36., false)
         } else if self.updates.ready() && !self.studio {
-            let bar = at(
-                pos2(win.center().x, controls.top() - 32.),
-                390_f32.min(total),
-                38.,
-            );
-            fill(ui, bar, 14, self.accent());
-            center(ui, bar.center(), tr(msg::UPDATE_READY), 13., bg(ui));
-            if hit(ui, bar).clicked() {
-                self.narrow_cover = false;
-                self.solo = false;
-                self.studio = true;
-                self.studio_tab = 5;
-            }
+            (msg::UPDATE_READY, 390., true)
+        } else {
+            return;
+        };
+        let bar = at(
+            pos2(win.center().x, controls.top() - 32.),
+            width.min(total),
+            38.,
+        );
+        fill(ui, bar, 14, self.accent());
+        center(ui, bar.center(), message, 13., bg(ui));
+        if update && hit(ui, bar).clicked() {
+            self.narrow_cover = false;
+            self.solo = false;
+            self.studio = true;
+            self.studio_tab = 5;
         }
     }
 }

@@ -73,7 +73,7 @@ impl App {
                 } else {
                     msg::SAVE
                 };
-                if ui.add_enabled(allowed, Button::new(tr(label))).clicked() {
+                if action_button(ui, label, allowed) {
                     self.library.eq_presets.insert(key.into(), self.library.eq);
                     self.library.active_preset = Some(key.into());
                     self.dirty();

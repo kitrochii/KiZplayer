@@ -19,7 +19,7 @@ impl App {
         list.spacing_mut().item_spacing.y = 0.;
         if count == 0 {
             let msg = match self.page {
-                Page::Search if self.searching => msg::SEARCH_PROGRESS,
+                Page::Search if self.search_request.is_some() => msg::SEARCH_PROGRESS,
                 Page::Search | Page::Home => msg::NO_RESULTS,
                 _ if indices.is_some() => msg::NO_RESULTS,
                 _ => msg::EMPTY_LIST,
@@ -76,29 +76,23 @@ impl App {
             row.width() - if removable { 65. } else { 34. },
             46.,
         );
-        let button = ui
-            .interact(main, ui.id().with(("play", i)), Sense::click())
-            .on_hover_cursor(CursorIcon::PointingHand);
+        let button = hit_id(ui, main, ui.id().with(("play", i)));
         if on || button.hovered() {
             fill(ui, main, 10, if on { self.tint() } else { soft(ui) })
         }
-        label(
+        title(
             ui,
             pos2(x + 50., cy - 9.),
             main.width() - 105.,
             &t.title,
             13.4,
-            true,
-            fg(ui),
         );
-        label(
+        subtitle(
             ui,
             pos2(x + 50., cy + 9.),
             main.width() - 104.,
             &format!("{} · {}", t.display_artist(), tr(t.origin())),
             11.7,
-            false,
-            muted(ui),
         );
         if t.duration > 0 {
             center(

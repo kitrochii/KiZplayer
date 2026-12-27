@@ -3,7 +3,6 @@ mod lyrics;
 
 use super::*;
 pub(super) use artwork::raster;
-pub(super) use lyrics::{reveal, wrap};
 
 const RIM: f32 = 8.;
 const INSET: f32 = 8.;

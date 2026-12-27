@@ -20,10 +20,8 @@ pub struct Presence {
 }
 
 impl Presence {
-    pub fn cover_ready(&mut self, t: &Track) {
-        if matches!(t.source.as_str(), "sc" | "sp") {
-            self.artwork = None;
-        }
+    pub fn cover_ready(&mut self) {
+        self.artwork = None;
     }
 
     fn pause_remaining(&mut self, key: &str, playing: bool, now: Instant) -> Option<Duration> {
@@ -40,22 +38,22 @@ impl Presence {
         )
     }
 
-    fn resolve_image(&mut self, track: &Track, key: &str, ctx: &eframe::egui::Context) {
-        if !matches!(track.source.as_str(), "sc" | "sp") {
-            self.artwork = None;
-            self.image = None;
-            return;
-        }
+    fn resolve_image(
+        &mut self,
+        track: &Track,
+        key: &str,
+        ctx: &eframe::egui::Context,
+        loading: impl FnOnce() -> bool,
+    ) {
         if self.artwork.as_ref().is_none_or(|(k, _)| k != key) {
-            let (tx, rx) = mpsc::channel();
-            self.artwork = Some((key.into(), rx));
             self.image = None;
+            self.artwork = None;
+            if !matches!(track.source.as_str(), "sc" | "sp") || loading() {
+                return;
+            }
             let t = track.clone();
-            let ctx = ctx.clone();
-            std::thread::spawn(move || {
-                let _ = tx.send(crate::catalog::public_artwork(&t));
-                ctx.request_repaint();
-            });
+            let rx = crate::background::run(ctx, move || crate::catalog::public_artwork(&t));
+            self.artwork = Some((key.into(), rx));
         }
         if let Some(Ok(Some(url))) = self.artwork.as_ref().map(|(_, rx)| rx.try_recv()) {
             if url != track.image {
@@ -106,7 +104,10 @@ impl App {
         }
         let visible = !key.is_empty();
         if visible {
-            self.presence.resolve_image(&self.current, &key, &self.ctx);
+            self.presence
+                .resolve_image(&self.current, &key, &self.ctx, || {
+                    self.artwork_cache.loading(&key)
+                });
         }
         if self.studio {
             self.ctx.request_repaint_after(Duration::from_secs(1));
@@ -156,4 +157,25 @@ fn continuous_pause_expires_even_after_a_seek() {
         p.pause_remaining("b", false, at(320)),
         Some(Duration::from_secs(300))
     );
+}
+
+#[test]
+fn public_cover_waits_for_the_local_worker_and_discards_the_old_url() {
+    let ctx = eframe::egui::Context::default();
+    let track = Track {
+        source: "sc".into(),
+        ..Default::default()
+    };
+    let mut p = Presence {
+        image: Some("https://example.org/old".into()),
+        artwork: Some(("sp:old".into(), mpsc::channel().1)),
+        ..Default::default()
+    };
+    p.resolve_image(&track, "sc:", &ctx, || true);
+    assert!(p.image.is_none() && p.artwork.is_none());
+    p.resolve_image(&track, "sc:", &ctx, || false);
+    assert_eq!(p.artwork.as_ref().unwrap().0, "sc:");
+    p.resolve_image(&track, "sc:", &ctx, || panic!());
+    p.cover_ready();
+    assert!(p.artwork.is_none());
 }

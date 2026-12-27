@@ -38,6 +38,12 @@ impl Cover {
     }
 }
 
+enum Placement {
+    Front,
+    Back,
+    Promote(usize),
+}
+
 struct Request {
     version: u64,
     key: String,
@@ -63,18 +69,12 @@ impl Artwork {
             let rx = rx.clone();
             let ctx = ctx.clone();
             thread::spawn(move || loop {
-                let item = rx.lock().unwrap().recv();
-                let Ok(Request {
-                    version,
-                    key,
-                    track,
-                    custom,
-                }) = item
-                else {
+                let Ok(job) = rx.lock().unwrap().recv() else {
                     break;
                 };
-                let image = catalog::cover(&track, custom).map(|img| Cover::new(&ctx, &key, img));
-                if tx.send(Event::Cover(key, version, image)).is_err() {
+                let image = catalog::cover(&job.track, job.custom)
+                    .map(|img| Cover::new(&ctx, &job.key, img));
+                if tx.send(Event::Cover(job.key, job.version, image)).is_err() {
                     break;
                 }
                 ctx.request_repaint();
@@ -100,33 +100,44 @@ impl Artwork {
         Some(entry)
     }
 
-    pub fn needed(&self, key: &str, current: bool) -> bool {
+    fn running(&self, key: &str) -> bool {
+        self.running.values().flatten().any(|k| k == key)
+    }
+
+    fn queued(&self, key: &str) -> Option<usize> {
+        self.waiting.iter().position(|job| job.key == key)
+    }
+
+    pub fn loading(&self, key: &str) -> bool {
+        self.running(key) || self.queued(key).is_some()
+    }
+
+    fn placement(&self, key: &str, current: bool) -> Option<Placement> {
         if (!current && self.waiting.len() >= WORKERS)
             || self.entries.contains_key(key)
             || self.failed.get(key).is_some_and(|at| at.elapsed() < RETRY)
-            || self.running.values().any(|k| k.as_deref() == Some(key))
+            || self.running(key)
         {
-            return false;
+            return None;
         }
-        match self.waiting.iter().position(|job| job.key == key) {
-            Some(index) => current && index > 0,
-            None => true,
+        match self.queued(key) {
+            Some(i) => (current && i > 0).then_some(Placement::Promote(i)),
+            None if current => Some(Placement::Front),
+            None => Some(Placement::Back),
         }
     }
 
-    fn enqueue(&mut self, key: String, track: Track, custom: Option<&PathBuf>, current: bool) {
-        if !self.needed(&key, current) {
+    fn enqueue(
+        &mut self,
+        key: String,
+        track: Track,
+        custom: Option<&PathBuf>,
+        placement: Placement,
+    ) {
+        if let Placement::Promote(i) = placement {
+            let job = self.waiting.remove(i).unwrap();
+            self.waiting.push_front(job);
             return;
-        }
-        if current {
-            if let Some(index) = self.waiting.iter().position(|job| job.key == key) {
-                let job = self.waiting.remove(index).unwrap();
-                self.waiting.push_front(job);
-                return;
-            }
-            if self.waiting.len() == WORKERS {
-                self.waiting.pop_back();
-            }
         }
         self.failed.remove(&key);
         self.version += 1;
@@ -136,7 +147,8 @@ impl Artwork {
             track,
             custom: custom.cloned(),
         };
-        if current {
+        if matches!(placement, Placement::Front) {
+            self.waiting.truncate(WORKERS - 1);
             self.waiting.push_front(job);
         } else {
             self.waiting.push_back(job);
@@ -201,34 +213,36 @@ impl Artwork {
 }
 
 impl App {
-    fn has_cover_source(&self, t: &Track, key: &str) -> bool {
-        !t.image.is_empty()
-            || matches!(t.source.as_str(), "sc" | "sp" | "demo")
-            || self.library.custom_art.contains_key(key)
+    fn cover_placement(&self, t: &Track, key: &str) -> Option<Placement> {
+        if t.image.is_empty()
+            && !matches!(t.source.as_str(), "sc" | "sp" | "demo")
+            && !self.library.custom_art.contains_key(key)
+        {
+            return None;
+        }
+        self.artwork_cache.placement(key, t.same(&self.current))
     }
 
     pub fn needs_cover(&self, t: &Track, key: &str) -> bool {
-        self.has_cover_source(t, key) && self.artwork_cache.needed(key, t.same(&self.current))
+        self.cover_placement(t, key).is_some()
     }
 
     pub fn request_current_cover(&mut self) {
-        let key = self.current.key();
-        if self.needs_cover(&self.current, &key) {
-            let custom = self.library.custom_art.get(&key);
-            self.artwork_cache
-                .enqueue(key, self.current.clone(), custom, true);
-        }
+        self.request_cover(self.current.key(), None);
     }
 
     pub fn request_row_cover(&mut self, index: usize, key: String) {
-        let t = self.library.selected(&self.tracks()[index]);
-        let current = t.same(&self.current);
-        if !self.artwork_cache.needed(&key, current) {
+        self.request_cover(key, Some(index));
+    }
+
+    fn request_cover(&mut self, key: String, index: Option<usize>) {
+        let t = index.map_or(&self.current, |i| self.library.selected(&self.tracks()[i]));
+        let Some(placement) = self.cover_placement(t, &key) else {
             return;
-        }
+        };
         let track = t.clone();
         let custom = self.library.custom_art.get(&key);
-        self.artwork_cache.enqueue(key, track, custom, current);
+        self.artwork_cache.enqueue(key, track, custom, placement);
     }
 
     pub fn choose_cover(&mut self, reset: bool) {

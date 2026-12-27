@@ -5,9 +5,14 @@ use crate::{
 };
 
 impl App {
+    fn queue_track(&self) -> Option<&Track> {
+        self.cursor.and_then(|i| self.queue.get(i))
+    }
+    pub(super) fn selected_queue_track(&self) -> Option<&Track> {
+        self.queue_track().map(|t| self.library.selected(t))
+    }
     pub fn original(&self) -> &Track {
-        self.cursor
-            .and_then(|i| self.queue.get(i))
+        self.queue_track()
             .filter(|t| self.library.selected(t).same(&self.current))
             .unwrap_or(&self.current)
     }
@@ -21,6 +26,12 @@ impl App {
         self.start_exact(track);
         self.replacement_seed = Some(seed);
     }
+    fn begin_loading(&mut self) {
+        self.deck.stop();
+        self.audio_id += 1;
+        self.busy = true;
+        self.error.clear();
+    }
     pub fn start_exact(&mut self, t: Track) {
         if !self.current.same(&t) {
             self.replacement_seed = None;
@@ -29,13 +40,10 @@ impl App {
         self.automatic = false;
         self.skipped = 0;
         self.resume = 0.;
-        self.deck.stop();
-        self.audio_id += 1;
+        self.begin_loading();
         let id = self.audio_id;
         self.current = t.clone();
         self.deck.duration = t.duration as f64;
-        self.busy = true;
-        self.error.clear();
         self.request_current_cover();
         self.load_lyrics();
         let quality = self.library.quality;
@@ -89,12 +97,7 @@ impl App {
                 s.pause()
             }
         } else {
-            let selected = self
-                .cursor
-                .and_then(|i| self.queue.get(i))
-                .map(|raw| self.library.selected(raw))
-                .unwrap_or(&self.current)
-                .clone();
+            let selected = self.selected_queue_track().unwrap_or(&self.current).clone();
             let resume = if selected.same(&self.current) {
                 self.resume
             } else {
@@ -121,12 +124,7 @@ impl App {
             self.stored_volume = self.library.volume;
         }
         self.library.volume = (v.clamp(0., 1.) * 100.).round() / 100.;
-        if let Some(tab) = &mut self.deck.tab {
-            tab.volume(self.library.volume);
-        }
-        if let Some(s) = &self.deck.sink {
-            s.set_volume(self.library.volume)
-        }
+        self.deck.set_volume(self.library.volume);
         self.dirty()
     }
     pub fn browser_play(&mut self) -> bool {
@@ -139,11 +137,8 @@ impl App {
             self.notify(msg::TAB_START_ERROR);
             return false;
         };
-        self.audio_id += 1;
-        self.deck.stop();
+        self.begin_loading();
         self.deck.tab = Some(tab);
-        self.busy = true;
-        self.error.clear();
         true
     }
     pub(super) fn poll_tab(&mut self) {

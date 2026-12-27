@@ -236,21 +236,9 @@ mod tests {
 
     #[test]
     fn local_override_preserves_remote_choice_until_reset() {
-        let original = Track {
-            source: "sp".into(),
-            id: "original".into(),
-            ..Default::default()
-        };
-        let remote = Track {
-            source: "sc".into(),
-            id: "replacement".into(),
-            ..Default::default()
-        };
-        let file = Track {
-            source: "file".into(),
-            id: "local.flac".into(),
-            ..Default::default()
-        };
+        let original = Track::stub("sp", "original");
+        let remote = Track::stub("sc", "replacement");
+        let file = Track::stub("file", "local.flac");
         let mut library = Library::default();
         library.remember(&original, remote.clone());
         library.remember(&original, file.clone());

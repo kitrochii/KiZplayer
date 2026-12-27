@@ -1,6 +1,9 @@
 use super::{App, Page, ShuffleHistory};
-use crate::catalog::{data, Track};
-use std::{borrow::Cow, collections::HashSet, fs};
+use crate::{
+    catalog::{data, Track},
+    storage,
+};
+use std::{borrow::Cow, collections::HashSet};
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct LocalSession<'a> {
@@ -20,10 +23,7 @@ struct LocalSession<'a> {
 
 impl App {
     pub(super) fn restore_session(&mut self) {
-        let session = fs::read(data().join("session.json"))
-            .ok()
-            .and_then(|b| serde_json::from_slice::<LocalSession>(&b).ok());
-        let Some(session) = session else {
+        let Some(session) = storage::read_json::<LocalSession>(data().join("session.json")) else {
             self.queue = self.tracks().to_vec();
             return;
         };
@@ -43,7 +43,7 @@ impl App {
         self.history.forward.retain(|&i| i < len);
         self.shuffled = session.shuffled.into_owned();
         self.shuffled.retain(|&i| i < len);
-        let selected = self.cursor.map(|i| self.library.selected(&self.queue[i]));
+        let selected = self.selected_queue_track();
         if let Some(track) = selected.filter(|t| !t.same(&session.current)) {
             self.current = track.clone();
         } else {
@@ -66,7 +66,7 @@ impl App {
             current: Cow::Borrowed(&self.current),
             position: self.pos(),
         };
-        crate::storage::json(&data().join("session.json"), &state).is_ok()
+        storage::json(&data().join("session.json"), &state).is_ok()
     }
 }
 

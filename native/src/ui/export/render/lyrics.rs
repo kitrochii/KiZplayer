@@ -1,5 +1,5 @@
 use super::{block, text, FontArc, Job, RgbImage, CENTER, DARK, WIDTH};
-use crate::ui::terminal::{reveal, wrap};
+use crate::ui::karaoke::{active_line, wrap};
 
 pub(super) struct LyricLayout {
     top: u32,
@@ -38,25 +38,9 @@ impl LyricLayout {
         dur: f64,
     ) {
         let rows = &job.words.lines;
-        if rows.is_empty() {
+        let Some((current, shown)) = active_line(&job.words, t, dur, job.mode) else {
             return;
-        }
-        let step = dur / rows.len() as f64;
-        let current = if job.words.timed {
-            rows.partition_point(|l| l.0 <= t).saturating_sub(1)
-        } else {
-            ((t / step) as usize).min(rows.len() - 1)
         };
-        let time = |i: usize| {
-            if job.words.timed {
-                rows.get(i).map(|s| s.0).unwrap_or(dur)
-            } else {
-                i as f64 * step
-            }
-        };
-        let fraction =
-            (t - time(current)) / ((time(current + 1) - time(current)) * 0.82).clamp(0.15, 6.);
-        let shown = reveal(&rows[current].1, fraction, job.mode);
         let state = LyricState {
             row: current,
             visible_bytes: shown.len(),

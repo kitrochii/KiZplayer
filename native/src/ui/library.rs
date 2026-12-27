@@ -4,6 +4,19 @@ mod view;
 use super::*;
 pub(crate) use view::LibraryView;
 
+fn search_field<'a>(ui: &Ui, query: &'a mut String, hint: &str, font: FontId) -> TextEdit<'a> {
+    TextEdit::singleline(query)
+        .hint_text(
+            RichText::new(tr(hint))
+                .color(muted(ui))
+                .size(font.size - 1.),
+        )
+        .font(font)
+        .text_color(fg(ui))
+        .margin(vec2(0., 3.))
+        .frame(false)
+}
+
 impl App {
     pub(super) fn browser(&mut self, ui: &mut Ui, r: Rect) {
         let tab = usize::from(!matches!(self.page, Page::Home | Page::Search));
@@ -49,7 +62,7 @@ impl App {
             .width(114.)
             .selected_text(RichText::new(tr(SOURCES[source])).size(12.))
             .show_ui(&mut picker, |ui| {
-                for i in [ALL, 0, 2, 5, 1, 3, 4] {
+                for i in SOURCE_ORDER {
                     ui.selectable_value(&mut self.library.source, i, tr(SOURCES[i]));
                 }
             });
@@ -65,20 +78,10 @@ impl App {
         fill(ui, query, 17, soft(ui));
         let input = ui.put(
             query.shrink2(vec2(11., 5.)),
-            TextEdit::singleline(&mut self.query)
-                .font(face(14., true))
-                .text_color(fg(ui))
-                .hint_text(
-                    RichText::new(tr(msg::SEARCH_HINT))
-                        .color(muted(ui))
-                        .size(13.),
-                )
-                .margin(vec2(0., 3.))
-                .frame(false),
+            search_field(ui, &mut self.query, msg::SEARCH_HINT, face(14., true)),
         );
-        if self.focus_search {
+        if std::mem::take(&mut self.focus_search) {
             input.request_focus();
-            self.focus_search = false
         }
         let p = pos2(r.right() - 17., y);
         let b = hit(ui, at(p, 34., 34.));
@@ -92,11 +95,11 @@ impl App {
             }
         }
         let count;
-        label(
+        subtitle(
             ui,
             pos2(x + 3., y + 36.),
             w - 40.,
-            if self.searching {
+            if self.search_request.is_some() {
                 tr(msg::SEARCHING)
             } else if self.page == Page::Search && !self.results.is_empty() {
                 count = format!("{}: {}", tr(msg::FOUND), self.results.len());
@@ -105,8 +108,6 @@ impl App {
                 tr(msg::LIKE_HINT)
             },
             11.7,
-            false,
-            muted(ui),
         );
         if tool(
             ui,
@@ -149,24 +150,12 @@ impl App {
             .show_ui(&mut area, |ui| {
                 ui.set_width(picker_w - 16.);
                 ui.style_mut().wrap_mode = Some(TextWrapMode::Truncate);
-                for (page, name) in [
-                    (Page::Liked, msg::FAVORITES),
-                    (Page::Queue, msg::QUEUE),
-                    (Page::Files, msg::MY_FILES),
+                for (page, name, count) in [
+                    (Page::Liked, msg::FAVORITES, self.library.liked.len()),
+                    (Page::Queue, msg::QUEUE, self.queue.len()),
+                    (Page::Files, msg::MY_FILES, self.library.files.len()),
                 ] {
-                    ui.selectable_value(
-                        &mut selected,
-                        page,
-                        format!(
-                            "{}  ·  {}",
-                            tr(name),
-                            match page {
-                                Page::Liked => self.library.liked.len(),
-                                Page::Queue => self.queue.len(),
-                                _ => self.library.files.len(),
-                            }
-                        ),
-                    );
+                    ui.selectable_value(&mut selected, page, format!("{}  ·  {count}", tr(name)));
                 }
                 if !self.library.lists.is_empty() {
                     ui.separator();
@@ -182,33 +171,17 @@ impl App {
         if selected != self.page {
             self.go(selected);
         }
+        let mut action =
+            |offset, icon, hint| tool(ui, pos2(r.right() - offset, y), icon, hint, muted(ui));
         if let Page::List(i) = self.page {
-            if tool(
-                ui,
-                pos2(r.right() - 84., y),
-                "\u{e70f}",
-                msg::RENAME,
-                muted(ui),
-            ) {
+            if action(84., "\u{e70f}", msg::RENAME) {
                 self.name = self.library.lists[i].name.clone();
                 self.dialog = Some(Dialog::Rename(i))
             }
-            if tool(
-                ui,
-                pos2(r.right() - 50., y),
-                "\u{e74d}",
-                msg::DELETE_PLAYLIST,
-                muted(ui),
-            ) {
+            if action(50., "\u{e74d}", msg::DELETE_PLAYLIST) {
                 self.dialog = Some(Dialog::Delete(i))
             }
-        } else if tool(
-            ui,
-            pos2(r.right() - 50., y),
-            "\u{e8b7}",
-            msg::OPEN_FILES,
-            muted(ui),
-        ) {
+        } else if action(50., "\u{e8b7}", msg::OPEN_FILES) {
             self.file_dialog()
         }
         if tool(ui, pos2(r.right() - 16., y), PLUS, msg::NEW_PLAYLIST, a) {

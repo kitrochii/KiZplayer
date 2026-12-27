@@ -47,10 +47,7 @@ impl Results {
             .iter()
             .chain(&library.liked)
             .chain(queue)
-            .filter(|&t| {
-                matches!(t.source.as_str(), "yt" | "sc" | "bc" | "au" | "it" | "dz")
-                    && seen.insert((&t.source, &t.id))
-            })
+            .filter(|&t| t.is_online() && t.source != "sp" && seen.insert((&t.source, &t.id)))
             .take(CACHE_LIMIT);
         let mut tracks = Vec::new();
         let mut details = HashMap::new();
@@ -149,34 +146,25 @@ impl Details {
         row.max.x -= 43.;
         let b = hit(ui, row);
         fill(ui, r, 12, if b.hovered() { hover(ui) } else { soft(ui) });
+        let icon_pos = r.left_center() + vec2(20., 0.);
         if t.source == "file" {
-            icon(ui, r.left_center() + vec2(20., 0.), MUSIC, 18., accent);
+            icon(ui, icon_pos, MUSIC, 18., accent);
         } else {
-            symbols::service(
-                ui,
-                r.left_center() + vec2(20., 0.),
-                18.,
-                self.source,
-                accent,
-            );
+            symbols::service(ui, icon_pos, 18., self.source, accent);
         }
-        label(
+        title(
             ui,
             r.left_center() + vec2(39., -9.),
             row.width() - 109.,
             &t.title,
             13.,
-            true,
-            fg(ui),
         );
-        label(
+        subtitle(
             ui,
             r.left_center() + vec2(39., 9.),
             row.width() - 109.,
             t.display_artist(),
             12.,
-            false,
-            muted(ui),
         );
         center(
             ui,
@@ -186,9 +174,7 @@ impl Details {
             muted(ui),
         );
 
-        b.on_hover_cursor(CursorIcon::PointingHand)
-            .on_hover_text(tr(t.origin()))
-            .clicked()
+        b.on_hover_text(tr(t.origin())).clicked()
     }
 }
 
@@ -266,11 +252,7 @@ mod tests {
 
     #[test]
     fn available_audio_takes_precedence_over_the_web_link() {
-        let track = Track {
-            source: "yt".into(),
-            id: "example".into(),
-            ..Default::default()
-        };
+        let track = Track::stub("yt", "example");
         let row = Details::new(&track, Some("local.m4a".into()));
         assert!(matches!(row.preview, Preview::Local { key, .. } if key == track.key()));
         assert!(

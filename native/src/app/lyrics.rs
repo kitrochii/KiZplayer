@@ -32,6 +32,13 @@ impl App {
         };
         self.refresh_lyrics(false)
     }
+    fn begin_lyric_search(&mut self) {
+        self.finder_id += 1;
+        self.finder.results.clear();
+        self.finder.pending = true;
+        self.finder.status = msg::LOOKING_FOR_LYRICS.into();
+    }
+
     pub fn find_words(&mut self) {
         let title = self.finder.title.trim().to_owned();
         if title.is_empty() || self.finder.pending {
@@ -39,10 +46,7 @@ impl App {
         }
         let artist = self.finder.artist.trim().to_owned();
         let duration = self.current.duration;
-        self.finder.pending = true;
-        self.finder.status = msg::LOOKING_FOR_LYRICS.into();
-        self.finder.results.clear();
-        self.finder_id += 1;
+        self.begin_lyric_search();
         let id = self.finder_id;
         self.job(move || Event::Choices(id, catalog::lyric_search(&title, &artist, duration)));
     }
@@ -56,21 +60,24 @@ impl App {
             self.finder.status = msg::CACHE_ERROR.into();
             return;
         }
+        self.set_lyrics(key, path, Lyrics::parse(&choice.text, "LRCLIB"));
+    }
+
+    fn set_lyrics(&mut self, key: String, path: PathBuf, lyrics: Lyrics) {
         self.words_id += 1;
-        self.lyrics = Lyrics::parse(&choice.text, "LRCLIB");
-        self.library.custom_text.insert(key, path);
+        self.finder_id += 1;
+        self.finder.pending = false;
         self.finder.results.clear();
         self.finder.status.clear();
+        self.library.custom_text.insert(key, path);
+        self.lyrics = lyrics;
         self.dirty();
     }
     pub fn refresh_lyrics(&mut self, refresh: bool) {
         self.words_id += 1;
         let id = self.words_id;
         if refresh {
-            self.finder_id += 1;
-            self.finder.results.clear();
-            self.finder.pending = true;
-            self.finder.status = msg::LOOKING_FOR_LYRICS.into();
+            self.begin_lyric_search();
         } else {
             self.lyrics = Lyrics {
                 source: msg::LOOKING_FOR_LYRICS.into(),
@@ -104,16 +111,7 @@ impl App {
             .pick_file()
         {
             match Lyrics::file(&p) {
-                Ok(l) => {
-                    self.words_id += 1;
-                    self.finder_id += 1;
-                    self.finder.pending = false;
-                    self.finder.status.clear();
-                    self.finder.results.clear();
-                    self.library.custom_text.insert(self.current.key(), p);
-                    self.lyrics = l;
-                    self.dirty()
-                }
+                Ok(l) => self.set_lyrics(self.current.key(), p, l),
                 Err(msg) => self.notify(msg),
             }
         }

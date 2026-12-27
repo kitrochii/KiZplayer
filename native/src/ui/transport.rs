@@ -1,5 +1,18 @@
 use super::*;
 
+fn track_labels(ui: &Ui, p: Pos2, max: f32, song: &str, artist: &str) -> f32 {
+    let width = if song.contains('\n') || artist.contains('\n') {
+        let measure = |s: &str, font| ui.painter().layout_no_wrap(s.into(), font, fg(ui)).size().x;
+        max.min(measure(song, face(15.5, true)).max(measure(artist, face(12.8, false))))
+    } else {
+        max
+    }
+    .ceil();
+    let song = title(ui, p - vec2(0., 10.), width, song, 15.5);
+    let artist = subtitle(ui, p + vec2(0., 11.), width, artist, 12.8);
+    song.max(artist).ceil()
+}
+
 impl App {
     pub(super) fn transport(&mut self, ui: &mut Ui, r: Rect, narrow: bool) {
         fill(ui, r, 16, panel_color(ui));
@@ -33,12 +46,10 @@ impl App {
 
     fn now_playing(&mut self, ui: &mut Ui, x: f32, y: f32, max_width: f32) {
         let t = &self.current;
-        let request_cover = self.thumb(ui, t, rect(x, y - 23., 46., 46.));
+        let cover = rect(x, y - 23., 46., 46.);
+        let request_cover = self.thumb(ui, t, cover);
         if let Some(link) = t.link() {
-            if hit(ui, rect(x, y - 23., 46., 46.))
-                .on_hover_text(tr(msg::OPEN_TRACK))
-                .clicked()
-            {
+            if hit(ui, cover).on_hover_text(tr(msg::OPEN_TRACK)).clicked() {
                 ui.ctx().open_url(OpenUrl::new_tab(link))
             }
         }
@@ -53,36 +64,9 @@ impl App {
         } else {
             t.display_artist()
         };
-        let width = |text: &str, size, bold| {
-            ui.painter()
-                .layout_no_wrap(text.into(), face(size, bold), fg(ui))
-                .size()
-                .x
-        };
-        let text_width = width(&t.title, 15.5, true)
-            .max(width(artist, 12.8, false))
-            .min(max_width)
-            .ceil();
-        let heart_x = x + 59. + text_width + 24.;
+        let labels = pos2(x + 59., y);
+        let heart_x = labels.x + track_labels(ui, labels, max_width, &t.title, artist) + 24.;
         let toggle_like = self.heart(ui, pos2(heart_x, y), self.original());
-        label(
-            ui,
-            pos2(x + 59., y - 10.),
-            text_width,
-            &t.title,
-            15.5,
-            true,
-            fg(ui),
-        );
-        label(
-            ui,
-            pos2(x + 59., y + 11.),
-            text_width,
-            artist,
-            12.8,
-            false,
-            muted(ui),
-        );
         if request_cover.is_some() {
             self.request_current_cover();
         }
@@ -172,10 +156,7 @@ impl App {
             Repeat::All => msg::REPEAT_ALL,
             Repeat::One => msg::REPEAT_ONE,
         };
-        let repeat = hit(ui, at(p, 30., 30.)).on_hover_text(tr(tip));
-        if repeat.hovered() {
-            fill(ui, repeat.rect, 15, soft(ui))
-        }
+        let repeat = tool_button(ui, p, tip);
         let color = if self.library.repeat != Repeat::Off {
             a
         } else if repeat.hovered() {
@@ -212,22 +193,15 @@ impl App {
 
     fn volume_controls(&mut self, ui: &mut Ui, end: f32, y: f32) {
         let a = self.accent();
+        let silent = self.library.volume == 0.;
         if tool(
             ui,
             pos2(end - 154., y),
-            if self.library.volume == 0. {
-                "\u{e74f}"
-            } else {
-                "\u{e767}"
-            },
+            if silent { "\u{e74f}" } else { "\u{e767}" },
             msg::SOUND,
             muted(ui),
         ) {
-            if self.library.volume == 0. {
-                self.volume(self.stored_volume)
-            } else {
-                self.volume(0.)
-            }
+            self.volume(if silent { self.stored_volume } else { 0. })
         }
         if let Some(v) = slider(
             ui,

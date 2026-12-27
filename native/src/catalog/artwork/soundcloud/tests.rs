@@ -3,11 +3,7 @@ use serde_json::json;
 use std::io::Cursor;
 
 fn track() -> Track {
-    Track {
-        id: "42".into(),
-        source: "sc".into(),
-        ..Default::default()
-    }
+    Track::stub("sc", "42")
 }
 
 fn png() -> Vec<u8> {

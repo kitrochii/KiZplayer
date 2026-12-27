@@ -93,10 +93,7 @@ impl App {
         ui.small(tr(msg::CHROME_INSTRUCTIONS));
         ui.small(tr(msg::FIREFOX_INSTRUCTIONS));
         ui.separator();
-        if ui
-            .checkbox(&mut self.library.browser_fallback, tr(msg::TAB_ON_ERROR))
-            .changed()
-        {
+        if toggle(ui, &mut self.library.browser_fallback, msg::TAB_ON_ERROR) {
             self.dirty();
         }
         if self.deck.tab.is_some() {

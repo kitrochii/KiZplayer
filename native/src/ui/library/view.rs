@@ -132,21 +132,11 @@ impl App {
         icon(ui, r.left_center() + vec2(17., 0.), SEARCH, 13., muted(ui));
         let input = ui.put(
             rect(r.left() + 33., r.top() + 4., r.width() - 138., 24.),
-            TextEdit::singleline(&mut filter.query)
-                .id_salt("library-filter")
-                .font(face(13., false))
-                .text_color(fg(ui))
-                .hint_text(
-                    RichText::new(tr(msg::FILTER_HINT))
-                        .color(muted(ui))
-                        .size(12.),
-                )
-                .margin(vec2(0., 3.))
-                .frame(false),
+            search_field(ui, &mut filter.query, msg::FILTER_HINT, face(13., false))
+                .id_salt("library-filter"),
         );
-        if filter.focus {
+        if std::mem::take(&mut filter.focus) {
             input.request_focus();
-            filter.focus = false;
         }
         filter.refresh(total, input.changed());
         let visible = self.filtered_rows().map_or(total, <[usize]>::len);
@@ -174,11 +164,9 @@ mod tests {
 
     fn track(id: &str, artist: &str, title: &str) -> Track {
         Track {
-            source: "sp".into(),
-            id: id.into(),
             artist: artist.into(),
             title: title.into(),
-            ..Default::default()
+            ..Track::stub("sp", id)
         }
     }
 

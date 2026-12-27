@@ -2,9 +2,8 @@ mod rows;
 mod search;
 
 use super::*;
+use crate::app::search as online;
 use rows::Results;
-use search::Reply;
-use std::sync::mpsc::Receiver;
 
 enum Target {
     Missing(usize),
@@ -16,7 +15,7 @@ pub struct Picker {
     target: Target,
     query: String,
     source: Option<usize>,
-    request: Option<Receiver<Reply>>,
+    request: Option<online::Request>,
     results: Results,
     status: String,
 }
@@ -71,61 +70,47 @@ impl Picker {
     }
 
     pub fn apply(&self, app: &mut App, t: Track) {
-        match self.target {
-            Target::Missing(i) => app.services.fill_missing(i, t),
+        let (old, queue_index, active) = match self.target {
+            Target::Missing(i) => return app.services.fill_missing(i, t),
             Target::Playback(ref original) => {
                 if app.current.key() != *original {
                     return;
                 }
-                let source = app.original().clone();
-                app.library.remember(&source, t.clone());
-                if matches!(source.source.as_str(), "file" | "win" | "demo") {
-                    if let Some(slot) = app
-                        .cursor
-                        .and_then(|i| app.queue.get_mut(i))
-                        .filter(|q| q.same(&source))
-                    {
-                        *slot = t.clone();
-                    }
-                }
-                app.start_replacement(t, source);
-                app.save_choice();
+                let old = app.original().clone();
+                app.library.remember(&old, t.clone());
+                (old, app.cursor, true)
             }
             Target::Row(page, index) => {
                 let rows = match page {
-                    Page::List(n) => {
-                        let Some(list) = app.library.lists.get_mut(n) else {
-                            return;
-                        };
-                        &mut list.tracks
-                    }
-                    Page::Liked => &mut app.library.liked,
-                    Page::Queue => &mut app.queue,
-                    _ => return,
+                    Page::List(n) => app.library.lists.get_mut(n).map(|list| &mut list.tracks),
+                    Page::Liked => Some(&mut app.library.liked),
+                    Page::Queue => Some(&mut app.queue),
+                    _ => None,
                 };
-                let Some(slot) = rows.get_mut(index) else {
+                let Some(slot) = rows.and_then(|rows| rows.get_mut(index)) else {
                     return;
                 };
-                let old = slot.clone();
-                let local = matches!(old.source.as_str(), "file" | "win" | "demo");
-                if local {
-                    *slot = t.clone();
-                }
-                let active = if local {
-                    if let Some(q) = app.queue.get_mut(index).filter(|q| q.same(&old)) {
-                        *q = t.clone();
-                    }
-                    app.cursor == Some(index) && app.current.same(&old)
+                if slot.is_local() {
+                    let old = std::mem::replace(slot, t.clone());
+                    let active = app.cursor == Some(index) && app.current.same(&old);
+                    (old, Some(index), active)
                 } else {
+                    let old = slot.clone();
                     let active = app.original().same(&old);
                     app.library.remember(&old, t.clone());
-                    active
-                };
-                if active {
-                    app.start_replacement(t, old)
+                    (old, None, active)
                 }
-                app.save_choice();
             }
+        };
+        if let Some(slot) = queue_index
+            .and_then(|i| app.queue.get_mut(i))
+            .filter(|q| old.is_local() && q.same(&old))
+        {
+            *slot = t.clone();
         }
+        if active {
+            app.start_replacement(t, old);
+        }
+        app.save_choice();
     }
 }

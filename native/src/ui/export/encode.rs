@@ -10,12 +10,12 @@ use std::{
     io::Write,
     path::Path,
     process::{Child, Stdio},
-    sync::atomic::Ordering,
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 impl Job {
-    pub(super) fn encode(&self) -> Res<()> {
-        if self.cancel.load(Ordering::Relaxed) {
+    pub(super) fn encode(&self, cancel: &AtomicBool) -> Res<()> {
+        if cancel.load(Ordering::Relaxed) {
             return Err(msg::EXPORT_CANCELLED.into());
         }
         let dir = self.out.parent().unwrap_or_else(|| Path::new("."));
@@ -24,8 +24,8 @@ impl Job {
             .tempfile_in(dir)
             .map_err(|e| e.to_string())?
             .into_temp_path();
-        self.render(&tmp)?;
-        if self.cancel.load(Ordering::Relaxed) {
+        self.render(&tmp, cancel)?;
+        if cancel.load(Ordering::Relaxed) {
             return Err(msg::EXPORT_CANCELLED.into());
         }
         tmp.persist(&self.out).map_err(|e| e.to_string())?;
@@ -82,7 +82,7 @@ impl Job {
             .map_err(|_| msg::FFMPEG_START_ERROR.into())
     }
 
-    fn render(&self, tmp: &Path) -> Res<()> {
+    fn render(&self, tmp: &Path, cancel: &AtomicBool) -> Res<()> {
         let decoder = Decoder::try_from(fs::File::open(&self.audio).map_err(|_| msg::NO_AUDIO)?)
             .map_err(|_| msg::UNSUPPORTED_AUDIO)?;
         let duration = decoder
@@ -103,7 +103,7 @@ impl Job {
         let mut consumed = 0;
         let mut error = None;
         for frame in 0..frames {
-            if self.cancel.load(Ordering::Relaxed) {
+            if cancel.load(Ordering::Relaxed) {
                 error = Some(msg::EXPORT_CANCELLED);
                 break;
             }

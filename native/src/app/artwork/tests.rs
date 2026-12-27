@@ -6,8 +6,8 @@ fn setup() -> (Artwork, mpsc::Receiver<Request>) {
 }
 
 fn request(cache: &mut Artwork, key: &str, current: bool) {
-    assert!(cache.needed(key, current));
-    cache.enqueue(key.to_owned(), Track::default(), None, current);
+    let placement = cache.placement(key, current).unwrap();
+    cache.enqueue(key.to_owned(), Track::default(), None, placement);
 }
 
 #[test]
@@ -45,16 +45,17 @@ fn backlog_reserves_playback_and_failures_can_retry() {
     for i in 0..WORKERS * 2 {
         request(&mut cache, &i.to_string(), false);
     }
-    assert!(!cache.needed("next", false));
-    cache.enqueue("next".into(), Track::default(), None, false);
+    assert!(cache.placement("next", false).is_none());
     assert_eq!(cache.waiting.len(), WORKERS);
-    assert!(cache.needed("next", true));
-    assert!(!cache.needed("0", true));
+    assert!(cache.placement("next", true).is_some());
+    assert!(cache.placement("0", true).is_none());
     let job = rx.try_recv().unwrap();
+    assert!(cache.loading("0"));
     assert!(!cache.finish(job.key, job.version, None, "next"));
-    assert!(!cache.needed("0", false));
+    assert!(!cache.loading("0"));
+    assert!(cache.placement("0", false).is_none());
     cache.failed.insert("0".into(), Instant::now() - RETRY);
-    assert!(cache.needed("0", false));
+    assert!(cache.placement("0", false).is_some());
 }
 
 #[test]
@@ -70,7 +71,7 @@ fn rapid_switches_keep_only_a_bounded_backlog_and_prioritize_the_latest() {
     let first = &running[0];
     assert!(!cache.finish(first.key.clone(), first.version, None, "999"));
     assert_eq!(rx.try_recv().unwrap().key, "999");
-    assert!(cache.needed("4", false));
+    assert!(cache.placement("4", false).is_some());
 }
 
 #[test]
@@ -84,12 +85,14 @@ fn queued_thumbnail_can_be_promoted_and_a_stale_reply_releases_its_slot() {
     request(&mut cache, "selected", false);
     request(&mut cache, "selected", true);
     assert_eq!(cache.waiting.len(), 2);
-    assert!(!cache.needed("selected", true));
+    assert!(cache.placement("selected", true).is_none());
     cache.invalidate("0");
     assert!(rx.try_recv().is_err());
     assert!(!cache.finish("0".into(), running[0].version, None, "selected"));
     assert_eq!(rx.try_recv().unwrap().key, "selected");
-    assert!(cache.needed("0", false));
+    assert!(cache.placement("0", false).is_some());
+    assert!(cache.loading("row"));
     cache.invalidate("row");
+    assert!(!cache.loading("row"));
     assert!(cache.waiting.is_empty());
 }

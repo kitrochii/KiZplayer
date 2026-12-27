@@ -5,7 +5,7 @@ use crate::catalog::{self, uses_resolver, Library, Repeat, Res, Track};
 use crate::lang::msg;
 pub(super) use order::ShuffleHistory;
 use order::{advance_shuffled, next_index};
-use std::{collections::HashSet, path::PathBuf, thread};
+use std::{collections::HashSet, path::PathBuf, sync::Arc, thread};
 
 fn refresh_queue(queue: &mut Vec<Track>, rows: &[Track]) -> bool {
     let mut same_order = queue.len() == rows.len();
@@ -183,10 +183,10 @@ fn preload(library: &Library, raw: &Track) -> Option<Preload> {
         return None;
     }
     let quality = library.quality;
-    let next = track.clone();
-    let recording = library.recording(&next);
+    let recording = library.recording(track);
+    let next = Arc::new(track.clone());
     Some(Preload {
-        track: track.clone(),
+        track: Arc::clone(&next),
         settings: PreloadSettings::new(library, &recording),
         job: thread::spawn(move || catalog::download(&next, quality, &recording)),
     })
@@ -223,7 +223,7 @@ impl Upcoming {
 }
 
 struct Preload {
-    track: Track,
+    track: Arc<Track>,
     settings: PreloadSettings,
     job: thread::JoinHandle<Res<PathBuf>>,
 }

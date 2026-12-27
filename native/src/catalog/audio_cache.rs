@@ -158,11 +158,7 @@ mod tests {
     use super::*;
 
     fn track(source: &str) -> Track {
-        Track {
-            source: source.into(),
-            id: "abcdefghijk".into(),
-            ..Default::default()
-        }
+        Track::stub(source, "abcdefghijk")
     }
 
     #[test]

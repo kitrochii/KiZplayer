@@ -5,10 +5,11 @@ mod render;
 mod tests;
 
 use super::*;
+use crate::background::Pending;
 use std::{
     path::PathBuf,
     sync::{
-        atomic::{AtomicBool, AtomicU32, Ordering},
+        atomic::{AtomicU32, Ordering},
         mpsc, Arc,
     },
     time::{Duration, Instant},
@@ -73,8 +74,7 @@ impl Palette {
 pub(crate) struct Export {
     format: usize,
     progress: Arc<AtomicU32>,
-    cancel: Arc<AtomicBool>,
-    running: Option<mpsc::Receiver<Res<()>>>,
+    running: Option<Pending<Res<()>>>,
     status: String,
     availability: Option<Availability>,
 }
@@ -102,8 +102,8 @@ impl Export {
     }
 
     pub(super) fn poll(&mut self, ctx: &Context) {
-        if let Some(rx) = &self.running {
-            match rx.try_recv() {
+        if let Some(job) = &self.running {
+            match job.result.try_recv() {
                 Ok(result) => self.status = result.err().unwrap_or_else(|| msg::MP4_SAVED.into()),
                 Err(mpsc::TryRecvError::Empty) => {
                     ctx.request_repaint_after(Duration::from_millis(160));
@@ -116,20 +116,14 @@ impl Export {
     }
 }
 
-impl Drop for Export {
-    fn drop(&mut self) {
-        self.cancel.store(true, Ordering::Relaxed)
-    }
-}
-
 impl App {
     pub(super) fn export_panel(&mut self, ui: &mut Ui) {
         ui.heading(tr(msg::EXPORT_VIDEO));
-        if self.export.running.is_some() {
+        if let Some(job) = &self.export.running {
             let p = self.export.progress.load(Ordering::Relaxed);
             ui.add(ProgressBar::new(p as f32 / 1000.).show_percentage());
             if ui.button(tr(msg::CANCEL)).clicked() {
-                self.export.cancel.store(true, Ordering::Relaxed)
+                job.cancel();
             }
             return;
         }
@@ -138,10 +132,7 @@ impl App {
                 ui.selectable_value(&mut self.export.format, i, tr(name));
             }
         });
-        if ui
-            .checkbox(&mut self.library.adaptive_export, tr(msg::ADAPTIVE_COLORS))
-            .changed()
-        {
+        if toggle(ui, &mut self.library.adaptive_export, msg::ADAPTIVE_COLORS) {
             self.dirty();
         }
         let key = self.current.key();
@@ -171,7 +162,7 @@ impl App {
     }
 
     fn export_blocker(&mut self, key: &str) -> &'static str {
-        if matches!(self.current.source.as_str(), "it" | "dz") {
+        if self.current.is_preview() {
             msg::NO_PREVIEW_EXPORT
         } else if self.deck.opened_path().is_none()
             && !self.export.cached_audio_ready(key, &self.current)
@@ -216,10 +207,7 @@ impl App {
         let Some(art) = self.artwork_cache.get(key).map(|c| &c.image) else {
             return;
         };
-        let (tx, rx) = mpsc::channel();
-        self.export.cancel.store(false, Ordering::Relaxed);
         self.export.progress.store(0, Ordering::Relaxed);
-        self.export.running = Some(rx);
         let job = Job {
             lyric_colors: (self.library.adaptive_lyrics && !self.library.adaptive_export)
                 .then(|| Palette::new(self.accent(), Some(art))),
@@ -237,11 +225,8 @@ impl App {
             mode: self.library.reveal,
             captions: self.library.captions,
             progress: self.export.progress.clone(),
-            cancel: self.export.cancel.clone(),
         };
-        std::thread::spawn(move || {
-            let _ = tx.send(job.encode());
-        });
+        self.export.running = Some(Pending::new(&self.ctx, move |cancel| job.encode(cancel)));
     }
 }
 
@@ -261,5 +246,4 @@ struct Job {
     mode: usize,
     captions: bool,
     progress: Arc<AtomicU32>,
-    cancel: Arc<AtomicBool>,
 }

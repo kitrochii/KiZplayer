@@ -1,4 +1,5 @@
 use super::*;
+use std::sync::LazyLock;
 
 pub(super) fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
     Rect::from_min_size(pos2(x, y), vec2(w.max(0.), h.max(0.)))
@@ -16,7 +17,13 @@ pub(super) fn face(s: f32, bold: bool) -> FontId {
         FontId::proportional(s)
     }
 }
-pub(super) fn label(ui: &Ui, p: Pos2, w: f32, text: &str, s: f32, bold: bool, c: C) {
+pub(super) fn title(ui: &Ui, p: Pos2, w: f32, text: &str, size: f32) -> f32 {
+    label(ui, p, w, text, face(size, true), fg(ui))
+}
+pub(super) fn subtitle(ui: &Ui, p: Pos2, w: f32, text: &str, size: f32) -> f32 {
+    label(ui, p, w, text, face(size, false), muted(ui))
+}
+fn label(ui: &Ui, p: Pos2, w: f32, text: &str, font: FontId, c: C) -> f32 {
     let job = egui::text::LayoutJob {
         wrap: egui::text::TextWrapping {
             max_width: w.max(1.),
@@ -24,10 +31,12 @@ pub(super) fn label(ui: &Ui, p: Pos2, w: f32, text: &str, s: f32, bold: bool, c:
             break_anywhere: true,
             ..Default::default()
         },
-        ..egui::text::LayoutJob::simple_singleline(text.to_string(), face(s, bold), c)
+        ..egui::text::LayoutJob::simple_singleline(text.to_string(), font, c)
     };
     let g = ui.painter().layout_job(job);
-    ui.painter().galley(p - vec2(0., g.size().y / 2.), g, c)
+    let width = if g.elided { w } else { g.size().x.min(w) };
+    ui.painter().galley(p - vec2(0., g.size().y / 2.), g, c);
+    width
 }
 pub(super) fn center(ui: &Ui, p: Pos2, text: &str, size: f32, c: C) {
     ui.painter()
@@ -74,12 +83,13 @@ pub(super) fn icon(ui: &Ui, p: Pos2, s: &str, size: f32, c: C) {
     );
 }
 pub(super) fn skip_icon(ui: &Ui, p: Pos2, direction: f32, c: C) {
-    let points = (0..=22)
-        .map(|i| {
+    static ARC: LazyLock<[Vec2; 23]> = LazyLock::new(|| {
+        std::array::from_fn(|i| {
             let angle = i as f32 * 0.225 - 0.5;
-            p + vec2(-direction * angle.sin(), -angle.cos()) * 8.5
+            vec2(-angle.sin(), -angle.cos()) * 8.5
         })
-        .collect();
+    });
+    let points = ARC.iter().map(|v| p + vec2(direction * v.x, v.y)).collect();
     let stroke = Stroke::new(1.4_f32, c);
     ui.painter().add(Shape::line(points, stroke));
     let tip = p + vec2(4.5 * direction, -7.5);
@@ -89,24 +99,37 @@ pub(super) fn skip_icon(ui: &Ui, p: Pos2, direction: f32, c: C) {
         .line_segment([tip, tip - vec2(1.5 * direction, 4.5)], stroke);
     center(ui, p, "5", 9.5, c);
 }
+pub(crate) fn action_button(ui: &mut Ui, name: &str, enabled: bool) -> bool {
+    ui.add_enabled(enabled, Button::new(tr(name))).clicked()
+}
+pub(super) fn toggle(ui: &mut Ui, value: &mut bool, name: &str) -> bool {
+    ui.checkbox(value, tr(name)).changed()
+}
 pub(super) fn hit(ui: &mut Ui, r: Rect) -> Response {
     let id = ui.next_auto_id();
     ui.skip_ahead_auto_ids(1);
+    hit_id(ui, r, id)
+}
+pub(super) fn hit_id(ui: &Ui, r: Rect, id: Id) -> Response {
     ui.interact(r, id, Sense::click())
         .on_hover_cursor(CursorIcon::PointingHand)
 }
-pub(super) fn tool(ui: &mut Ui, p: Pos2, s: &str, tip: &str, c: C) -> bool {
+pub(super) fn tool_button(ui: &mut Ui, p: Pos2, tip: &str) -> Response {
     let b = hit(ui, at(p, 30., 30.)).on_hover_text(tr(tip));
     if b.hovered() {
         fill(ui, b.rect, 15, soft(ui))
     }
+    b
+}
+pub(super) fn tool(ui: &mut Ui, p: Pos2, s: &str, tip: &str, c: C) -> bool {
+    let b = tool_button(ui, p, tip);
     icon(ui, p, s, 15., if b.hovered() { fg(ui) } else { c });
     b.clicked()
 }
 pub(super) fn pill(ui: &mut Ui, r: Rect, text: &str, c: C) -> bool {
     let b = hit(ui, r);
     fill(ui, r, 18, if b.hovered() { hover(ui) } else { soft(ui) });
-    center(ui, r.center(), tr(text), 13., c);
+    center(ui, r.center(), text, 13., c);
     b.clicked()
 }
 pub(super) fn tabs(
@@ -119,6 +142,7 @@ pub(super) fn tabs(
     fill(ui, r, 20, soft(ui));
     let mut clicked = None;
     let w = (r.width() - 6.) / names.len() as f32;
+    let tab = |i: f32| rect(r.left() + 3. + i * w, r.top() + 3., w, r.height() - 6.);
     if selected < names.len() {
         let time = ui.style().animation_time;
         let pos = if time > 0. {
@@ -130,20 +154,10 @@ pub(super) fn tabs(
         } else {
             selected as f32
         };
-        fill(
-            ui,
-            rect(r.left() + 3. + pos * w, r.top() + 3., w, r.height() - 6.),
-            17,
-            tint,
-        );
+        fill(ui, tab(pos), 17, tint);
     }
     for (i, name) in names.iter().enumerate() {
-        let area = rect(
-            r.left() + 3. + i as f32 * w,
-            r.top() + 3.,
-            w,
-            r.height() - 6.,
-        );
+        let area = tab(i as f32);
         let b = hit(ui, area);
         if selected != i && b.hovered() {
             fill(ui, area, 17, C::from_white_alpha(12))
@@ -151,7 +165,7 @@ pub(super) fn tabs(
         center(
             ui,
             area.center(),
-            tr(name),
+            name,
             12.7,
             if selected == i || b.hovered() {
                 fg(ui)
@@ -221,7 +235,7 @@ impl App {
         } else {
             0.48
         };
-        static HEART: std::sync::LazyLock<[Vec2; 33]> = std::sync::LazyLock::new(|| {
+        static HEART: LazyLock<[Vec2; 33]> = LazyLock::new(|| {
             std::array::from_fn(|i| {
                 let a = i as f32 * std::f32::consts::TAU / 32.;
                 vec2(
@@ -234,11 +248,13 @@ impl App {
         let outline = HEART.iter().map(|&v| p + v * scale).collect::<Vec<_>>();
         if liked {
             let mut mesh = Mesh::default();
+            mesh.reserve_vertices(outline.len() + 1);
+            mesh.reserve_triangles(outline.len() - 1);
             mesh.colored_vertex(p, c);
             for &v in &outline {
                 mesh.colored_vertex(v, c)
             }
-            for i in 1..33 {
+            for i in 1..outline.len() as u32 {
                 mesh.add_triangle(0, i, i + 1)
             }
             ui.painter().add(Shape::mesh(mesh));

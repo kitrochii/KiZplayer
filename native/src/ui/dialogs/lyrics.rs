@@ -22,21 +22,16 @@ impl App {
                     .desired_width(ui.available_width() - 183.)
                     .char_limit(150),
             );
-            if ui
-                .add_enabled(
-                    !self.finder.pending && !self.finder.title.trim().is_empty(),
-                    Button::new(tr(msg::FIND)),
-                )
-                .clicked()
-                || ((title.lost_focus() || artist.lost_focus())
-                    && ui.input(|i| i.key_pressed(Key::Enter)))
+            if action_button(
+                ui,
+                msg::FIND,
+                !self.finder.pending && !self.finder.title.trim().is_empty(),
+            ) || ((title.lost_focus() || artist.lost_focus())
+                && ui.input(|i| i.key_pressed(Key::Enter)))
             {
                 self.find_words();
             }
-            if ui
-                .add_enabled(!self.finder.pending, Button::new(tr(msg::AUTO_SEARCH)))
-                .clicked()
-            {
+            if action_button(ui, msg::AUTO_SEARCH, !self.finder.pending) {
                 self.refresh_lyrics(true);
             }
         });

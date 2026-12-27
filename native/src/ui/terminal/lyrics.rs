@@ -1,52 +1,7 @@
 use super::*;
+use crate::ui::karaoke::{active_line, wrap};
 use egui::cache::{ComputerMut, FrameCache};
 use std::sync::Arc;
-
-pub(in crate::ui) fn reveal(line: &str, fraction: f64, mode: usize) -> &str {
-    if mode == 2 || fraction >= 1. {
-        return line;
-    }
-    let count = ((fraction.max(0.) * line.chars().count() as f64).ceil() as usize).max(1);
-    let mut chars = line.chars();
-    let Some(last) = chars.nth(count - 1) else {
-        return line;
-    };
-    let rest = chars.as_str();
-    let mut end = line.len() - rest.len();
-    if mode == 1 && !last.is_whitespace() {
-        end += rest.find(char::is_whitespace).unwrap_or(rest.len());
-    }
-    &line[..end]
-}
-
-pub(in crate::ui) fn wrap(s: &str, limit: usize) -> Vec<String> {
-    let mut rows = Vec::new();
-    let mut current = String::new();
-    let mut width = 0;
-    let limit = limit.max(1);
-    for word in s.split_whitespace() {
-        if width > 0 && width + word.chars().count() + 1 > limit {
-            rows.push(std::mem::take(&mut current));
-            width = 0;
-        }
-        if width > 0 {
-            current.push(' ');
-            width += 1;
-        }
-        for ch in word.chars() {
-            if width == limit {
-                rows.push(std::mem::take(&mut current));
-                width = 0;
-            }
-            current.push(ch);
-            width += 1;
-        }
-    }
-    if !current.is_empty() {
-        rows.push(current)
-    }
-    rows
-}
 
 #[derive(Default)]
 struct Wrapper;
@@ -104,22 +59,7 @@ impl App {
         let pitch = size * 1.14;
         let limit = ((r.width() - size) / (size * 0.56)).floor() as usize;
         let rows = &self.lyrics.lines;
-        if rows.is_empty() {
-            let msg = if self.lyrics.source.is_empty() {
-                msg::FIND_MISSING_LYRICS
-            } else {
-                &self.lyrics.source
-            };
-            ui.painter().with_clip_rect(r).text(
-                r.center(),
-                Align2::CENTER_CENTER,
-                wrap(tr(msg), limit).join("\n"),
-                mono(size, false),
-                past,
-            );
-            return;
-        }
-        if !self.lyrics.timed {
+        if !self.lyrics.timed && !rows.is_empty() {
             let mut area = child(ui, r, "plain");
             ScrollArea::vertical()
                 .id_salt(self.current.key())
@@ -136,19 +76,27 @@ impl App {
                 });
             return;
         }
-        let current = rows.partition_point(|line| line.0 <= pos).saturating_sub(1);
-        let (start, text) = &rows[current];
-        let end = rows
-            .get(current + 1)
-            .map(|s| s.0)
-            .unwrap_or(self.deck.duration);
-        let duration = ((end - start) * 0.82).clamp(0.15, 6.);
-
         let playing = self.playing();
-        let active = if !playing && pos == 0. {
-            text.as_str()
+        let mode = if !playing && pos == 0. {
+            2
         } else {
-            reveal(text, (pos - start) / duration, self.library.reveal)
+            self.library.reveal
+        };
+        let Some((current, active)) = active_line(&self.lyrics, pos, self.deck.duration, mode)
+        else {
+            let msg = if self.lyrics.source.is_empty() {
+                msg::FIND_MISSING_LYRICS
+            } else {
+                &self.lyrics.source
+            };
+            ui.painter().with_clip_rect(r).text(
+                r.center(),
+                Align2::CENTER_CENTER,
+                wrap(tr(msg), limit).join("\n"),
+                mono(size, false),
+                past,
+            );
+            return;
         };
         let mut y = r.bottom() - pitch * 0.55;
         let mut last = current;
@@ -247,24 +195,6 @@ impl App {
 mod tests {
     use super::*;
     #[test]
-    fn visible_prefix_borrows_unicode_without_splitting_words() {
-        let text = "🦀А  Б\t題";
-        for (fraction, mode, expected) in [
-            (-0.1, 0, "🦀"),
-            (0., 1, "🦀А"),
-            (0.32, 1, "🦀А "),
-            (0.65, 1, "🦀А  Б"),
-            (1., 0, text),
-            (0.1, 2, text),
-        ] {
-            let part = reveal(text, fraction, mode);
-            assert_eq!(part, expected);
-            assert_eq!(part.as_ptr(), text.as_ptr());
-        }
-        assert_eq!(reveal("", 0., 1), "");
-    }
-
-    #[test]
     fn wrapping_is_shared_across_frames_until_unused() {
         let mut cache = WrapCache::default();
         let key = ("два слова", 6);
@@ -288,19 +218,5 @@ mod tests {
         assert_eq!(focus_context(&mut cache, &rows, 4, 6, 10), (4, 2));
         assert_eq!(focus_context(&mut cache, &rows, 1, 6, 10), (4, 2));
         assert_eq!(focus_context(&mut cache, &rows, 4, 6, 2), (4, 0));
-    }
-
-    #[test]
-    fn karaoke_keeps_unicode_and_word_boundaries() {
-        assert_eq!(reveal("ночь в мае", 0.2, 0), "но");
-        assert_eq!(reveal("ночь в мае", 0.2, 1), "ночь");
-        assert_eq!(reveal("ночь в мае", 0.2, 2), "ночь в мае");
-        assert_eq!(wrap("ночь в мае", 6), ["ночь в", "мае"]);
-        assert_eq!(
-            wrap("   мир  длинноеслово  я", 4),
-            ["мир", "длин", "ноес", "лово", "я"]
-        );
-        assert_eq!(wrap("а🦀б", 1), ["а", "🦀", "б"]);
-        assert!(wrap("   ", 0).is_empty());
     }
 }

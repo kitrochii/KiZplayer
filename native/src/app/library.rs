@@ -1,4 +1,4 @@
-use super::{App, Event, Page};
+use super::{search, App, Page};
 use crate::{
     catalog::{self, suggestions, Track, AUDIO_EXTENSIONS},
     lang::{msg, tr},
@@ -40,28 +40,17 @@ impl App {
         }
     }
     pub fn search(&mut self) {
-        let q = self.query.trim().to_string();
         self.go(Page::Search);
         self.focus_search = false;
         self.search_id += 1;
-        let id = self.search_id;
+        self.ctx.request_repaint();
         self.results.clear();
-        self.searching = !q.is_empty();
-        if q.is_empty() {
-            return;
-        }
-        let source = self.library.source;
-        let fallback = self.library.fallback;
-        let tx = self.tx.clone();
-        let ctx = self.ctx.clone();
-        self.job(move || {
-            let early = |rows| {
-                let _ = tx.send(Event::EarlyResults(id, rows));
-                ctx.request_repaint();
-            };
-            let result = catalog::interactive_search(&q, source, fallback, early);
-            Event::Results(id, result)
-        });
+        self.search_request = search::start(
+            &self.query,
+            self.library.source,
+            self.library.fallback,
+            &self.ctx,
+        );
     }
     pub fn liked(&self, t: &Track) -> bool {
         self.library_view.liked(&self.library, t)
@@ -109,7 +98,7 @@ fn append_files(files: &mut Vec<Track>, paths: &[PathBuf]) -> Option<usize> {
         let Some(ext) = path.extension().and_then(|ext| ext.to_str()) else {
             continue;
         };
-        if !AUDIO_EXTENSIONS.iter().any(|e| ext.eq_ignore_ascii_case(e)) {
+        if !catalog::is_audio_extension(ext) {
             continue;
         }
         let index = *known.entry(path.to_string_lossy()).or_insert_with(|| {

@@ -97,11 +97,7 @@ impl App {
 #[test]
 fn cache_keeps_order_and_resolves_replacements_once() {
     let mut library = Library::default();
-    let track = |id: &str| Track {
-        source: "sp".into(),
-        id: id.into(),
-        ..Default::default()
-    };
+    let track = |id: &str| Track::stub("sp", id);
     let raw = [track("one"), track("two"), track("one")];
     library.remember(&raw[0], track("changed"));
     library.remember(&track("changed"), track("other"));

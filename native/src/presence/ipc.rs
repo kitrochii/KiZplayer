@@ -156,23 +156,23 @@ impl Worker {
             let mut last = Value::Null;
             let mut serial = 0u64;
             let mut delay = Duration::from_secs(60);
-            loop {
-                match rx.recv_timeout(delay) {
-                    Ok(v) => last = v,
-                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                    Err(_) => (),
+            let wait = |timeout, last: &mut Value| {
+                match rx.recv_timeout(timeout) {
+                    Ok(value) => *last = value,
+                    Err(mpsc::RecvTimeoutError::Disconnected) => return false,
+                    Err(_) => {}
                 }
-                if !last.is_null() && pipe.is_some() {
-                    std::thread::sleep(Duration::from_millis(100));
-                    for v in rx.try_iter() {
-                        last = v;
+                true
+            };
+            let latest = |previous| rx.try_iter().last().unwrap_or(previous);
+            while wait(delay, &mut last) {
+                if pipe.is_some() {
+                    if !last.is_null() {
+                        std::thread::sleep(Duration::from_millis(100));
+                        last = latest(last);
                     }
-                }
-                if last.is_null() && pipe.is_some() {
-                    match rx.recv_timeout(Duration::from_millis(300)) {
-                        Ok(v) => last = v,
-                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                        Err(_) => (),
+                    if last.is_null() && !wait(Duration::from_millis(300), &mut last) {
+                        break;
                     }
                 }
                 delay = Duration::from_secs(3);
@@ -187,9 +187,7 @@ impl Worker {
                     }
                     pipe = Some(p)
                 }
-                for v in rx.try_iter() {
-                    last = v
-                }
+                last = latest(last);
                 serial += 1;
                 let request = json!({
                     "cmd": "SET_ACTIVITY",

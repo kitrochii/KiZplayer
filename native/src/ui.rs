@@ -3,8 +3,10 @@ use crate::{app::*, catalog::*};
 use eframe::egui::{self, Color32 as C, *};
 mod accounts;
 mod dialogs;
+mod header;
+mod karaoke;
 mod layout;
-use layout::{layout, zoom_limit, BASE_ZOOM};
+use layout::{zoom_limit, BASE_ZOOM};
 pub(crate) mod export;
 pub(crate) mod library;
 pub(crate) mod replace;
@@ -13,6 +15,7 @@ mod symbols;
 mod terminal;
 mod transport;
 mod widgets;
+pub(crate) use widgets::action_button;
 use widgets::*;
 
 mod colors;
@@ -25,6 +28,7 @@ const ACCENTS: [C; 6] = [
     C::from_rgb(255, 202, 122),
     C::from_rgb(120, 227, 182),
 ];
+const SOURCE_ORDER: [usize; SOURCES.len()] = [ALL, 0, 2, 5, 1, 3, 4];
 const ART: [&str; 7] = [
     msg::ART_PIXEL,
     msg::ART_MOSAIC,
@@ -108,14 +112,13 @@ impl eframe::App for App {
         self.tray_events(ctx, frame);
         if self.tray.hidden || size.x < 1. || size.y < 1. {
             self.deck.end_preview();
-            self.update_presence();
-            return;
+        } else {
+            self.window_input(ctx, size);
+            CentralPanel::default()
+                .frame(Frame::NONE.fill(self.colors().background))
+                .show(ctx, |ui| self.player_panels(ui));
+            self.dialog_ui(ctx);
         }
-        self.window_input(ctx, size);
-        CentralPanel::default()
-            .frame(Frame::NONE.fill(self.colors().background))
-            .show(ctx, |ui| self.player_panels(ui));
-        self.dialog_ui(ctx);
         self.update_presence();
     }
 }
@@ -125,19 +128,18 @@ impl App {
         let current_zoom = ctx.zoom_factor();
         let relative = current_zoom / BASE_ZOOM;
         let delta = ctx.input(|i| {
-            if i.modifiers.ctrl {
-                if i.key_pressed(Key::Num0) {
-                    Some(1.)
-                } else if i.key_pressed(Key::Plus)
-                    || i.key_pressed(Key::Equals)
-                    || i.raw_scroll_delta.y > 0.
-                {
-                    Some(relative + 0.1)
-                } else if i.key_pressed(Key::Minus) || i.raw_scroll_delta.y < 0. {
-                    Some(relative - 0.1)
-                } else {
-                    None
-                }
+            if !i.modifiers.ctrl {
+                return None;
+            }
+            if i.key_pressed(Key::Num0) {
+                Some(1.)
+            } else if i.key_pressed(Key::Plus)
+                || i.key_pressed(Key::Equals)
+                || i.raw_scroll_delta.y > 0.
+            {
+                Some(relative + 0.1)
+            } else if i.key_pressed(Key::Minus) || i.raw_scroll_delta.y < 0. {
+                Some(relative - 0.1)
             } else {
                 None
             }
@@ -208,153 +210,46 @@ impl App {
         if !files.is_empty() {
             self.dropped_files(files)
         }
-        if self.dialog.is_none()
-            && !self.solo
-            && !self.studio
-            && !(layout(size).narrow && self.narrow_cover)
-        {
-            self.library_shortcuts(ctx);
-        }
-        if self.dialog.is_none() && !ctx.wants_keyboard_input() {
-            if ctx.input(|i| i.key_pressed(Key::Space)) {
-                self.toggle()
-            }
-            if ctx.input(|i| i.key_pressed(Key::ArrowLeft)) {
-                self.seek(self.pos() - 5.)
-            }
-            if ctx.input(|i| i.key_pressed(Key::ArrowRight)) {
-                self.seek(self.pos() + 5.)
-            }
-            if ctx.input(|i| i.key_pressed(Key::Escape)) {
-                self.focus = false;
-                self.narrow_cover = false;
-                self.solo = false;
-                self.studio = false;
-                ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false))
-            }
-            if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(Key::O)) {
-                self.file_dialog()
-            }
-            if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(Key::F)) {
-                self.go(Page::Search)
-            }
-        }
-    }
-
-    fn header(&mut self, ui: &mut Ui, r: Rect, narrow: bool) {
-        let p = r.left_center();
-        let mark = ui.painter().text(
-            p,
-            Align2::LEFT_CENTER,
-            "KiZ",
-            face(23., true),
-            self.accent(),
-        );
-        ui.painter().text(
-            mark.right_center(),
-            Align2::LEFT_CENTER,
-            "player",
-            face(22., true),
-            fg(ui),
-        );
-        if hit(ui, rect(p.x, p.y - 17., 98., 34.))
-            .on_hover_text(concat!("KiZplayer ", env!("CARGO_PKG_VERSION")).replace('+', ""))
-            .clicked()
-        {
-            self.go(Page::Home)
-        }
-        let end = r.right_center();
-        if narrow {
-            if let Some(i) = tabs(
-                ui,
-                at(end - vec2(123., 0.), 246., 35.),
-                &[msg::COVER, msg::MUSIC, msg::STUDIO],
-                if self.solo || self.narrow_cover {
-                    0
-                } else if self.studio {
-                    2
-                } else {
-                    1
-                },
-                self.tint(),
-            ) {
-                self.solo = false;
-                self.narrow_cover = i == 0;
-                self.studio = i == 2;
-            }
+        if self.dialog.is_some() {
             return;
         }
-        if let Some(i) = tabs(
-            ui,
-            at(end - vec2(111., 0.), 144., 35.),
-            &[msg::PLAYER, msg::STUDIO],
-            if self.solo {
-                usize::MAX
-            } else {
-                self.studio as usize
-            },
-            self.tint(),
-        ) {
-            self.solo = !self.solo && i == self.studio as usize;
-            self.studio = i == 1;
+        if !self.solo && !self.studio && !(self.narrow_cover && layout::is_narrow(size)) {
+            self.library_shortcuts(ctx);
         }
-        if !self.solo
-            && tool(
-                ui,
-                end - vec2(15., 0.),
-                "\u{e8a1}",
-                msg::SWAP_PANELS,
-                muted(ui),
-            )
-        {
-            self.library.flip = !self.library.flip;
-            self.dirty()
+        if ctx.wants_keyboard_input() {
+            return;
         }
-    }
-    fn credits(&mut self, ui: &mut Ui, x: f32, y: f32) {
-        let a = self.accent();
-        let painter = ui.painter();
-        let question =
-            painter.layout_no_wrap(tr(msg::COVER_QUESTION).into(), face(11.8, false), muted(ui));
-        let action = painter.layout_no_wrap(tr(msg::CHANGE_STYLE).into(), face(11.8, true), a);
-        let gap = 6.;
-        let start = x - (question.size().x + gap + action.size().x) / 2.;
-        let link = Rect::from_min_size(
-            pos2(start + question.size().x + gap, y - action.size().y / 2.),
-            action.size(),
-        );
-        painter.galley(pos2(start, y - question.size().y / 2.), question, muted(ui));
-        painter.galley(link.min, action, a);
-        if hit(ui, link.expand(3.))
-            .on_hover_text(tr(ART[self.library.art % ART.len()]))
-            .clicked()
-        {
-            self.cycle()
+        let [toggle, back, forward, exit, open, search] = ctx.input(|i| {
+            [
+                i.key_pressed(Key::Space),
+                i.key_pressed(Key::ArrowLeft),
+                i.key_pressed(Key::ArrowRight),
+                i.key_pressed(Key::Escape),
+                i.modifiers.ctrl && i.key_pressed(Key::O),
+                i.modifiers.ctrl && i.key_pressed(Key::F),
+            ]
+        });
+        if toggle {
+            self.toggle()
         }
-        let source = &self.lyrics.source;
-        if !self.lyrics.lines.is_empty() {
-            center(
-                ui,
-                pos2(x, y + 18.),
-                &format!("{} · {}", tr(msg::LYRICS_CREDIT), tr(source)),
-                11.4,
-                muted(ui),
-            )
+        if back {
+            self.seek(self.pos() - 5.)
         }
-        let project = ui.painter().text(
-            pos2(x, y + 36.),
-            Align2::CENTER_CENTER,
-            "KiZplayer · GitHub",
-            face(11.5, false),
-            a,
-        );
-        if hit(ui, project.expand(3.)).clicked() {
-            self.ctx
-                .open_url(OpenUrl::new_tab("https://github.com/kitrochii/KiZplayer"))
+        if forward {
+            self.seek(self.pos() + 5.)
         }
-    }
-    fn cycle(&mut self) {
-        self.library.art = (self.library.art + 1) % ART.len();
-        self.dirty()
+        if exit {
+            self.focus = false;
+            self.narrow_cover = false;
+            self.solo = false;
+            self.studio = false;
+            ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false))
+        }
+        if open {
+            self.file_dialog()
+        }
+        if search {
+            self.go(Page::Search)
+        }
     }
 }

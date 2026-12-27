@@ -6,6 +6,7 @@ mod library;
 mod lyrics;
 mod playback;
 mod queue;
+pub(crate) mod search;
 mod session;
 
 use crate::lang::msg;
@@ -70,7 +71,7 @@ pub struct App {
     pub name: String,
     pub query: String,
     pub results: Vec<Track>,
-    pub searching: bool,
+    pub search_request: Option<search::Request>,
     pub focus_search: bool,
     pub queue: Vec<Track>,
     pub current: Track,
@@ -138,10 +139,10 @@ impl App {
             name: String::new(),
             query: String::new(),
             results: vec![],
-            searching: false,
+            search_request: None,
             focus_search: false,
             queue: vec![],
-            current: current.clone(),
+            current,
             replacement_seed: None,
             deck: Default::default(),
             busy: false,
@@ -178,9 +179,7 @@ impl App {
         if app.library.recordings.is_empty() {
             let keys: Vec<_> = app
                 .library
-                .liked
-                .iter()
-                .chain(app.library.lists.iter().flat_map(|l| &l.tracks))
+                .tracks()
                 .filter(|t| uses_resolver(&t.source))
                 .map(Track::key)
                 .collect();
@@ -244,7 +243,7 @@ impl App {
     pub fn update(&mut self) {
         self.poll_tab();
         if matches!(self.dialog, Some(Dialog::Replace(_))) {
-            self.deck.poll_preview(self.library.volume);
+            self.deck.poll_preview();
             if self.deck.preview_key().is_some() {
                 self.ctx.request_repaint_after(Duration::from_millis(80));
             }
@@ -267,7 +266,7 @@ impl App {
             self.toast = None
         }
         let playing = self.playing();
-        if playing || self.busy || self.searching {
+        if playing || self.busy {
             self.ctx
                 .request_repaint_after(Duration::from_millis(if self.tray.hidden {
                     250

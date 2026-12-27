@@ -2,6 +2,12 @@ use super::*;
 
 mod sound;
 
+fn choices(ui: &mut Ui, current: &mut usize, names: &[&str]) {
+    for (i, name) in names.iter().enumerate() {
+        ui.selectable_value(current, i, tr(name));
+    }
+}
+
 impl App {
     pub(super) fn studio_panel(&mut self, ui: &mut Ui, r: Rect) {
         let mut area = child(ui, r, "studio");
@@ -122,9 +128,7 @@ impl App {
         ui.separator();
         ui.heading(tr(msg::COVER));
         ui.horizontal_wrapped(|ui| {
-            for (i, name) in ART.iter().enumerate() {
-                ui.selectable_value(&mut self.library.art, i, tr(name));
-            }
+            choices(ui, &mut self.library.art, &ART);
         });
         ui.add(Slider::new(&mut self.library.density, 22..=94).text(tr(msg::GRID_WIDTH)));
         ui.horizontal_wrapped(|ui| {
@@ -141,25 +145,17 @@ impl App {
 
     fn lyrics_settings(&mut self, ui: &mut Ui) {
         ui.heading(tr(msg::LYRICS));
-        if ui
-            .checkbox(
-                &mut self.library.adaptive_lyrics,
-                tr(msg::MATCH_LYRICS_COLOR),
-            )
-            .changed()
-        {
+        if toggle(
+            ui,
+            &mut self.library.adaptive_lyrics,
+            msg::MATCH_LYRICS_COLOR,
+        ) {
             self.dirty();
         }
-        if ui
-            .checkbox(&mut self.library.hide_lyrics, tr(msg::HIDE_LYRICS))
-            .changed()
-        {
+        if toggle(ui, &mut self.library.hide_lyrics, msg::HIDE_LYRICS) {
             self.dirty();
         }
-        if ui
-            .checkbox(&mut self.library.auto_lyrics, tr(msg::AUTO_LYRICS))
-            .changed()
-        {
+        if toggle(ui, &mut self.library.auto_lyrics, msg::AUTO_LYRICS) {
             if !self.finder.pending
                 && (self.lyrics.missing() || self.lyrics.source == msg::LOOKING_FOR_LYRICS)
             {
@@ -168,20 +164,18 @@ impl App {
             self.dirty();
         }
         ui.horizontal_wrapped(|ui| {
-            for (i, s) in [msg::BY_LETTER, msg::BY_WORD, msg::WHOLE_LINE]
-                .iter()
-                .enumerate()
-            {
-                ui.selectable_value(&mut self.library.reveal, i, tr(s));
-            }
+            choices(
+                ui,
+                &mut self.library.reveal,
+                &[msg::BY_LETTER, msg::BY_WORD, msg::WHOLE_LINE],
+            );
         });
         ui.horizontal(|ui| {
-            for (i, s) in [msg::ALIGN_LEFT, msg::ALIGN_CENTER, msg::ALIGN_RIGHT]
-                .iter()
-                .enumerate()
-            {
-                ui.selectable_value(&mut self.library.align, i, tr(s));
-            }
+            choices(
+                ui,
+                &mut self.library.align,
+                &[msg::ALIGN_LEFT, msg::ALIGN_CENTER, msg::ALIGN_RIGHT],
+            );
         });
         ui.add(Slider::new(&mut self.library.scale, 0.8..=1.45).text(tr(msg::TEXT_SIZE)));
         ui.horizontal_wrapped(|ui| {
@@ -191,10 +185,7 @@ impl App {
             if ui.button(tr(msg::ALL_LYRICS)).clicked() {
                 self.dialog = Some(Dialog::Lyrics)
             }
-            if ui
-                .add_enabled(!self.finder.pending, Button::new(tr(msg::AUTO_SEARCH)))
-                .clicked()
-            {
+            if action_button(ui, msg::AUTO_SEARCH, !self.finder.pending) {
                 self.refresh_lyrics(true)
             }
         });

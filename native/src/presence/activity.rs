@@ -143,10 +143,8 @@ mod tests {
     fn payload_uses_public_cover_only_for_visible_online_tracks() {
         let public = "https://example.org/cover.jpg";
         let mut track = Track {
-            source: "yt".into(),
-            id: "8qFiG1SjtgI".into(),
             image: "original".into(),
-            ..Default::default()
+            ..Track::stub("yt", "8qFiG1SjtgI")
         };
         let mut playback = Playback::new(track.key(), true, false, 1., 90.);
         let data = playback.payload(&track, Some(public));
@@ -162,11 +160,9 @@ mod tests {
     #[test]
     fn discord_clock_and_private_files() {
         let mut t = Track {
-            source: "yt".into(),
-            id: "8qFiG1SjtgI".into(),
             artist: "greyrock".into(),
             title: "фобии".into(),
-            ..Default::default()
+            ..Track::stub("yt", "8qFiG1SjtgI")
         };
         let a = activity(&t, None, true, 53., 107., 100000);
         assert_eq!(a["assets"]["large_text"], "github.com/kitrochii/KiZplayer");

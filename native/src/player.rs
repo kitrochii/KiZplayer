@@ -8,11 +8,6 @@ use std::{
     time::Duration,
 };
 
-fn decode(path: &Path) -> Res<Decoder<BufReader<File>>> {
-    let file = File::open(path).map_err(|_| msg::FILE_MISSING)?;
-    Decoder::try_from(file).map_err(|_| msg::UNSUPPORTED_RECORDING.into())
-}
-
 struct Preview {
     key: String,
     sink: Sink,
@@ -30,7 +25,9 @@ pub struct Deck {
     pub spectrum: crate::spectrum::Spectrum,
 }
 impl Deck {
-    fn new_sink(&mut self) -> Res<Sink> {
+    fn prepare(&mut self, path: &Path, volume: f32) -> Res<(Decoder<BufReader<File>>, Sink)> {
+        let file = File::open(path).map_err(|_| msg::FILE_MISSING)?;
+        let decoder = Decoder::try_from(file).map_err(|_| msg::UNSUPPORTED_RECORDING)?;
         let stream = match &self.stream {
             Some(stream) => stream,
             None => {
@@ -40,7 +37,9 @@ impl Deck {
                 self.stream.insert(stream)
             }
         };
-        Ok(Sink::connect_new(stream.mixer()))
+        let sink = Sink::connect_new(stream.mixer());
+        sink.set_volume(volume);
+        Ok((decoder, sink))
     }
     pub fn preview_key(&self) -> Option<&str> {
         self.preview.as_ref().map(|p| p.key.as_str())
@@ -49,9 +48,7 @@ impl Deck {
         self.opened.as_deref()
     }
     pub fn preview(&mut self, key: String, path: &Path, volume: f32) -> Res<()> {
-        let decoder = decode(path)?;
-        let sink = self.new_sink()?;
-        sink.set_volume(volume);
+        let (decoder, sink) = self.prepare(path, volume)?;
         self.begin_preview(key, sink)
             .append(decoder.take_duration(Duration::from_secs(15)));
         Ok(())
@@ -76,12 +73,20 @@ impl Deck {
             })
             .sink
     }
-    pub fn poll_preview(&mut self, volume: f32) {
+    pub fn set_volume(&mut self, volume: f32) {
+        if let Some(tab) = &mut self.tab {
+            tab.volume(volume);
+        }
+        if let Some(sink) = &self.sink {
+            sink.set_volume(volume);
+        }
         if let Some(preview) = &self.preview {
             preview.sink.set_volume(volume);
-            if preview.sink.empty() {
-                self.end_preview();
-            }
+        }
+    }
+    pub fn poll_preview(&mut self) {
+        if self.preview.as_ref().is_some_and(|p| p.sink.empty()) {
+            self.end_preview();
         }
     }
     pub fn end_preview(&mut self) {
@@ -92,13 +97,11 @@ impl Deck {
         }
     }
     pub fn open(&mut self, path: &Path, volume: f32, resume: f64) -> Res<()> {
-        let decoder = decode(path)?;
-        let sink = self.new_sink()?;
+        let (decoder, sink) = self.prepare(path, volume)?;
         self.preview = None;
         if let Some(time) = decoder.total_duration() {
             self.duration = time.as_secs_f64()
         }
-        sink.set_volume(volume);
         let seek = Duration::try_from_secs_f64(resume)
             .ok()
             .filter(|_| resume > 0. && resume < self.duration);
@@ -151,7 +154,12 @@ fn preview_only_resumes_previously_playing_sink() {
             assert_eq!(deck.preview_key(), Some(key));
             assert!(deck.sink.as_ref().unwrap().is_paused());
         }
-        deck.poll_preview(0.);
+        for volume in [0., 0.75] {
+            deck.set_volume(volume);
+            assert_eq!(deck.sink.as_ref().unwrap().volume(), volume);
+            assert_eq!(deck.preview.as_ref().unwrap().sink.volume(), volume);
+        }
+        deck.poll_preview();
         assert!(deck.preview_key().is_none());
         assert_eq!(deck.opened_path(), Some(Path::new("main.wav")));
         assert_eq!(deck.sink.as_ref().unwrap().is_paused(), !resume);
