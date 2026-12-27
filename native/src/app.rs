@@ -1,6 +1,11 @@
 mod artwork;
+mod cache;
+use cache::CacheJob;
+mod queue;
+mod session;
 use crate::{catalog, catalog::*, player::*};
 use eframe::egui::{self, Context, TextureHandle};
+use queue::{ShuffleHistory, Upcoming};
 use std::{
     cell::OnceCell,
     collections::HashSet,
@@ -18,21 +23,6 @@ pub enum Page {
     Files,
     List(usize),
     Queue,
-}
-#[derive(serde::Serialize, serde::Deserialize)]
-struct LocalSession {
-    page: Page,
-    solo: bool,
-    studio: bool,
-    query: String,
-    results: Vec<Track>,
-    queue: Vec<Track>,
-    cursor: Option<usize>,
-    shuffled: HashSet<usize>,
-    #[serde(default)]
-    history: ShuffleHistory,
-    current: Track,
-    position: f64,
 }
 pub enum Dialog {
     Accounts,
@@ -100,7 +90,7 @@ pub struct App {
     pub deck: Deck,
     pub busy: bool,
     pub cursor: Option<usize>,
-    pub shuffled: HashSet<usize>,
+    shuffled: HashSet<usize>,
     history: ShuffleHistory,
     pub lyrics: Lyrics,
     pub finder: LyricFinder,
@@ -191,40 +181,7 @@ impl App {
             words_id: 0,
             pending_save: None,
         };
-        if let Some(session) = std::fs::read(data().join("session.json"))
-            .ok()
-            .and_then(|b| serde_json::from_slice::<LocalSession>(&b).ok())
-        {
-            app.page = match session.page {
-                Page::List(n) if n >= app.library.lists.len() => Page::Liked,
-                page => page,
-            };
-            app.studio = session.studio;
-            app.solo = session.solo;
-            app.query = session.query;
-            app.results = session.results;
-            app.queue = session.queue;
-            app.cursor = session.cursor.filter(|&i| i < app.queue.len());
-            app.history = session.history;
-            app.history.back.retain(|&i| i < app.queue.len());
-            app.history.forward.retain(|&i| i < app.queue.len());
-            app.shuffled = session
-                .shuffled
-                .into_iter()
-                .filter(|&i| i < app.queue.len())
-                .collect();
-            app.current = app
-                .cursor
-                .and_then(|i| app.queue.get(i))
-                .map(|raw| app.library.selected(raw).clone())
-                .unwrap_or_else(|| session.current.clone());
-            if app.current.same(&session.current) {
-                app.current = session.current;
-                app.resume = session.position.clamp(0., app.current.duration as f64);
-            }
-        } else {
-            app.queue = app.tracks().to_vec();
-        }
+        app.restore_session();
         let current = app.current.clone();
         if app.library.recordings.is_empty() {
             let keys: Vec<_> = app
@@ -244,28 +201,6 @@ impl App {
         app.request_cover(&current);
         app.load_lyrics();
         app
-    }
-    pub fn save_session(&self) {
-        let state = LocalSession {
-            page: self.page,
-            solo: self.solo,
-            studio: self.studio,
-            query: self.query.clone(),
-            results: self.results.clone(),
-            queue: self.queue.clone(),
-            cursor: self.cursor,
-            shuffled: self.shuffled.clone(),
-            history: self.history.clone(),
-            current: self.current.clone(),
-            position: self.pos(),
-        };
-        let folder = data();
-        let temp = folder.join(format!("session-{}.tmp", std::process::id()));
-        if let Ok(bytes) = serde_json::to_vec(&state) {
-            if std::fs::write(&temp, bytes).is_ok() {
-                let _ = std::fs::rename(temp, folder.join("session.json"));
-            }
-        }
     }
     fn job(&self, f: impl FnOnce() -> Event + Send + 'static) {
         let tx = self.tx.clone();
@@ -455,7 +390,7 @@ impl App {
             self.current.key().hash(&mut h);
             h.finish()
         }));
-        if std::fs::write(&path, &choice.text).is_err() {
+        if crate::storage::bytes(&path, &choice.text).is_err() {
             self.finder.status = "Ошибка кэша".into();
             return;
         }
@@ -482,13 +417,21 @@ impl App {
         }
         let t = self.current.clone();
         let custom = self.library.custom_text.get(&t.key()).cloned();
+        let mode = if refresh {
+            LyricLookup::Refresh
+        } else if !self.library.auto_lyrics || (self.busy && t.source == "file" && t.duration == 0)
+        {
+            LyricLookup::Offline
+        } else {
+            LyricLookup::Automatic
+        };
         self.job(move || {
             Event::Words(
                 id,
                 refresh,
                 match custom.filter(|p| !refresh && p.is_file()) {
                     Some(p) => Lyrics::file(&p),
-                    None => catalog::lyrics(&t, refresh),
+                    None => catalog::lyrics(&t, mode),
                 },
             )
         });
@@ -528,54 +471,6 @@ impl App {
             self.files(paths)
         }
     }
-    pub fn reset_shuffle(&mut self) {
-        self.history = Default::default();
-        self.shuffled.clear();
-        self.upcoming = None;
-    }
-    pub fn select_row(&mut self, index: usize) {
-        let same_queue = self.library.shuffle
-            && (self.page == Page::Queue
-                || self.queue.len() == self.tracks().len()
-                    && self.queue.iter().zip(self.tracks()).all(|(a, b)| a.same(b)));
-        if same_queue {
-            if self.cursor != Some(index) {
-                self.history.forward.clear();
-                self.history
-                    .visit(self.cursor, 1, !self.busy && self.error.is_empty());
-                self.shuffled.extend(self.cursor);
-                self.shuffled.remove(&index);
-                self.upcoming = None;
-            }
-        } else {
-            self.reset_shuffle();
-        }
-        if self.page != Page::Queue {
-            self.queue = self.tracks().to_vec();
-        }
-        self.cursor = Some(index);
-    }
-    pub fn shuffle_play(&mut self) {
-        if let Some(index) = next_index(
-            self.tracks().len(),
-            None,
-            1,
-            true,
-            Some(&mut HashSet::new()),
-        ) {
-            self.library.shuffle = true;
-            self.reset_shuffle();
-            self.cursor = None;
-            if self.library.repeat == Repeat::One {
-                self.library.repeat = Repeat::Off;
-            }
-            self.select_row(index);
-            self.start(self.queue[index].clone());
-            self.dirty();
-        } else {
-            self.notify("Список пуст")
-        }
-    }
     fn play(&mut self, t: Track, queue: Vec<Track>) {
         self.cursor = queue.iter().position(|item| item.same(&t));
         self.queue = queue;
@@ -605,60 +500,15 @@ impl App {
         self.load_lyrics();
         let quality = self.library.quality;
         let recording = self.library.recording(&t);
-        let prepared = self.upcoming.take().filter(|p| {
-            p.track.same(&t) && p.settings == PreloadSettings::new(&self.library, &recording)
-        });
+        let prepared = self.take_preload(&t, &recording);
         self.job(move || {
             let result = prepared
-                .and_then(|p| p.job.join().ok()?.ok())
+                .and_then(|job| job.join().ok()?.ok())
                 .filter(|path| path.metadata().is_ok_and(|m| m.is_file() && m.len() > 0))
                 .map(Ok)
                 .unwrap_or_else(|| catalog::download(&t, quality, &recording));
             Event::Audio(id, result)
         })
-    }
-    fn prepare_next(&mut self) {
-        if self.upcoming.is_some()
-            || !matches!(self.current.source.as_str(), "sp" | "yt" | "sc" | "bc")
-            || self.queue.len() < 2
-            || self.library.repeat == Repeat::One
-            || self.cache.is_some()
-            || !self.playing()
-            || self.pos() < 2.
-        {
-            return;
-        }
-        let Some(cursor) = self.cursor else { return };
-        let mut seen = self.shuffled.clone();
-        let replay = self
-            .library
-            .shuffle
-            .then(|| self.history.forward.last().copied())
-            .flatten();
-        let Some(index) = replay.or_else(|| {
-            next_index(
-                self.queue.len(),
-                Some(cursor),
-                1,
-                self.library.repeat == Repeat::All,
-                self.library.shuffle.then_some(&mut seen),
-            )
-        }) else {
-            return;
-        };
-        let track = self.library.selected(&self.queue[index]).clone();
-        if !matches!(track.source.as_str(), "sp" | "yt" | "sc" | "bc") {
-            return;
-        }
-        let quality = self.library.quality;
-        let next = track.clone();
-        let recording = self.library.recording(&next);
-        self.upcoming = Some(Upcoming {
-            index,
-            track,
-            settings: PreloadSettings::new(&self.library, &recording),
-            job: thread::spawn(move || catalog::download(&next, quality, &recording)),
-        });
     }
     pub fn playing(&self) -> bool {
         if let Some(tab) = &self.deck.tab {
@@ -726,61 +576,6 @@ impl App {
             self.presence.invalidate();
         }
     }
-    pub fn step(&mut self, by: isize) {
-        self.advance(by, false)
-    }
-    fn advance(&mut self, by: isize, automatic: bool) {
-        self.advance_from(by, automatic, self.error.is_empty() && !self.busy)
-    }
-    fn advance_from(&mut self, by: isize, automatic: bool, played: bool) {
-        if automatic && self.library.repeat == Repeat::One {
-            self.start_exact(self.current.clone());
-            return;
-        }
-        let cursor = self
-            .cursor
-            .or_else(|| self.queue.iter().position(|t| t.same(&self.current)));
-        let random = self.library.shuffle;
-        let visited = if random {
-            self.history.visit(cursor, by, played)
-        } else {
-            None
-        };
-        let shuffle = (random && by > 0).then_some(&mut self.shuffled);
-        if let Some(index) = visited.or_else(|| {
-            next_index(
-                self.queue.len(),
-                cursor,
-                by,
-                !automatic || self.library.repeat == Repeat::All,
-                shuffle,
-            )
-        }) {
-            let index = self
-                .upcoming
-                .as_ref()
-                .filter(|p| {
-                    visited.is_none()
-                        && by == 1
-                        && self.library.shuffle
-                        && !self.shuffled.contains(&p.index)
-                        && self
-                            .queue
-                            .get(p.index)
-                            .is_some_and(|t| self.library.selected(t).same(&p.track))
-                })
-                .map_or(index, |p| p.index);
-            self.cursor = Some(index);
-            let skipped = self.skipped;
-            self.start(self.queue[index].clone());
-            self.automatic = automatic;
-            if automatic {
-                self.skipped = skipped;
-            }
-        } else {
-            self.shuffled.clear()
-        }
-    }
     pub fn volume(&mut self, v: f32) {
         if v <= 0. && self.library.volume > 0. {
             self.stored_volume = self.library.volume;
@@ -793,51 +588,6 @@ impl App {
             s.set_volume(self.library.volume)
         }
         self.dirty()
-    }
-    pub fn cache_tracks(&mut self, tracks: Vec<Track>) {
-        if self.cache.is_some() || tracks.is_empty() {
-            return;
-        }
-        self.cache = Some(CacheJob {
-            total: tracks.len(),
-            pending: tracks
-                .iter()
-                .map(|t| self.library.selected(t).clone())
-                .collect(),
-            failed: vec![],
-            quality: self.library.quality,
-            cancel: false,
-            finished: false,
-        });
-        self.cache_next();
-    }
-    fn cache_next(&mut self) {
-        let Some(job) = &mut self.cache else { return };
-        if !job.cancel {
-            if let Some(t) = job.pending.pop_front() {
-                let quality = job.quality;
-                let recording = self.library.recording(&t);
-                self.job(move || {
-                    let result = catalog::download(&t, quality, &recording);
-                    Event::Cached(t, result)
-                });
-                return;
-            }
-        }
-        if !job.failed.is_empty() {
-            job.finished = true;
-            if self.dialog.is_none() {
-                self.dialog = Some(Dialog::CacheReport)
-            }
-            return;
-        }
-        let msg = if job.cancel {
-            "Кэширование остановлено"
-        } else {
-            "Плейлист в кэше"
-        };
-        self.cache = None;
-        self.notify(msg)
     }
     pub fn browser_play(&mut self) -> bool {
         let Some(url) = crate::browser::target(&self.current) else {
@@ -983,17 +733,7 @@ impl App {
                     self.checking = false;
                     self.report = result.unwrap_or_else(|e| vec![("Python".into(), e)]);
                 }
-                Event::Cached(t, result) => {
-                    if let Ok(path) = &result {
-                        if self.library.remember_audio(&t, path) {
-                            self.dirty();
-                        }
-                    }
-                    if let (Some(job), Err(reason)) = (&mut self.cache, result) {
-                        job.failed.push((t, reason))
-                    }
-                    self.cache_next()
-                }
+                Event::Cached(track, result) => self.cache_result(track, result),
                 Event::EarlyResults(id, rows) if id == self.search_id && self.searching => {
                     self.results = rows;
                 }
@@ -1037,7 +777,11 @@ impl App {
                                     .abs_diff(self.deck.duration.round() as u64)
                                     > 3);
                             self.current.duration = self.deck.duration.round() as u64;
-                            if need_duration && self.current.duration > 0 && !self.finder.pending {
+                            if need_duration
+                                && (self.current.duration > 0 || self.current.source == "file")
+                                && !self.finder.pending
+                                && self.library.auto_lyrics
+                            {
                                 self.refresh_lyrics(false);
                             }
                             if self.current.source == "file" {
@@ -1233,50 +977,6 @@ fn append_files_keeps_order_and_can_replay_an_existing_file() {
     assert!(append_files(&mut files, &input[..1]).is_none());
 }
 
-#[derive(PartialEq, Debug)]
-struct PreloadSettings {
-    quality: u8,
-    recording: String,
-    proxy: u16,
-    direct: bool,
-    fallback: bool,
-}
-impl PreloadSettings {
-    fn new(l: &Library, recording: &str) -> Self {
-        Self {
-            quality: l.quality,
-            recording: recording.into(),
-            proxy: l.proxy_port,
-            direct: l.direct,
-            fallback: l.fallback,
-        }
-    }
-}
-struct Upcoming {
-    index: usize,
-    track: Track,
-    settings: PreloadSettings,
-    job: thread::JoinHandle<Res<PathBuf>>,
-}
-#[test]
-fn preload_identity_includes_recording_and_network() {
-    let mut l = Library::default();
-    let first = PreloadSettings::new(&l, "sc:1");
-    assert_ne!(first, PreloadSettings::new(&l, "sc:2"));
-    l.direct = true;
-    assert_ne!(first, PreloadSettings::new(&l, "sc:1"));
-    l.direct = false;
-    l.proxy_port = 8080;
-    assert_ne!(first, PreloadSettings::new(&l, "sc:1"));
-}
-pub struct CacheJob {
-    pub finished: bool,
-    pub total: usize,
-    pub pending: std::collections::VecDeque<Track>,
-    pub failed: Vec<(Track, String)>,
-    quality: u8,
-    pub cancel: bool,
-}
 impl Drop for App {
     fn drop(&mut self) {
         self.save_session();
@@ -1288,111 +988,4 @@ impl Drop for App {
             }
         }
     }
-}
-
-#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
-struct ShuffleHistory {
-    back: Vec<usize>,
-    forward: Vec<usize>,
-}
-
-impl ShuffleHistory {
-    fn visit(&mut self, current: Option<usize>, by: isize, played: bool) -> Option<usize> {
-        let (from, to) = if by < 0 {
-            (&mut self.back, &mut self.forward)
-        } else {
-            (&mut self.forward, &mut self.back)
-        };
-        // A stopped queue may still have the final row at the top of history.
-        if current.is_some() && from.last().copied() == current {
-            from.pop();
-        }
-        let previous = from.pop();
-        if let Some(i) = current.filter(|_| played) {
-            if to.last() != Some(&i) {
-                if to.len() >= 512 {
-                    to.remove(0);
-                }
-                to.push(i);
-            }
-        }
-        previous
-    }
-}
-
-#[test]
-fn shuffle_retraces_played_rows_in_both_directions() {
-    let mut history = ShuffleHistory::default();
-    assert_eq!(history.visit(Some(3), 1, true), None);
-    assert_eq!(history.visit(Some(8), 1, false), None);
-    assert_eq!(history.visit(Some(5), 1, true), None);
-    assert_eq!(history.visit(Some(1), -1, true), Some(5));
-    let mut history: ShuffleHistory =
-        serde_json::from_slice(&serde_json::to_vec(&history).unwrap()).unwrap();
-    assert_eq!(history.visit(Some(5), -1, true), Some(3));
-    assert_eq!(history.visit(Some(3), 1, true), Some(5));
-    assert_eq!(history.visit(Some(5), 1, true), Some(1));
-    assert_eq!(history.visit(Some(1), 1, true), None);
-    assert_eq!(history.visit(Some(1), -1, true), Some(5));
-    assert_eq!(
-        next_index(6, Some(3), -1, true, Some(&mut HashSet::new())),
-        Some(2)
-    );
-}
-
-fn next_index(
-    n: usize,
-    current: Option<usize>,
-    by: isize,
-    wrap: bool,
-    shuffled: Option<&mut HashSet<usize>>,
-) -> Option<usize> {
-    if n == 0 {
-        return None;
-    }
-    if let Some(seen) = shuffled.filter(|_| by > 0) {
-        if let Some(i) = current {
-            seen.insert(i);
-        }
-        if seen.len() >= n {
-            if !wrap {
-                return None;
-            }
-            seen.clear();
-            if n > 1 {
-                if let Some(i) = current {
-                    seen.insert(i);
-                }
-            }
-        }
-        // Windows clock ticks can all be multiples of the playlist length.
-        use std::hash::{BuildHasher, RandomState};
-        let seed = RandomState::new().hash_one(n) as usize;
-        return (0..n)
-            .filter(|i| !seen.contains(i))
-            .nth(seed % (n - seen.len()));
-    }
-    let target = current
-        .map(|i| i as isize)
-        .unwrap_or(if by < 0 { 0 } else { -1 })
-        + by;
-    if !wrap && target >= n as isize {
-        return None;
-    }
-    Some(target.rem_euclid(n as isize) as usize)
-}
-#[test]
-fn playlist_boundaries() {
-    assert_eq!(next_index(2, Some(1), 1, false, None), None);
-    assert_eq!(next_index(2, Some(1), 1, true, None), Some(0));
-    let mut seen = HashSet::new();
-    let mut i = Some(0);
-    for _ in 1..5 {
-        i = next_index(5, i, 1, false, Some(&mut seen));
-        assert!(!seen.contains(&i.unwrap()));
-    }
-    assert_eq!(next_index(5, i, 1, false, Some(&mut seen)), None);
-    assert_ne!(next_index(5, i, 1, true, Some(&mut seen)), i);
-    let old: Library = serde_json::from_str(r#"{"repeat":true}"#).unwrap();
-    assert_eq!(old.repeat, Repeat::One);
 }

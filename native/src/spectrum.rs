@@ -29,7 +29,7 @@ impl<S: Source> Iterator for Tap<S> {
     type Item = f32;
     fn next(&mut self) -> Option<f32> {
         let sample = self.inner.next()?;
-        if self.channel == 0 && self.index % 256 == 0 {
+        if self.channel == 0 && self.index.is_multiple_of(256) {
             self.eq.update()
         }
         let sample = self.eq.process(self.channel, sample);

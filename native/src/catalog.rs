@@ -3,7 +3,7 @@ mod lyrics;
 mod runtime;
 
 pub use artwork::{cover, public_artwork, warm_art};
-pub use lyrics::{lyric_search, lyrics, LyricChoice, Lyrics};
+pub use lyrics::{lyric_search, lyrics, LyricChoice, LyricLookup, Lyrics};
 pub use runtime::{data, encoder, music_command, python, root};
 
 use serde::{Deserialize, Serialize};
@@ -243,6 +243,7 @@ pub struct Library {
     pub cover_share: f32,
     pub captions: bool,
     pub hide_lyrics: bool,
+    pub auto_lyrics: bool,
     pub adaptive_export: bool,
     pub discord: bool,
     pub discord_id: String,
@@ -288,6 +289,7 @@ impl Default for Library {
             cover_share: 0.,
             captions: true,
             hide_lyrics: false,
+            auto_lyrics: true,
             adaptive_export: false,
             animations: true,
             discord: false,
@@ -384,9 +386,7 @@ impl Library {
             .unwrap_or_default()
     }
     pub fn save(&self) -> std::io::Result<()> {
-        let tmp = data().join("native.tmp");
-        fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
-        fs::rename(tmp, data().join("native.json"))
+        crate::storage::pretty_json(&data().join("native.json"), self)
     }
 }
 
@@ -804,7 +804,7 @@ fn download_once(t: &Track, quality: u8, recording: &str) -> Res<PathBuf> {
         };
         if file.file_stem().and_then(|s| s.to_str()) != Some(expected.as_str()) {
             if let Some(name) = file.file_name().and_then(|n| n.to_str()) {
-                let _ = fs::write(t.alt_file(), name);
+                let _ = crate::storage::bytes(&t.alt_file(), name);
             }
         }
         return Ok(file);

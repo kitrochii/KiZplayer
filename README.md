@@ -48,13 +48,15 @@ If a source stalls or denies access, KiZplayer checks other recordings against t
 - **Replace a track:** click the spectrum or right-click a row in a playlist, favorites or the queue. KiZplayer saves the choice immediately for that original online ID everywhere. Picking another version updates the same choice. Right-click a replaced row and choose **Restore original** to undo it.
 - **Search:** keyword searches request up to 200 SoundCloud tracks and 100 YouTube Music songs. Combined search keeps the first strong hit in place while other catalogs load. The result count appears under the search bar.
 - In **Playlists**, click the magnifying glass or press `Ctrl+Shift+F` to filter a playlist, favorites, files or the queue. Enter title and artist words in any order. The filter works offline and matches both original and replacement tracks. Playing a match queues the full list. Press `Esc` or click × to close the filter.
-- **Build a library:** click a heart to add a favorite, or right-click for playlist and queue actions. **Playlists → Import from link** supports public Spotify, SoundCloud, YouTube Music, Yandex Music and VK Music playlists. Open Spotify CSV or JSON exports and local M3U or M3U8 playlists offline without launching Python. [Import guide](docs/services.md#importing-playlists)
+- **Build a library:** click a heart to add a favorite, or right-click for playlist and queue actions. **Playlists → Import** supports public Spotify, SoundCloud, YouTube Music, Yandex Music and VK Music playlists. Drop a Spotify CSV or JSON export or a local M3U or M3U8 playlist into the window to preview it offline. [Import guide](docs/services.md#importing-playlists)
 - **Listen offline:** choose **Cache all** to download available recordings in the background. Click again to stop after the current track. Retry only failed downloads from the report. Local files stay in place; preview services cache previews only.
 - **Queue:** the next song preloads during playback. If a track fails to start and you leave the player idle for 30 seconds, it can advance to the next song. Pausing, cancelling a download or repeating one song disables the timer. The player skips at most two unavailable tracks in a row.
 
 ## Studio and controls
 
 **EQ presets.** Choose Flat, Bass boost, Vocals, Speech, Rock, Electronic, Acoustic, Night or `kitrochii preset` (+2, −1, 0, +1, +1 dB). Use **Save as…** to store your settings locally. Enter an existing name to overwrite it.
+
+**Lyrics → Look up lyrics online automatically.** Turn this off to use only saved lyrics and cached results when changing tracks. Manual search stays available. For local audio, the player checks for a matching UTF-8 LRC, then TXT file (up to 2 MB).
 
 **Lyrics → Match lyrics to cover art.** The player adjusts the cover hue for readability. With full video color matching off, this option also tints just the lyrics in MP4 exports.
 

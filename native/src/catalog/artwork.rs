@@ -2,18 +2,135 @@ use super::{adapter_request, data, get, music_command, root, val, Track};
 use serde_json::Value;
 use std::{fs, io::Read, path::PathBuf, time::Duration};
 
-fn artwork_bytes(url: &str) -> Option<Vec<u8>> {
+const MAX_IMAGE_BYTES: u64 = 6_000_000;
+
+fn read_image(reader: impl Read) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
-    get(url)
-        .timeout(Duration::from_secs(8))
-        .call()
-        .ok()?
-        .into_reader()
-        .take(6_000_000)
+    reader
+        .take(MAX_IMAGE_BYTES + 1)
         .read_to_end(&mut bytes)
         .ok()?;
+    if bytes.len() as u64 > MAX_IMAGE_BYTES {
+        return None;
+    }
     image::guess_format(&bytes).ok()?;
     Some(bytes)
+}
+
+fn artwork_bytes(url: &str) -> Option<Vec<u8>> {
+    read_image(
+        get(url)
+            .timeout(Duration::from_secs(8))
+            .call()
+            .ok()?
+            .into_reader(),
+    )
+}
+
+fn soundcloud_image(t: &Track) -> Option<String> {
+    if !(1..=20).contains(&t.id.len()) || !t.id.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let (host, path) = t.image.strip_prefix("https://")?.split_once('/')?;
+    let sub = host.strip_suffix(".sndcdn.com")?.strip_prefix(['i', 'a'])?;
+    if sub.is_empty()
+        || !sub.bytes().all(|b| b.is_ascii_digit())
+        || path.contains("images/default_avatar")
+        || path.is_empty()
+        || !path
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.%/".contains(&b))
+    {
+        return None;
+    }
+    let (stem, ext) = path.rsplit_once('.')?;
+    let stem = match stem.rsplit_once('-') {
+        Some((base, "large" | "small" | "badge" | "crop" | "t300x300")) => {
+            format!("{base}-t500x500")
+        }
+        _ => stem.to_owned(),
+    };
+    Some(format!("https://{host}/{stem}.{ext}"))
+}
+
+fn system_proxy() -> bool {
+    if std::env::vars_os().any(|(key, value)| {
+        !value.is_empty()
+            && ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"]
+                .iter()
+                .any(|name| key.eq_ignore_ascii_case(name))
+    }) {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        let Ok(settings) = windows_registry::CURRENT_USER
+            .open(r"Software\Microsoft\Windows\CurrentVersion\Internet Settings")
+        else {
+            return true;
+        };
+        settings.get_u32("ProxyEnable").unwrap_or(0) != 0
+            || settings
+                .get_string("AutoConfigURL")
+                .is_ok_and(|v| !v.is_empty())
+    }
+    #[cfg(not(windows))]
+    false
+}
+
+fn direct_artwork(t: &Track) -> Option<(Vec<u8>, String)> {
+    use std::sync::{atomic::Ordering, LazyLock};
+    static CLIENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
+        ureq::AgentBuilder::new()
+            .try_proxy_from_env(false)
+            .redirects(0)
+            .timeout_connect(Duration::from_secs(3))
+            .timeout(Duration::from_secs(6))
+            .build()
+    });
+    let url = soundcloud_image(t)?;
+    if !super::DIRECT.load(Ordering::Relaxed)
+        && (super::PROXY.load(Ordering::Relaxed) != 0 || system_proxy())
+    {
+        return None;
+    }
+    let response = CLIENT.get(&url).call().ok()?;
+    if response.status() != 200 || !response.content_type().starts_with("image/") {
+        return None;
+    }
+    Some((read_image(response.into_reader())?, url))
+}
+
+fn recovered_artwork(t: &Track) -> Option<(Vec<u8>, String)> {
+    let out = music_command()
+        .args(["-B", "-X", "utf8"])
+        .arg(root().join("native/youtube.py"))
+        .args(["sc-cover", &t.id, &t.image, &t.url])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    parse_recovery(out.stdout)
+}
+
+fn parse_recovery(mut packet: Vec<u8>) -> Option<(Vec<u8>, String)> {
+    #[derive(serde::Deserialize)]
+    struct Header {
+        url: String,
+        size: usize,
+    }
+    let split = packet.iter().position(|&b| b == b'\n')?;
+    let header: Header = serde_json::from_slice(&packet[..split]).ok()?;
+    if !header.url.starts_with("https://")
+        || header.size == 0
+        || header.size as u64 > MAX_IMAGE_BYTES
+        || packet.len() - split - 1 != header.size
+    {
+        return None;
+    }
+    packet.drain(..=split);
+    Some((packet, header.url))
 }
 
 fn spotify_art(url: &str) -> Option<String> {
@@ -127,7 +244,6 @@ fn artwork_link(t: &Track) -> PathBuf {
     data().join(format!("art-{}-{}.txt", t.source, t.safe_id()))
 }
 
-// Recover the public URL for older image caches without publishing local artwork.
 pub fn public_artwork(t: &Track) -> Option<String> {
     if !matches!(t.source.as_str(), "sp" | "sc") {
         return None;
@@ -139,7 +255,7 @@ pub fn public_artwork(t: &Track) -> Option<String> {
         }
     }
     let url = if t.source == "sc" {
-        if t.image.starts_with("https://i1.sndcdn.com/artworks-") {
+        if soundcloud_image(t).is_some() {
             return Some(t.image.clone());
         }
         val(&adapter_request(&["sc-cover-url", &t.id, &t.image, &t.url]).ok()?)
@@ -152,7 +268,7 @@ pub fn public_artwork(t: &Track) -> Option<String> {
     if !url.starts_with("https://") {
         return None;
     }
-    let _ = fs::write(path, &url);
+    let _ = crate::storage::bytes(&path, &url);
     Some(url)
 }
 
@@ -167,7 +283,7 @@ fn spotify_cover(t: &Track) -> Option<Vec<u8>> {
     let url = spotify_url(t);
     let load = |u: String| {
         let bytes = artwork_bytes(&u)?;
-        let _ = fs::write(artwork_link(t), u);
+        let _ = crate::storage::bytes(&artwork_link(t), u);
         Some(bytes)
     };
     let hd = spotify_art(&url)
@@ -175,11 +291,7 @@ fn spotify_cover(t: &Track) -> Option<Vec<u8>> {
         .and_then(load)
         .or_else(|| album_art(t).and_then(load));
     if let Some(bytes) = hd {
-        let tmp = path.with_extension(format!("{:?}.tmp", std::thread::current().id()));
-        if fs::write(&tmp, &bytes).is_ok() {
-            let _ = fs::rename(&tmp, path);
-        }
-        let _ = fs::remove_file(tmp);
+        let _ = crate::storage::bytes(&path, &bytes);
         return Some(bytes);
     }
     // Never let a cached thumbnail prevent a later high-resolution retry.
@@ -206,32 +318,10 @@ pub fn cover(t: &Track, custom: Option<PathBuf>) -> Option<image::RgbaImage> {
         if let Some(img) = fs::read(&path).ok().and_then(decode_cover) {
             return Some(img);
         }
-        // Use the same proxy, native trust store and runtime as catalog search.
-        let out = music_command()
-            .args(["-B", "-X", "utf8"])
-            .arg(root().join("native/youtube.py"))
-            .args(["sc-cover", &t.id, &t.image, &t.url])
-            .output()
-            .ok()?;
-        if !out.status.success() {
-            return None;
-        }
-        let img = decode_cover(&out.stdout)?;
-        if let Some(url) = String::from_utf8_lossy(&out.stderr)
-            .lines()
-            .find_map(|line| line.strip_prefix("artwork:https://"))
-        {
-            let _ = fs::write(artwork_link(t), format!("https://{url}"));
-        }
-        let tmp = path.with_extension(format!(
-            "{}-{:?}.tmp",
-            std::process::id(),
-            std::thread::current().id()
-        ));
-        if fs::write(&tmp, out.stdout).is_ok() {
-            let _ = fs::rename(&tmp, path);
-        }
-        let _ = fs::remove_file(tmp);
+        let (bytes, url) = direct_artwork(t).or_else(|| recovered_artwork(t))?;
+        let img = decode_cover(&bytes)?;
+        let _ = crate::storage::bytes(&path, &bytes);
+        let _ = crate::storage::bytes(&artwork_link(t), url);
         return Some(img);
     } else if t.image.starts_with("https://") {
         let path = data().join(format!(
@@ -245,13 +335,13 @@ pub fn cover(t: &Track, custom: Option<PathBuf>) -> Option<image::RgbaImage> {
             },
             t.safe_id()
         ));
-        if let Ok(bytes) = fs::read(&path) {
-            bytes
-        } else {
-            let bytes = artwork_bytes(&t.image)?;
-            let _ = fs::write(path, &bytes);
-            bytes
+        if let Some(img) = fs::read(&path).ok().and_then(decode_cover) {
+            return Some(img);
         }
+        let bytes = artwork_bytes(&t.image)?;
+        let img = decode_cover(&bytes)?;
+        let _ = crate::storage::bytes(&path, &bytes);
+        return Some(img);
     } else if t.source == "file" && !t.image.is_empty() {
         fs::read(&t.image).ok()?
     } else {
@@ -274,4 +364,57 @@ fn decode_cover(bytes: impl AsRef<[u8]>) -> Option<image::RgbaImage> {
             .resize_to_fill(side, side, image::imageops::FilterType::Lanczos3)
             .into_rgba8(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_known_soundcloud_cdn_hosts_get_the_fast_path() {
+        let mut t = Track {
+            id: "42".into(),
+            image: "https://i1.sndcdn.com/artworks-name-large.jpg".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            soundcloud_image(&t).as_deref(),
+            Some("https://i1.sndcdn.com/artworks-name-t500x500.jpg")
+        );
+        for url in [
+            "https://i1.sndcdn.com.bad/art.jpg",
+            "https://i1.sndcdn.com@other/art.jpg",
+            "https://a.sndcdn.com/art.jpg",
+            "https://i1.sndcdn.com/images/default_avatar.jpg",
+            "http://i1.sndcdn.com/art.jpg",
+            "https://i1.sndcdn.com/art.jpg?token=1",
+        ] {
+            t.image = url.into();
+            assert!(soundcloud_image(&t).is_none());
+        }
+        t.image = "https://a1.sndcdn.com/art.jpg".into();
+        assert_eq!(soundcloud_image(&t).as_ref(), Some(&t.image));
+        t.id = "42/".into();
+        assert!(soundcloud_image(&t).is_none());
+    }
+
+    #[test]
+    fn recovered_image_keeps_binary_newlines_and_checks_length() {
+        let header = br#"{"url":"https://i1.sndcdn.com/art.jpg","size":3}"#;
+        let mut packet = header.to_vec();
+        packet.extend_from_slice(b"\n\xff\n\0");
+        let (bytes, url) = parse_recovery(packet.clone()).unwrap();
+        assert_eq!(url, "https://i1.sndcdn.com/art.jpg");
+        assert_eq!(bytes, b"\xff\n\0");
+        packet.pop();
+        assert!(parse_recovery(packet).is_none());
+        assert!(parse_recovery(b"{}\n".to_vec()).is_none());
+    }
+
+    #[test]
+    fn oversized_artwork_is_rejected_instead_of_truncated() {
+        let png = b"\x89PNG\r\n\x1a\n";
+        let reader = (&png[..]).chain(std::io::repeat(0));
+        assert!(read_image(reader).is_none());
+        assert!(read_image(&b"not an image"[..]).is_none());
+    }
 }

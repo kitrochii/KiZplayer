@@ -97,11 +97,16 @@ fn m3u_preview(bytes: &[u8], path: &Path) -> Result<Preview, &'static str> {
     Ok(result)
 }
 
-fn local_audio(base: &Path, line: &str) -> Option<std::path::PathBuf> {
+fn local_entry(line: &str) -> Option<&str> {
     let line = line.trim_matches('"');
-    if line.contains("://") || line.starts_with("//") || line.starts_with(r"\\") {
+    if line.contains("://") || matches!(line.as_bytes(), [b'/' | b'\\', b'/' | b'\\', ..]) {
         return None;
     }
+    Some(line)
+}
+
+fn local_audio(base: &Path, line: &str) -> Option<std::path::PathBuf> {
+    let line = local_entry(line)?;
     #[cfg(not(windows))]
     let line = line.replace('\\', "/");
     let file = base.join(line);
@@ -112,19 +117,18 @@ fn local_audio(base: &Path, line: &str) -> Option<std::path::PathBuf> {
 fn parse(bytes: &[u8], name: &str) -> Result<Vec<Preview>, &'static str> {
     let decoded;
     let bytes = if bytes.starts_with(&[255, 254]) || bytes.starts_with(&[254, 255]) {
-        if bytes.len() % 2 != 0 {
+        let (pairs, tail) = bytes[2..].as_chunks::<2>();
+        if !tail.is_empty() {
             return Err(INVALID);
         }
-        let le = bytes[0] == 255;
-        decoded = char::decode_utf16(bytes[2..].chunks_exact(2).map(|p| {
-            if le {
-                u16::from_le_bytes([p[0], p[1]])
-            } else {
-                u16::from_be_bytes([p[0], p[1]])
-            }
-        }))
-        .collect::<Result<String, _>>()
-        .map_err(|_| INVALID)?;
+        let decode = if bytes[0] == 255 {
+            u16::from_le_bytes
+        } else {
+            u16::from_be_bytes
+        };
+        decoded = char::decode_utf16(pairs.iter().copied().map(decode))
+            .collect::<Result<String, _>>()
+            .map_err(|_| INVALID)?;
         decoded.as_bytes()
     } else {
         bytes.strip_prefix(&[239, 187, 191]).unwrap_or(bytes)
@@ -288,6 +292,13 @@ fn preview(group: &Value, items: &[Value], fallback: &str) -> Preview {
                 .missing
                 .push((i, format!("{artist} — {title}"), duration));
         } else {
+            let id = spotify_id(id).unwrap_or_else(|| {
+                let key = format!("{artist}\0{title}\0{duration}");
+                let hash = key.bytes().fold(0xcbf29ce484222325u64, |h, b| {
+                    (h ^ b as u64).wrapping_mul(0x100000001b3)
+                });
+                format!("json-{hash:016x}")
+            });
             result.push(i, title, artist, duration, id, image);
         }
     }
@@ -312,7 +323,7 @@ impl Preview {
         title: &str,
         artist: String,
         duration: u64,
-        uri: &str,
+        id: String,
         image: String,
     ) {
         if title.is_empty() || artist.is_empty() {
@@ -320,24 +331,6 @@ impl Preview {
                 .push((i, format!("{artist} — {title}"), duration));
             return;
         }
-        let id = uri
-            .split(['?', '#'])
-            .next()
-            .unwrap_or("")
-            .trim_end_matches('/')
-            .rsplit([':', '/'])
-            .next()
-            .unwrap_or("");
-        let id = if id.len() == 22 && id.bytes().all(|b| b.is_ascii_alphanumeric()) {
-            id.to_owned()
-        } else {
-            // Stable local cache identity for exports without Spotify IDs.
-            let key = format!("{artist}\0{title}\0{duration}");
-            let hash = key.bytes().fold(0xcbf29ce484222325u64, |h, b| {
-                (h ^ b as u64).wrapping_mul(0x100000001b3)
-            });
-            format!("json-{hash:016x}")
-        };
         self.list.tracks.push(Track {
             source: "sp".into(),
             id,
@@ -350,11 +343,52 @@ impl Preview {
     }
 }
 
+fn spotify_id(uri: &str) -> Option<String> {
+    let id = uri
+        .split(['?', '#'])
+        .next()?
+        .trim_end_matches('/')
+        .rsplit([':', '/'])
+        .next()?;
+    (id.len() == 22 && id.bytes().all(|b| b.is_ascii_alphanumeric())).then(|| id.to_owned())
+}
+
+fn csv_id(artist: &str, title: &str, seconds: Option<f64>) -> String {
+    use ring::digest::{digest, SHA256};
+    use std::fmt::Write;
+
+    // Старые CSV используют json.dumps с ASCII-экранированием и точной длительностью.
+    let mut key = String::with_capacity(artist.len() + title.len() + 24);
+    key.push('[');
+    for field in [artist, title] {
+        for unit in serde_json::to_string(field).unwrap().encode_utf16() {
+            if unit < 0x7f {
+                key.push(unit as u8 as char);
+            } else {
+                write!(key, r"\u{unit:04x}").unwrap();
+            }
+        }
+        key.push_str(", ");
+    }
+    match seconds {
+        Some(value) => write!(key, "{value:?}]").unwrap(),
+        None => key.push_str("0]"),
+    }
+    hex::encode(&digest(&SHA256, key.as_bytes()).as_ref()[..16])
+}
+
 fn csv_preview(bytes: &[u8]) -> Result<Preview, &'static str> {
-    let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
-    let header = bytes.split(|&b| b == b'\n').next().ok_or(CSV_ERROR)?;
-    let delimiter = [b',', b';', b'\t']
-        .into_iter()
+    let bytes = std::str::from_utf8(bytes)
+        .map_err(|_| CSV_ERROR)?
+        .trim_start_matches(['\u{feff}', ' ', '\r', '\n'])
+        .as_bytes();
+    let header = bytes
+        .split(|&b| matches!(b, b'\r' | b'\n'))
+        .next()
+        .ok_or(CSV_ERROR)?;
+    let delimiter = b"\t;,"
+        .iter()
+        .copied()
         .max_by_key(|sep| header.iter().filter(|b| *b == sep).count())
         .unwrap();
     let mut reader = csv::ReaderBuilder::new()
@@ -363,31 +397,40 @@ fn csv_preview(bytes: &[u8]) -> Result<Preview, &'static str> {
         .trim(csv::Trim::All)
         .from_reader(bytes);
     let headers = reader.headers().map_err(|_| CSV_ERROR)?;
-    let column = |names: &[&str]| {
+    let columns = |names: &[&str]| {
         names
             .iter()
-            .find_map(|key| headers.iter().position(|v| v.eq_ignore_ascii_case(key)))
+            .filter_map(|key| headers.iter().position(|v| v.eq_ignore_ascii_case(key)))
+            .collect::<Vec<_>>()
     };
-    let title = column(&["track name", "title", "track"]).ok_or(CSV_ERROR)?;
-    let artist =
-        column(&["artist name(s)", "artist", "artists", "artist name"]).ok_or(CSV_ERROR)?;
-    let ms = column(&["duration (ms)", "duration_ms"]);
-    let uri = column(&["track uri", "spotify uri"]);
+    let titles = columns(&["track name", "title", "track"]);
+    let artists = columns(&["artist name(s)", "artist", "artists", "artist name"]);
+    if titles.is_empty() || artists.is_empty() {
+        return Err(CSV_ERROR);
+    }
+    let durations = columns(&["duration (ms)", "duration_ms"]);
+    let uris = columns(&["track uri", "spotify uri"]);
     let mut result = Preview::new("Spotify".into());
-    for (i, row) in reader.records().enumerate() {
-        let row = row.map_err(|_| CSV_ERROR)?;
-        let millis = ms
-            .and_then(|idx| row.get(idx)?.parse::<u64>().ok())
-            .unwrap_or_default();
-        let duration = (millis as f64 / 1000.).round_ties_even().min(86400.) as u64;
-        result.push(
-            i,
-            row.get(title).unwrap_or_default(),
-            row.get(artist).unwrap_or_default().replace('\u{a0}', " "),
-            duration,
-            uri.and_then(|idx| row.get(idx)).unwrap_or_default(),
-            String::new(),
-        );
+    let mut row = csv::StringRecord::new();
+    while reader.read_record(&mut row).map_err(|_| CSV_ERROR)? {
+        let field = |indices: &[usize]| {
+            indices
+                .iter()
+                .find_map(|&i| row.get(i).filter(|s| !s.is_empty()))
+        };
+        let title = field(&titles).unwrap_or_default();
+        let artist = field(&artists).unwrap_or_default().replace('\u{a0}', " ");
+        let seconds = field(&durations)
+            .unwrap_or("0")
+            .parse::<u64>()
+            .ok()
+            .map(|ms| ms as f64 / 1000.);
+        let duration = seconds.unwrap_or_default().round_ties_even().min(86400.) as u64;
+        let id = field(&uris)
+            .and_then(spotify_id)
+            .unwrap_or_else(|| csv_id(&artist, title, seconds));
+        let i = result.list.tracks.len() + result.missing.len();
+        result.push(i, title, artist, duration, id, String::new());
     }
     if result.list.tracks.is_empty() {
         return Err(CSV_ERROR);
@@ -398,6 +441,20 @@ fn csv_preview(bytes: &[u8]) -> Result<Preview, &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn m3u_rejects_network_paths_before_accessing_files() {
+        for prefix in [r"\\", "//", r"\/", r"/\"] {
+            let path = format!("{prefix}server/share/song.mp3");
+            assert_eq!(local_entry(&path), None);
+            assert_eq!(local_entry(&format!("\"{path}\"")), None);
+        }
+        assert_eq!(local_entry("https://example.com/song.mp3"), None);
+        for path in ["/music/song.mp3", r"C:\Music\song.mp3", r"sub\song.mp3"] {
+            assert_eq!(local_entry(path), Some(path));
+        }
+    }
+
     #[test]
     fn m3u_resolves_local_paths_and_preserves_duplicates() {
         let dir = std::env::temp_dir().join(format!("kiz-m3u-{}", std::process::id()));
@@ -442,6 +499,43 @@ mod tests {
         }
         assert!(csv_preview(b"bad,input\n1,2").is_err());
         assert!(csv_preview(b"title,artist\n,\n").is_err());
+    }
+
+    #[test]
+    fn csv_uses_nonempty_aliases_for_each_row() {
+        let input = " \r\n\u{feff}  \r\nTrack Name,Title,Artist Name(s),Artist,Duration (ms),duration_ms,Track URI,Spotify URI\r\n\
+                     ,Song,,Singer,,12000,,spotify:track:7n3WO6ESKS1uCI9fgkGs66\r\n\
+                     First,Second,Primary,Other,32000,9000\r\n\
+                     ,Missing";
+        let preview = csv_preview(input.as_bytes()).unwrap();
+        let tracks = &preview.list.tracks;
+        assert_eq!(tracks.len(), 2);
+        assert_eq!(tracks[0].id, "7n3WO6ESKS1uCI9fgkGs66");
+        assert_eq!(
+            (&*tracks[0].title, &*tracks[0].artist, tracks[0].duration),
+            ("Song", "Singer", 12)
+        );
+        assert_eq!(
+            (&*tracks[1].title, &*tracks[1].artist, tracks[1].duration),
+            ("First", "Primary", 32)
+        );
+        assert_eq!(preview.missing[0].0, 2);
+    }
+
+    #[test]
+    fn csv_preserves_legacy_cache_keys_without_uris() {
+        let input = "\r\nTitle;Artist;duration_ms\r\nOne, Two;Artist;123400\r\nOne, Two;Artist;123100\r\nSong;Singer\r\nSong;Singer;bad\r\nSong;Singer;12000";
+        let tracks = csv_preview(input.as_bytes()).unwrap().list.tracks;
+        assert_eq!(tracks[0].duration, tracks[1].duration);
+        assert_eq!(tracks[0].id, "466b7b2196b618e2076fa1d8d49a5534");
+        assert_eq!(tracks[1].id, "5049f9409c0b36804254fff51346df15");
+        assert_eq!(tracks[2].id, "dbce38e00b879cc8d01b2d90e9e64d24");
+        assert_eq!(tracks[3].id, "2b970c00ac907cd3020613b84b02ac14");
+        assert_eq!(tracks[4].id, "04cb5ad413de7a9691eefd2b3c34cae6");
+        assert_eq!(
+            csv_id("A 🎥", "Я\"\\\n", Some(123.4)),
+            "7cc1c7f4d0019318e5048739154b7267"
+        );
     }
 
     #[test]

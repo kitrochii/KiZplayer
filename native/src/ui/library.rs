@@ -385,12 +385,7 @@ impl App {
             ui.ctx().request_repaint();
         }
         let half = (r.width() - 46.) / 2.;
-        if pill(
-            ui,
-            rect(r.left(), r.top(), half, 32.),
-            tr("Импорт по ссылке"),
-            a,
-        ) {
+        if pill(ui, rect(r.left(), r.top(), half, 32.), tr("Импорт"), a) {
             self.dialog = Some(Dialog::Import)
         }
         let cache_rect = rect(r.left() + half + 8., r.top(), half, 32.);
@@ -411,7 +406,7 @@ impl App {
                 }
             }
         } else if pill(ui, cache_rect, tr("Кэшировать всё"), a) {
-            self.cache_tracks(self.tracks().to_vec());
+            self.cache_tracks();
         }
         false
     }
@@ -630,7 +625,7 @@ impl App {
                 self.dialog = Some(replace::Picker::track(self.page, i, source, &self.ctx));
             }
             RowAction::AddToList => self.dialog = Some(Dialog::Add(original.clone())),
-            RowAction::Enqueue => self.queue.push(original.clone()),
+            RowAction::Enqueue => self.enqueue(original.clone()),
             RowAction::ToggleLike => self.like(original.clone()),
             RowAction::Remove => self.remove_row(i),
         }

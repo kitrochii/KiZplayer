@@ -516,7 +516,7 @@ impl eframe::App for App {
                 .collect::<Vec<_>>()
         });
         if !files.is_empty() {
-            self.files(files)
+            self.dropped_files(files)
         }
         if self.dialog.is_none()
             && !self.solo
@@ -1030,8 +1030,7 @@ impl App {
                 .text(p, Align2::CENTER_CENTER, "1", face(10., true), color);
         }
         if repeat.clicked() {
-            self.library.repeat = self.library.repeat.next();
-            self.dirty()
+            self.cycle_repeat()
         }
         let y = meta_y;
         {
@@ -1462,6 +1461,20 @@ impl App {
                         {
                             self.dirty();
                         }
+                        if ui
+                            .checkbox(
+                                &mut self.library.auto_lyrics,
+                                tr("Искать текст в сети автоматически"),
+                            )
+                            .changed()
+                        {
+                            if !self.finder.pending
+                                && (self.lyrics.missing() || self.lyrics.source == "Ищем текст…")
+                            {
+                                self.refresh_lyrics(false);
+                            }
+                            self.dirty();
+                        }
                         ui.horizontal_wrapped(|ui| {
                             for (i, s) in ["По буквам", "По словам", "Целиком"].iter().enumerate()
                             {
@@ -1518,7 +1531,7 @@ impl App {
                 Dialog::Accounts=>"Вход через браузер",
                 Dialog::Unavailable(..)=>"Не удалось загрузить трек",
                 Dialog::CacheReport=>"Ошибки загрузки",
-                Dialog::Import => "Импорт по ссылке",
+                Dialog::Import => "Импорт",
                 Dialog::Lyrics => "Текст песни",
                 Dialog::Create(_) => "Создать плейлист",
                 Dialog::Rename(_) => "Переименовать",
@@ -1624,9 +1637,7 @@ impl App {
                             }
                         });
                         if ui.button(tr("Повторить")).clicked(){
-                            let tracks=job.failed.iter().map(|(t,_)|t.clone()).collect();
-                            self.cache=None;
-                            self.cache_tracks(tracks);
+                            self.retry_cache();
                             close=true
                         }
                     }
@@ -1756,7 +1767,7 @@ impl App {
         if close || modal.should_close() {
             if let Dialog::Replace(picker) = &dlg {
                 self.deck.end_preview();
-                if picker.from_import() {
+                if picker.is_import() {
                     next = Some(Dialog::Import)
                 }
             }

@@ -11,6 +11,7 @@ mod services;
 mod spectrum;
 #[cfg(windows)]
 mod startup;
+mod storage;
 mod tray;
 mod ui;
 mod updates;

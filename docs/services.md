@@ -38,7 +38,7 @@ Disconnecting ends the session and removes the local key. You can also revoke ac
 
 ## Importing playlists
 
-Open **Playlists → Import from link**. Paste a public Spotify playlist, SoundCloud set, YouTube `?list=…` URL, Yandex Music playlist or VK Music playlist. Include the VK sharing key. Pages that require a login may not return any tracks.
+Open **Playlists → Import**. Paste a public Spotify playlist, SoundCloud set, YouTube `?list=…` URL, Yandex Music playlist or VK Music playlist. Include the VK sharing key. Pages that require a login may not return any tracks.
 
 The preview shows **only missing tracks**. Select **Replace** to search SoundCloud, edit the query or switch catalog. **Skip** removes one entry. Bulk replacement considers only unresolved rows, checks artist, title and duration, and restores matches to their original positions. Cancelling leaves completed replacements intact.
 
@@ -48,7 +48,7 @@ YouTube Music tracks keep their IDs. For other catalogs the player compares titl
 
 Spotify imports preserve track names, artists, order and duplicates. Audio is matched separately at playback or cache time. If the public widget returns 100 entries or fails, a portable Chrome Headless Shell reads the playlist and checks its length. The first such import downloads about 130 MB from `storage.googleapis.com`, verifies SHA-256 and stores the engine in `spotify-engine`. No installed browser profile is used. Linux needs Chromium libraries and a working sandbox.
 
-**Local playlists.** Choose **CSV / JSON / M3U / M3U8** and open a UTF-8 M3U or M3U8 file. Relative paths start in the playlist folder. Import keeps the order, duplicates, the `#PLAYLIST` name and `#EXTINF` metadata. Check the preview and skipped count for missing files and stream URLs before creating the playlist.
+**Local playlists.** Drop one playlist file into the player or choose **CSV / JSON / M3U / M3U8** and open a UTF-8 M3U or M3U8 file. Relative paths start in the playlist folder. Import keeps the order, duplicates, the `#PLAYLIST` name and `#EXTINF` metadata. Check the preview and skipped count for missing files and stream URLs before creating the playlist.
 
 For private playlists choose **CSV / JSON / M3U / M3U8**. JSON up to 128 MB is parsed offline in Rust (UTF-8 or UTF-16 with BOM). Supported formats include Spotify account exports, `tracks`, `tracks.items`, listening history and arrays containing artist and title fields. Select a playlist if multiple lists are present. The offline CSV importer accepts UTF-8 files up to 32 MB with `Track Name`, `Artist Name(s)` and optional `Track URI` and `Duration (ms)`.
 

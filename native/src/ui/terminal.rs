@@ -130,18 +130,24 @@ pub(super) fn reveal(line: &str, fraction: f64, mode: usize) -> String {
 pub(super) fn wrap(s: &str, limit: usize) -> Vec<String> {
     let mut rows = Vec::new();
     let mut current = String::new();
+    let mut width = 0;
+    let limit = limit.max(1);
     for word in s.split_whitespace() {
-        if !current.is_empty() && current.chars().count() + word.chars().count() + 1 > limit {
-            rows.push(std::mem::take(&mut current))
+        if width > 0 && width + word.chars().count() + 1 > limit {
+            rows.push(std::mem::take(&mut current));
+            width = 0;
         }
-        if !current.is_empty() {
-            current.push(' ')
+        if width > 0 {
+            current.push(' ');
+            width += 1;
         }
         for ch in word.chars() {
-            if current.chars().count() == limit {
-                rows.push(std::mem::take(&mut current))
+            if width == limit {
+                rows.push(std::mem::take(&mut current));
+                width = 0;
             }
-            current.push(ch)
+            current.push(ch);
+            width += 1;
         }
     }
     if !current.is_empty() {
@@ -599,5 +605,11 @@ mod tests {
         assert_eq!(reveal("ночь в мае", 0.2, 1), "ночь");
         assert_eq!(reveal("ночь в мае", 0.2, 2), "ночь в мае");
         assert_eq!(wrap("ночь в мае", 6), ["ночь в", "мае"]);
+        assert_eq!(
+            wrap("   мир  длинноеслово  я", 4),
+            ["мир", "длин", "ноес", "лово", "я"]
+        );
+        assert_eq!(wrap("а🦀б", 1), ["а", "🦀", "б"]);
+        assert!(wrap("   ", 0).is_empty());
     }
 }

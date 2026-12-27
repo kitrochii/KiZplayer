@@ -80,6 +80,21 @@ class ServiceTests(unittest.TestCase):
             self.assertEqual(get.call_args_list[0].kwargs["params"]["url"],"https://api.soundcloud.com/tracks/123")
             self.assertEqual(get.call_args.args[0],url.replace("t500x500","large"))
 
+    def test_cover_packet_separates_metadata_from_image_bytes(self):
+        import io, json, youtube
+        url = "https://i1.sndcdn.com/art.jpg"
+        def cover(*args, resolved):
+            resolved.append(url)
+            return b"\xff\n\0"
+        output = io.BytesIO()
+        with patch.object(youtube, "configure_proxy"), patch.object(youtube, "sc_cover", cover), \
+                patch.object(youtube.sys, "argv", ["youtube.py", "sc-cover", "42", url]), \
+                patch.object(youtube.sys, "stdout", Mock(buffer=output)), self.assertRaises(SystemExit):
+            youtube.run()
+        header, data = output.getvalue().split(b"\n", 1)
+        self.assertEqual(json.loads(header), {"url": url, "size": 3})
+        self.assertEqual(data, b"\xff\n\0")
+
     def test_sc_page_art_matches_original_id(self):
         import youtube,requests,json
         from unittest.mock import MagicMock

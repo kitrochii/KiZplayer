@@ -1,20 +1,35 @@
 use crate::{app::App, catalog::*, lang::tr};
 use eframe::egui::*;
+use serde::Deserialize;
 use serde_json::{json, Value};
 mod playlist_file;
 use std::{
-    fs,
-    io::{BufRead, BufReader, Write},
+    collections::{BTreeMap, HashMap, VecDeque},
+    io::{BufRead, BufReader, BufWriter, Write},
+    path::PathBuf,
     process::{Child, Stdio},
-    sync::mpsc,
+    sync::{mpsc, Arc},
     time::{Duration, Instant},
 };
+
+const PLAYLIST_EXTENSIONS: &[&str] = &["csv", "json", "m3u", "m3u8"];
+
+fn is_playlist_drop(paths: &[PathBuf]) -> bool {
+    let [path] = paths else {
+        return false;
+    };
+    path.extension().is_some_and(|ext| {
+        PLAYLIST_EXTENSIONS
+            .iter()
+            .any(|e| ext.eq_ignore_ascii_case(e))
+    })
+}
 
 struct Task {
     action: &'static str,
     child: Child,
     events: mpsc::Receiver<Value>,
-    snapshot: Value,
+    snapshot: Option<Arc<Value>>,
 }
 impl Drop for Task {
     fn drop(&mut self) {
@@ -34,119 +49,144 @@ pub struct Services {
     missing: Vec<(usize, String, u64)>,
     linked: bool,
     next_sync: Option<Instant>,
-    previous: Option<Value>,
+    previous: Option<Arc<Value>>,
     reauth: bool,
     phone: String,
     prompt: String,
     answer: String,
 }
-fn snapshot(l: &Library) -> Value {
-    let online = |ts: &Vec<Track>| {
-        ts.iter()
-            .filter(|t| !matches!(t.source.as_str(), "file" | "win"))
-            .cloned()
-            .collect::<Vec<_>>()
-    };
-    let lists = l
-        .lists
+fn catalog_tracks(l: &Library) -> impl Iterator<Item = &Track> {
+    l.liked
         .iter()
-        .map(|item| List {
-            name: item.name.clone(),
-            tracks: online(&item.tracks),
-        })
-        .collect::<Vec<_>>();
-    let mut doc = json!({"liked":online(&l.liked),"lists":lists});
+        .chain(l.lists.iter().flat_map(|list| &list.tracks))
+        .chain(l.replacements.values())
+}
+
+fn snapshot(l: &Library) -> Value {
+    fn online(tracks: &[Track]) -> Vec<&Track> {
+        tracks
+            .iter()
+            .filter(|t| !matches!(t.source.as_str(), "file" | "win"))
+            .collect()
+    }
+    let mut doc = json!({"liked": online(&l.liked)});
+    doc["lists"] = Value::Array(
+        l.lists
+            .iter()
+            .map(|list| json!({"name": list.name, "tracks": online(&list.tracks)}))
+            .collect(),
+    );
     if !l.replacements.is_empty() {
         doc["replacements"] = json!(l.replacements);
     }
-    let mut recordings = serde_json::Map::new();
-    for t in l
-        .liked
-        .iter()
-        .chain(l.lists.iter().flat_map(|list| &list.tracks))
-        .chain(l.replacements.values())
-    {
-        if matches!(t.source.as_str(), "yt" | "sc" | "bc" | "sp") {
-            if let Some(id) = l.recordings.get(&t.key()) {
-                recordings.insert(t.key(), json!(id));
+    if !l.recordings.is_empty() {
+        let mut recordings = serde_json::Map::new();
+        for t in
+            catalog_tracks(l).filter(|t| matches!(t.source.as_str(), "yt" | "sc" | "bc" | "sp"))
+        {
+            let key = t.key();
+            if let Some(id) = l.recordings.get(&key) {
+                recordings.insert(key, Value::String(id.clone()));
             }
         }
-    }
-    if !recordings.is_empty() {
-        doc["recordings"] = Value::Object(recordings);
+        if !recordings.is_empty() {
+            doc["recordings"] = Value::Object(recordings);
+        }
     }
     doc
 }
+
 fn restore_files(from: &[Track], to: &mut Vec<Track>) {
-    for (i, t) in from.iter().enumerate().filter(|(_, t)| t.source == "file") {
-        to.insert(i.min(to.len()), t.clone());
+    let count = from.iter().filter(|t| t.source == "file").count();
+    if count == 0 {
+        return;
     }
+    let mut online = std::mem::take(to).into_iter();
+    to.reserve(online.len() + count);
+    for track in from {
+        if track.source == "file" {
+            to.push(track.clone());
+        } else if let Some(next) = online.next() {
+            to.push(next);
+        }
+    }
+    to.extend(online);
 }
-fn apply(l: &mut Library, value: &Value) -> Res<()> {
-    let mut lists: Vec<List> =
-        serde_json::from_value(value["lists"].clone()).map_err(|_| "Ошибка синхронизации")?;
-    let mut liked: Vec<Track> =
-        serde_json::from_value(value["liked"].clone()).map_err(|_| "Ошибка синхронизации")?;
-    restore_files(&l.liked, &mut liked);
-    let mut used = std::collections::HashSet::new();
-    for item in &l.lists {
-        if let Some((i, dest)) = lists
-            .iter_mut()
-            .enumerate()
-            .find(|(i, x)| x.name == item.name && !used.contains(i))
+
+fn restore_lists(from: &[List], to: &mut Vec<List>) {
+    // Telegram distinguishes equal names by their occurrence in each library.
+    let mut slots: HashMap<_, VecDeque<_>> = HashMap::new();
+    for list in to.iter_mut() {
+        slots
+            .entry(list.name.as_str())
+            .or_default()
+            .push_back(&mut list.tracks);
+    }
+    let mut local_only = Vec::new();
+    for item in from {
+        if let Some(dest) = slots
+            .get_mut(item.name.as_str())
+            .and_then(VecDeque::pop_front)
         {
-            used.insert(i);
-            restore_files(&item.tracks, &mut dest.tracks);
+            restore_files(&item.tracks, dest);
         } else {
-            let mut tracks = vec![];
+            let mut tracks = Vec::new();
             restore_files(&item.tracks, &mut tracks);
             if !tracks.is_empty() {
-                used.insert(lists.len());
-                lists.push(List {
+                local_only.push(List {
                     name: item.name.clone(),
                     tracks,
-                })
+                });
             }
         }
     }
-    let replacements = serde_json::from_value(
-        value
-            .get("replacements")
-            .cloned()
-            .unwrap_or_else(|| json!({})),
-    )
-    .map_err(|_| "Ошибка синхронизации")?;
-    let mut recordings = l.recordings.clone();
-    for t in l
-        .liked
-        .iter()
-        .chain(l.lists.iter().flat_map(|list| &list.tracks))
-        .chain(l.replacements.values())
-    {
-        recordings.remove(&t.key());
+    to.extend(local_only);
+}
+
+fn apply_if_changed(
+    l: &mut Library,
+    sent: &Value,
+    result: &Value,
+    save: impl FnOnce(&Library) -> std::io::Result<()>,
+) -> Res<bool> {
+    if result == sent {
+        return Ok(false);
     }
-    if let Some(map) = value["recordings"].as_object() {
-        for (key, id) in map {
-            recordings.insert(
-                key.clone(),
-                id.as_str().ok_or("Ошибка синхронизации")?.into(),
-            );
+    #[derive(Deserialize)]
+    struct Incoming {
+        lists: Vec<List>,
+        liked: Vec<Track>,
+        #[serde(default)]
+        replacements: BTreeMap<String, Track>,
+        #[serde(default)]
+        recordings: BTreeMap<String, String>,
+    }
+
+    let mut incoming = Incoming::deserialize(result).map_err(|_| "Ошибка синхронизации")?;
+    restore_files(&l.liked, &mut incoming.liked);
+    restore_lists(&l.lists, &mut incoming.lists);
+    if !l.recordings.is_empty() {
+        let mut recordings = l.recordings.clone();
+        for t in catalog_tracks(l) {
+            recordings.remove(&t.key());
         }
+        recordings.append(&mut incoming.recordings);
+        incoming.recordings = recordings;
     }
-    let old_recordings = std::mem::replace(&mut l.recordings, recordings);
-    let old_replacements = std::mem::replace(&mut l.replacements, replacements);
-    let old_lists = std::mem::replace(&mut l.lists, lists);
-    let old_liked = std::mem::replace(&mut l.liked, liked);
-    if l.save().is_err() {
-        l.lists = old_lists;
-        l.liked = old_liked;
-        l.replacements = old_replacements;
-        l.recordings = old_recordings;
+    let mut swap = |l: &mut Library| {
+        std::mem::swap(&mut l.recordings, &mut incoming.recordings);
+        std::mem::swap(&mut l.replacements, &mut incoming.replacements);
+        std::mem::swap(&mut l.lists, &mut incoming.lists);
+        std::mem::swap(&mut l.liked, &mut incoming.liked);
+    };
+    swap(l);
+    if save(l).is_err() {
+        swap(l);
         return Err("Не удалось сохранить медиатеку".into());
     }
-    fs::write(data().join("telegram-base.json"), value.to_string())
-        .map_err(|_| "Ошибка синхронизации".into())
+    Ok(true)
 }
+
 impl Services {
     fn select_export(&mut self, index: usize) {
         let selected = self.choices.swap_remove(index);
@@ -160,8 +200,10 @@ impl Services {
         };
     }
 
-    fn open_export(&mut self, path: std::path::PathBuf) {
-        self.import_status.clear();
+    fn open_export(&mut self, path: PathBuf) {
+        self.preview = None;
+        self.choices.clear();
+        self.missing.clear();
         self.link.clear();
         let (tx, rx) = mpsc::channel();
         self.reading = Some(rx);
@@ -188,8 +230,8 @@ impl Services {
             return;
         }
         let now = snapshot(l);
-        if self.previous.as_ref() != Some(&now) {
-            self.previous = Some(now);
+        if self.previous.as_deref() != Some(&now) {
+            self.previous = Some(Arc::new(now));
             self.next_sync = Some(Instant::now() + Duration::from_secs(4))
         }
     }
@@ -221,6 +263,11 @@ impl Services {
             return;
         };
         let mut stdin = child.stdin.take().unwrap();
+        let input = Arc::new(input);
+        let snapshot = (action == "sync").then(|| Arc::clone(&input));
+        if let Some(sent) = &snapshot {
+            self.previous = Some(Arc::clone(sent));
+        }
         if action == "link" {
             if writeln!(stdin, "{input}").is_err() {
                 let _ = child.kill();
@@ -230,9 +277,9 @@ impl Services {
             }
             child.stdin = Some(stdin);
         } else {
-            let bytes = input.to_string();
             std::thread::spawn(move || {
-                let _ = writeln!(stdin, "{bytes}");
+                let mut output = BufWriter::new(stdin);
+                let _ = writeln!(output, "{input}");
             });
         }
         let stdout = child.stdout.take().unwrap();
@@ -251,7 +298,7 @@ impl Services {
             action,
             events,
             child,
-            snapshot: if action == "sync" { input } else { Value::Null },
+            snapshot,
         });
     }
     fn cancel(&mut self, ui: &mut Ui) {
@@ -266,6 +313,33 @@ impl Services {
     }
 }
 impl App {
+    fn finish_sync(&mut self, sent: &Arc<Value>, result: Value) -> String {
+        if self.dialog.is_some() || snapshot(&self.library) != **sent {
+            self.services.next_sync = Some(Instant::now() + Duration::from_secs(4));
+            return "Библиотека изменилась. Повторите синхронизацию.".into();
+        }
+        let changed = match apply_if_changed(&mut self.library, sent, &result, Library::save) {
+            Ok(changed) => changed,
+            Err(error) => return error,
+        };
+        if changed {
+            self.library_view.invalidate();
+            if matches!(self.page, crate::app::Page::List(_)) {
+                self.library_view.close_filter();
+                self.page = crate::app::Page::Liked;
+            }
+        }
+        if crate::storage::json(&data().join("telegram-base.json"), &result).is_err() {
+            return "Ошибка синхронизации".into();
+        }
+        self.services.previous = Some(if changed {
+            Arc::new(result)
+        } else {
+            Arc::clone(sent)
+        });
+        "Синхронизировано".into()
+    }
+
     pub fn service_events(&mut self) {
         let s = &mut self.services;
         if let Some(rx) = &s.reading {
@@ -292,10 +366,8 @@ impl App {
                 .unwrap_or_else(Instant::now)
                 .saturating_duration_since(Instant::now());
             if delay.is_zero() && self.dialog.is_none() {
-                let current = snapshot(&self.library);
-                s.previous = Some(current.clone());
                 s.next_sync = Some(Instant::now() + Duration::from_secs(180));
-                s.start("sync", current);
+                s.start("sync", snapshot(&self.library));
             } else {
                 self.ctx
                     .request_repaint_after(delay.max(Duration::from_secs(1)));
@@ -305,7 +377,7 @@ impl App {
             return;
         }
         self.ctx.request_repaint_after(Duration::from_millis(200));
-        let value = loop {
+        let mut value = loop {
             let task = s.task.as_ref().unwrap();
             match task.events.try_recv() {
                 Ok(v) if task.action == "replace" && v["position"].is_u64() => {
@@ -392,7 +464,7 @@ impl App {
             s.next_sync = Some(Instant::now() + Duration::from_secs(180));
         }
         self.ctx.request_repaint();
-        s.cloud_status = if value.get("result").is_none() {
+        let status = if value.get("result").is_none() {
             if value["error"] == "client" {
                 "Не настроен Telegram API. См. «Настройка».".into()
             } else if value["error"] == "private" {
@@ -411,31 +483,30 @@ impl App {
             } else {
                 "Ошибка синхронизации".into()
             }
-        } else if task.action == "sync" {
-            if snapshot(&self.library) != task.snapshot || self.dialog.is_some() {
-                s.next_sync = Some(Instant::now() + Duration::from_secs(4));
-                "Библиотека изменилась. Повторите синхронизацию.".into()
-            } else {
-                let changed = result != &task.snapshot;
-                match apply(&mut self.library, result) {
-                    Ok(()) => {
-                        self.library_view.invalidate();
-                        s.previous = Some(result.clone());
-                        if changed && matches!(self.page, crate::app::Page::List(_)) {
-                            self.library_view.close_filter();
-                            self.page = crate::app::Page::Liked
-                        }
-                        "Синхронизировано".into()
-                    }
-                    Err(e) => e,
-                }
-            }
+        } else if let Some(sent) = &task.snapshot {
+            self.finish_sync(sent, value["result"].take())
         } else if s.linked {
             "Вход выполнен".into()
         } else {
             "Сеанс завершён".into()
         };
+        self.services.cloud_status = status;
     }
+    pub fn dropped_files(&mut self, mut paths: Vec<PathBuf>) {
+        if !is_playlist_drop(&paths) {
+            self.files(paths);
+            return;
+        }
+        if self.services.task.is_some() || self.services.reading.is_some() {
+            self.notify("Дождитесь завершения операции");
+            return;
+        }
+        if self.dialog.is_none() || matches!(self.dialog, Some(crate::app::Dialog::Import)) {
+            self.services.open_export(paths.remove(0));
+            self.dialog = Some(crate::app::Dialog::Import);
+        }
+    }
+
     pub fn import_panel(&mut self, ui: &mut Ui) -> bool {
         let s = &mut self.services;
         ui.label(tr(
@@ -543,10 +614,7 @@ impl App {
                     }
                     if ui.button("CSV / JSON / M3U / M3U8").clicked() {
                         if let Some(file) = rfd::FileDialog::new()
-                            .add_filter(
-                                "Spotify · CSV / JSON · M3U / M3U8",
-                                &["csv", "json", "m3u", "m3u8"],
-                            )
+                            .add_filter("Spotify · CSV / JSON · M3U / M3U8", PLAYLIST_EXTENSIONS)
                             .pick_file()
                         {
                             s.open_export(file);
@@ -684,6 +752,172 @@ impl App {
         if !s.cloud_status.is_empty() {
             ui.label(tr(&s.cloud_status));
         }
+    }
+}
+
+#[test]
+fn single_playlist_drop_opens_import_only_for_supported_extensions() {
+    for name in ["tracks.JSON", "export.CsV", "местный.m3u", "local.M3U8"] {
+        assert!(is_playlist_drop(&[name.into()]));
+    }
+    assert!(!is_playlist_drop(&["song.MP3".into()]));
+    assert!(!is_playlist_drop(&["list.m3u".into(), "song.wav".into()]));
+    assert!(!is_playlist_drop(&[]));
+}
+
+#[cfg(test)]
+mod sync_tests {
+    use super::*;
+    use std::fs;
+
+    fn track(source: &str, id: &str) -> Track {
+        Track {
+            source: source.into(),
+            id: id.into(),
+            ..Default::default()
+        }
+    }
+
+    fn list(name: &str, tracks: Vec<Track>) -> List {
+        List {
+            name: name.into(),
+            tracks,
+        }
+    }
+
+    #[test]
+    fn snapshot_preserves_order_duplicates_and_online_metadata_only() {
+        let mut library = Library::default();
+        assert_eq!(snapshot(&library), json!({"liked": [], "lists": []}));
+        let a = track("yt", "a");
+        let b = track("sc", "b");
+        let file = track("file", "private.mp3");
+        let system = track("win", "private");
+        library.liked = vec![file.clone(), b.clone(), system.clone(), a.clone()];
+        library.lists = vec![
+            list("Mix", vec![file.clone(), a.clone(), a.clone(), b.clone()]),
+            list("Mix", vec![file.clone(), system]),
+        ];
+        library.remember(&a, file);
+        library.recordings.insert(a.key(), "sc:1".into());
+        library
+            .recordings
+            .insert("sp:unlisted".into(), "yt:other".into());
+        assert_eq!(
+            snapshot(&library),
+            json!({
+                "liked": [b, a],
+                "lists": [{"name": "Mix", "tracks": [a, a, b]}, {"name": "Mix", "tracks": []}],
+                "recordings": {"yt:a": "sc:1"},
+            })
+        );
+    }
+
+    #[test]
+    fn local_positions_match_insertion_for_longer_and_shorter_remote_lists() {
+        for mask in 0..128 {
+            let local: Vec<_> = (0..7)
+                .map(|i| {
+                    let source = if mask & (1 << i) == 0 { "yt" } else { "file" };
+                    track(source, &i.to_string())
+                })
+                .collect();
+            for len in 0..=8 {
+                let mut remote: Vec<_> = (0..len).map(|i| track("sc", &i.to_string())).collect();
+                let mut expected = remote.clone();
+                for (i, t) in local.iter().enumerate().filter(|(_, t)| t.source == "file") {
+                    expected.insert(i.min(expected.len()), t.clone());
+                }
+                restore_files(&local, &mut remote);
+                assert!(remote
+                    .iter()
+                    .map(Track::key)
+                    .eq(expected.iter().map(Track::key)));
+            }
+        }
+    }
+
+    #[test]
+    fn duplicate_names_match_by_occurrence_and_keep_unmatched_files() {
+        let local = [
+            list("Mix", vec![track("yt", "a")]),
+            list("B", vec![track("file", "b1")]),
+            list("Mix", vec![track("yt", "a"), track("file", "m2")]),
+            list("Mix", vec![track("file", "m3"), track("yt", "b")]),
+            list("Gone", vec![track("yt", "c")]),
+            list("B", vec![track("file", "b2")]),
+        ];
+        let mut remote = vec![
+            list("Mix", vec![track("sc", "1")]),
+            list("Mix", vec![track("sc", "2")]),
+            list("B", vec![track("sc", "3")]),
+        ];
+        restore_lists(&local, &mut remote);
+        let rows: Vec<_> = remote
+            .iter()
+            .map(|l| {
+                (
+                    l.name.as_str(),
+                    l.tracks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("Mix", vec!["1"]),
+                ("Mix", vec!["2", "m2"]),
+                ("B", vec!["b1", "3"]),
+                ("Mix", vec!["m3"]),
+                ("B", vec!["b2"]),
+            ]
+        );
+    }
+
+    #[test]
+    fn unchanged_reply_skips_library_write_and_advances_merge_base() {
+        let mut library = Library::default();
+        let path = std::env::temp_dir().join(format!("kiz-sync-{}.json", std::process::id()));
+        crate::storage::json(&path, &snapshot(&library)).unwrap();
+        library.liked = vec![track("file", "private"), track("yt", "added")];
+        let sent = snapshot(&library);
+        let result = sent.clone();
+        assert!(!apply_if_changed(&mut library, &sent, &result, |_| panic!()).unwrap());
+        crate::storage::json(&path, &result).unwrap();
+        let actual: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        fs::remove_file(path).unwrap();
+        assert_eq!(actual, sent);
+        assert_eq!(library.liked.len(), 2);
+    }
+
+    #[test]
+    fn sync_rollback_restores_all_fields_and_preserves_private_recordings() {
+        let mut library = Library {
+            liked: vec![track("file", "private"), track("yt", "a")],
+            lists: vec![list("Mix", vec![track("file", "song")])],
+            ..Default::default()
+        };
+        library.remember(&track("yt", "a"), track("sc", "1"));
+        library.recordings.insert("yt:a".into(), "sc:1".into());
+        library
+            .recordings
+            .insert("yt:unlisted".into(), "sc:2".into());
+        let before = serde_json::to_value(&library).unwrap();
+        let sent = snapshot(&library);
+        let result = json!({"liked":[track("sc", "b")], "lists": [], "recordings":{"sc:b":"yt:c"}});
+        assert!(apply_if_changed(&mut library, &sent, &result, |_| Err(
+            std::io::ErrorKind::PermissionDenied.into()
+        ))
+        .is_err());
+        assert_eq!(serde_json::to_value(&library).unwrap(), before);
+        assert!(apply_if_changed(&mut library, &sent, &result, |_| Ok(())).unwrap());
+        assert_eq!(library.liked[0].id, "private");
+        assert_eq!(library.liked[1].id, "b");
+        assert_eq!(library.lists[0].tracks[0].id, "song");
+        assert!(library.replacements.is_empty());
+        assert!(!library.recordings.contains_key("yt:a"));
+        assert_eq!(library.recordings["yt:unlisted"], "sc:2");
+        assert_eq!(library.recordings["sc:b"], "yt:c");
     }
 }
 

@@ -216,51 +216,12 @@ impl App {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn cover_colors() {
-        let mut art = image::RgbaImage::from_pixel(20, 20, image::Rgba([90, 90, 90, 255]));
-        let theme = ACCENTS[5];
-        assert_eq!(
-            Palette::new(theme, Some(&art)).edge,
-            Palette::new(theme, None).edge
-        );
-        for pixel in art.pixels_mut().take(200) {
-            pixel.0 = [90, 5, 15, 255];
-        }
-        art.put_pixel(19, 19, image::Rgba([0, 255, 255, 255]));
-        let p = Palette::new(theme, Some(&art));
-        assert!(p.edge[0] > p.edge[1] && p.text[0] > p.text[1]);
-        assert!(p.text.iter().all(|v| *v >= 200));
-    }
-    #[test]
-    #[ignore = "renders selected fixture with local FFmpeg"]
-    fn render_mp4() {
-        let t = Library::read().last;
-        let path = std::env::temp_dir().join("opencode/kiz-check.mp4");
-        let job = Job {
-            lyric_colors: None,
-            colors: Palette::new(ACCENTS[1], None),
-            audio: audio(&t).unwrap(),
-            out: path.clone(),
-            title: format!("{} — {}", t.artist, t.title),
-            h: 1080,
-            words: lyrics(&t, false).unwrap(),
-            art: cover(&t, None).unwrap(),
-            style: 0,
-            density: 54,
-            scale: 1.,
-            align: 1,
-            mode: 0,
-            captions: true,
-            progress: Default::default(),
-            cancel: Default::default(),
-        };
-        job.encode().unwrap();
-        assert!(fs::metadata(path).unwrap().len() > 100_000);
-    }
+struct LyricLayout {
+    top: u32,
+    bottom: u32,
+    side: u32,
+    font_size: f32,
+    limit: usize,
 }
 
 struct Job {
@@ -409,6 +370,14 @@ impl Job {
             sz * 0.87,
             self.colors.accent,
         );
+        let font_size = sz * self.scale.clamp(0.8, 1.45);
+        let layout = LyricLayout {
+            top: ly,
+            bottom: ly + lh,
+            side,
+            font_size,
+            limit: ((side - 40) as f32 / (font_size * 0.56)) as usize,
+        };
         let mut process = encoder()
             .args([
                 "-hide_banner",
@@ -505,7 +474,7 @@ impl Job {
                 self.colors.accent,
             );
             block(&mut canvas, left + 3, ly + 14, side - 6, lh - 18, DARK);
-            self.draw_words(&mut canvas, &font, t, duration, ly, lh, side, sz);
+            self.draw_words(&mut canvas, &font, t, duration, &layout);
             if stdin.write_all(canvas.as_raw()).is_err() {
                 error = Some("Ошибка записи MP4");
                 break;
@@ -532,10 +501,7 @@ impl Job {
         font: &FontArc,
         t: f64,
         dur: f64,
-        top: u32,
-        h: u32,
-        side: u32,
-        sz: f32,
+        layout: &LyricLayout,
     ) {
         let rows = &self.words.lines;
         let colors = self.lyric_colors.as_ref().unwrap_or(&self.colors);
@@ -558,18 +524,17 @@ impl Job {
         let fraction =
             (t - time(current)) / ((time(current + 1) - time(current)) * 0.82).clamp(0.15, 6.);
         let shown = reveal(&rows[current].1, fraction, self.mode);
-        let sz = sz * self.scale.clamp(0.8, 1.45);
-        let limit = ((side - 40) as f32 / (sz * 0.56)) as usize;
-        let mut y = (top + h) as f32 - sz * 0.88;
+        let sz = layout.font_size;
+        let mut y = layout.bottom as f32 - sz * 0.88;
         for i in (0..=current).rev() {
             let s = if i == current { &shown } else { &rows[i].1 };
-            let parts = wrap(if s.is_empty() { "♪" } else { s }, limit);
+            let parts = wrap(if s.is_empty() { "♪" } else { s }, layout.limit);
             for (k, line) in parts.iter().rev().enumerate() {
-                if y < top as f32 + 15. + sz * 0.45 {
+                if y < layout.top as f32 + 15. + sz * 0.45 {
                     return;
                 }
                 let w = line.chars().count() as f32 * sz * 0.55;
-                let span = (side as f32 - w) * 0.5 - 18.;
+                let span = (layout.side as f32 - w) * 0.5 - 18.;
                 let cx = 360.
                     + match self.align {
                         0 => -span,
@@ -605,5 +570,60 @@ impl Job {
                 y -= sz * 0.55
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn cover_colors() {
+        let mut art = image::RgbaImage::from_pixel(20, 20, image::Rgba([90, 90, 90, 255]));
+        let theme = ACCENTS[5];
+        assert_eq!(
+            Palette::new(theme, Some(&art)).edge,
+            Palette::new(theme, None).edge
+        );
+        for pixel in art.pixels_mut().take(200) {
+            pixel.0 = [90, 5, 15, 255];
+        }
+        art.put_pixel(19, 19, image::Rgba([0, 255, 255, 255]));
+        let p = Palette::new(theme, Some(&art));
+        assert!(p.edge[0] > p.edge[1] && p.text[0] > p.text[1]);
+        assert!(p.text.iter().all(|v| *v >= 200));
+    }
+    #[test]
+    #[ignore = "renders the bundled demo with local FFmpeg"]
+    fn render_mp4() {
+        let t = Track::demo();
+        let path = std::env::temp_dir().join(format!("kiz-check-{}.mp4", std::process::id()));
+        let job = Job {
+            lyric_colors: None,
+            colors: Palette::new(ACCENTS[1], None),
+            audio: audio(&t).unwrap(),
+            out: path.clone(),
+            title: format!("{} — {}", t.artist, t.title),
+            h: 1080,
+            words: lyrics(&t, LyricLookup::Offline).unwrap(),
+            art: cover(&t, None).unwrap(),
+            style: 0,
+            density: 54,
+            scale: 1.,
+            align: 1,
+            mode: 0,
+            captions: true,
+            progress: Default::default(),
+            cancel: Default::default(),
+        };
+        job.encode().unwrap();
+        let size = fs::metadata(&path).unwrap().len();
+        let decoded = encoder()
+            .args(["-v", "error", "-xerror", "-i"])
+            .arg(&path)
+            .args(["-map", "0:v:0", "-map", "0:a:0", "-f", "null", "-"])
+            .status()
+            .unwrap();
+        fs::remove_file(path).unwrap();
+        assert!(size > 100_000 && decoded.success());
     }
 }

@@ -282,9 +282,10 @@ def run():
         data=sc_cover(key,quality,sys.argv[4] if len(sys.argv)>4 else "",resolved=resolved)
         if action=="sc-cover-url":
             return resolved[0] if resolved else ""
-        if resolved:
-            print("artwork:"+resolved[0],file=sys.stderr)
-        sys.stdout.buffer.write(data or b"")
+        if resolved and data:
+            header = json.dumps({"url": resolved[0], "size": len(data)})
+            sys.stdout.buffer.write(header.encode("ascii") + b"\n")
+            sys.stdout.buffer.write(data)
         raise SystemExit(0)
     if action=="spotify-track":
         from playlists import spotify_track

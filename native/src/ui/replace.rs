@@ -17,7 +17,7 @@ pub struct Picker {
     status: String,
 }
 impl Picker {
-    fn new(target: Target, query: String, source: usize, ctx: &Context) -> Dialog {
+    fn dialog(target: Target, query: String, source: usize, ctx: &Context) -> Dialog {
         let mut picker = Self {
             target,
             query,
@@ -31,10 +31,10 @@ impl Picker {
         Dialog::Replace(Box::new(picker))
     }
     pub fn missing(index: usize, name: &str, ctx: &Context) -> Dialog {
-        Self::new(Target::Missing(index), name.replace(" — ", " "), 2, ctx)
+        Self::dialog(Target::Missing(index), name.replace(" — ", " "), 2, ctx)
     }
     pub fn track(page: Page, index: usize, t: &Track, ctx: &Context) -> Dialog {
-        Self::new(
+        Self::dialog(
             Target::Row(page, index),
             format!("{} {}", t.artist, t.title),
             ALL,
@@ -42,14 +42,14 @@ impl Picker {
         )
     }
     pub fn alternate(t: &Track, original: &Track, ctx: &Context) -> Dialog {
-        Self::new(
+        Self::dialog(
             Target::Playback(t.key()),
             format!("{} {}", original.artist, original.title),
             if t.source == "sc" { ALL } else { 2 },
             ctx,
         )
     }
-    pub fn from_import(&self) -> bool {
+    pub fn is_import(&self) -> bool {
         matches!(self.target, Target::Missing(_))
     }
     fn search(&mut self, ctx: &Context) {
@@ -171,7 +171,7 @@ impl Picker {
                     String::new()
                 };
             }
-            if !self.from_import() && ui.button(tr("Файлы")).clicked() {
+            if !self.is_import() && ui.button(tr("Файлы")).clicked() {
                 app.deck.end_preview();
                 self.request = None;
                 self.source = usize::MAX;

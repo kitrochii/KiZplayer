@@ -73,7 +73,15 @@ impl Lyrics {
         }
     }
 }
-pub fn lyrics(t: &Track, refresh: bool) -> Res<Lyrics> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum LyricLookup {
+    Offline,
+    Automatic,
+    Refresh,
+}
+
+pub fn lyrics(t: &Track, mode: LyricLookup) -> Res<Lyrics> {
+    let refresh = mode == LyricLookup::Refresh;
     if t.source == "demo" {
         return Ok(crate::demo::words());
     }
@@ -83,10 +91,18 @@ pub fn lyrics(t: &Track, refresh: bool) -> Res<Lyrics> {
             ..Default::default()
         });
     }
-    if t.source == "file" {
-        let file = Path::new(&t.id).with_extension("lrc");
-        if file.exists() {
-            return Lyrics::file(&file);
+    if !refresh && t.source == "file" {
+        for ext in ["lrc", "txt"] {
+            let path = Path::new(&t.id).with_extension(ext);
+            if path
+                .metadata()
+                .is_ok_and(|m| m.is_file() && m.len() <= 2 * 1024 * 1024)
+            {
+                let words = Lyrics::file(&path)?;
+                if !words.lines.is_empty() {
+                    return Ok(words);
+                }
+            }
         }
     }
     let cache = match t.source.as_str() {
@@ -100,7 +116,7 @@ pub fn lyrics(t: &Track, refresh: bool) -> Res<Lyrics> {
         .as_ref()
         .and_then(|path| fs::read(path).ok())
         .and_then(|b| serde_json::from_slice::<Value>(&b).ok());
-    let v = if let Some(v) = cached.as_ref().filter(|v| {
+    if let Some(v) = cached.as_ref().filter(|v| {
         !refresh
             && v["match_version"] == 3
             && (t.duration == 0
@@ -108,8 +124,12 @@ pub fn lyrics(t: &Track, refresh: bool) -> Res<Lyrics> {
                     .as_u64()
                     .is_some_and(|d| d.abs_diff(t.duration) <= 3))
     }) {
-        v.clone()
-    } else {
+        return decode(v);
+    }
+    if mode == LyricLookup::Offline {
+        return Ok(Lyrics::default());
+    }
+    let v = {
         let video = if t.source == "yt" { &t.id } else { "" };
         let previous = if refresh {
             cached
@@ -141,7 +161,7 @@ pub fn lyrics(t: &Track, refresh: bool) -> Res<Lyrics> {
                 v["match_version"] = Value::from(3);
                 v["duration"] = Value::from(t.duration);
                 if let Some(path) = cache.filter(|_| t.duration > 0 || t.source == "yt") {
-                    let _ = fs::write(path, v.to_string());
+                    let _ = crate::storage::json(&path, &v);
                 }
                 v
             }
@@ -150,6 +170,10 @@ pub fn lyrics(t: &Track, refresh: bool) -> Res<Lyrics> {
             other => other?,
         }
     };
+    decode(&v)
+}
+
+fn decode(v: &Value) -> Res<Lyrics> {
     let source = val(&v["source"]);
     if let Some(rows) = v["lines"].as_array() {
         return Ok(Lyrics {
@@ -165,4 +189,34 @@ pub fn lyrics(t: &Track, refresh: bool) -> Res<Lyrics> {
         v["lrc"].as_str().or(v["text"].as_str()).unwrap_or_default(),
         &source,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn offline_prefers_lrc_then_txt_and_never_needs_an_adapter() {
+        let dir = std::env::temp_dir().join(format!("kiz-sidecar-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("song.flac");
+        let track = Track::local(path.clone());
+        assert!(lyrics(&track, LyricLookup::Offline).unwrap().missing());
+        fs::write(path.with_extension("txt"), "Пример").unwrap();
+        let plain = lyrics(&track, LyricLookup::Automatic).unwrap();
+        assert!(!plain.timed);
+        assert_eq!(plain.lines[0].1, "Пример");
+        fs::write(path.with_extension("lrc"), "[00:01.20]Строка").unwrap();
+        let synced = lyrics(&track, LyricLookup::Offline).unwrap();
+        assert!(synced.timed);
+        assert_eq!(synced.lines[0], (1.2, "Строка".into()));
+        for ext in ["lrc", "txt"] {
+            fs::remove_file(path.with_extension(ext)).unwrap();
+        }
+        fs::remove_dir(dir).unwrap();
+    }
+    #[test]
+    fn legacy_settings_keep_automatic_search() {
+        let library: super::super::Library = serde_json::from_str("{}").unwrap();
+        assert!(library.auto_lyrics);
+    }
 }
